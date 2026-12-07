@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../styles.css?v=20261207f" />
+  <link rel="stylesheet" href="../styles.css?v=20261207g" />
 </head>
 <body>
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -184,8 +184,12 @@
               <button type="button" class="btn btn-sm" id="pauseA3">⏸ 暂停</button>
             </div>
           </div>
-          <div class="sim-split">
+          <div class="sim-split" id="a3Split">
             <div class="canvas-wrap"><canvas id="cAscendA3" class="sim" width="920" height="592"></canvas></div>
+            <div class="sim-splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整 SIM A1 架构图与 IR 代码面板占比" tabindex="0" title="左右拖动调整占比 · 双击恢复默认">
+              <span class="sim-splitter-grip" aria-hidden="true"></span>
+              <span class="sim-splitter-badge" aria-hidden="true">60% / 40%</span>
+            </div>
             <div class="sim-ir-panel" id="a3IrPanel">
               <div class="sim-ir-bar">
                 <span class="sim-ir-title"><span class="code-dot"></span><span id="a3IrTitle">EQUIVALENT PTO IR · SOFTMAX (A3)</span></span>
@@ -221,8 +225,12 @@
               <button type="button" class="btn btn-sm" id="pauseA5">⏸ 暂停</button>
             </div>
           </div>
-          <div class="sim-split">
+          <div class="sim-split a5-split" id="a5Split">
             <div class="canvas-wrap"><canvas id="cAscendA5" class="sim" width="920" height="624"></canvas></div>
+            <div class="sim-splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整 SIM A2 架构图与 IR 代码面板占比" tabindex="0" title="左右拖动调整占比 · 双击恢复默认">
+              <span class="sim-splitter-grip" aria-hidden="true"></span>
+              <span class="sim-splitter-badge" aria-hidden="true">60% / 40%</span>
+            </div>
             <div class="sim-ir-panel a5-ir" id="a5IrPanel">
               <div class="sim-ir-bar">
                 <span class="sim-ir-title"><span class="code-dot" style="background:var(--violet);"></span><span id="a5IrTitle">EQUIVALENT PTO IR · SOFTMAX (A5)</span></span>
@@ -673,11 +681,11 @@
     </div>
   </div>
 
-  <script src="../js/core.js?v=20261207f"></script>
-  <script src="../js/ops-ascend.js?v=20261207f"></script>
-  <script src="../js/viz-ascend-vpto.js?v=20261207f"></script>
-  <script src="../js/labs.js?v=20261207f"></script>
-  <script src="../js/page-common.js?v=20261207f"></script>
-  <script src="../js/page-ascend.js?v=20261207f"></script>
+  <script src="../js/core.js?v=20261207g"></script>
+  <script src="../js/ops-ascend.js?v=20261207g"></script>
+  <script src="../js/viz-ascend-vpto.js?v=20261207g"></script>
+  <script src="../js/labs.js?v=20261207g"></script>
+  <script src="../js/page-common.js?v=20261207g"></script>
+  <script src="../js/page-ascend.js?v=20261207g"></script>
 </body>
 </html>

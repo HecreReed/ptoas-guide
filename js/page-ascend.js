@@ -245,6 +245,105 @@ function renderSimIrPanel(cfg) {
   });
 }
 
+function initSimSplitter(splitId, storageKey, defaultPct = 60.5) {
+  const split = document.getElementById(splitId);
+  if (!split) return;
+  const handle = split.querySelector('.sim-splitter');
+  const badge = split.querySelector('.sim-splitter-badge');
+  if (!handle) return;
+
+  const clampPct = pct => {
+    const rect = split.getBoundingClientRect();
+    let minPct = 32;
+    let maxPct = 78;
+    if (rect.width > 640) {
+      minPct = Math.max(30, (320 / rect.width) * 100);
+      maxPct = Math.min(80, ((rect.width - 260) / rect.width) * 100);
+      if (minPct > maxPct) { minPct = 50; maxPct = 50; }
+    }
+    return Math.max(minPct, Math.min(maxPct, pct));
+  };
+
+  let currentPct = defaultPct;
+  const applyPct = (pct, persist = false) => {
+    currentPct = clampPct(pct);
+    split.style.setProperty('--sim-left', `${currentPct.toFixed(2)}%`);
+    const leftInt = Math.round(currentPct);
+    const rightInt = 100 - leftInt;
+    if (badge) badge.textContent = `${leftInt}% / ${rightInt}%`;
+    handle.setAttribute('aria-valuenow', String(leftInt));
+    handle.setAttribute('aria-valuemin', '30');
+    handle.setAttribute('aria-valuemax', '80');
+    if (persist) {
+      try { localStorage.setItem(storageKey, currentPct.toFixed(2)); } catch (_) {}
+    }
+  };
+
+  // Restore saved ratio if available
+  try {
+    const saved = parseFloat(localStorage.getItem(storageKey));
+    if (!Number.isNaN(saved) && saved >= 25 && saved <= 85) {
+      applyPct(saved, false);
+    } else {
+      applyPct(defaultPct, false);
+    }
+  } catch (_) {
+    applyPct(defaultPct, false);
+  }
+
+  let dragging = false;
+  let activePointerId = null;
+
+  const onPointerMove = e => {
+    if (!dragging || (activePointerId !== null && e.pointerId !== activePointerId)) return;
+    const rect = split.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const pct = ((e.clientX - rect.left) / rect.width) * 100;
+    applyPct(pct, false);
+  };
+
+  const stopDrag = e => {
+    if (!dragging) return;
+    if (activePointerId !== null && e && e.pointerId !== undefined && e.pointerId !== activePointerId) return;
+    dragging = false;
+    split.classList.remove('is-dragging');
+    document.body.classList.remove('sim-resizing');
+    try {
+      if (activePointerId !== null && handle.hasPointerCapture(activePointerId)) {
+        handle.releasePointerCapture(activePointerId);
+      }
+    } catch (_) {}
+    activePointerId = null;
+    applyPct(currentPct, true);
+  };
+
+  handle.addEventListener('pointerdown', e => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    dragging = true;
+    activePointerId = e.pointerId;
+    split.classList.add('is-dragging');
+    document.body.classList.add('sim-resizing');
+    try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  handle.addEventListener('pointermove', onPointerMove);
+  handle.addEventListener('pointerup', stopDrag);
+  handle.addEventListener('pointercancel', stopDrag);
+  window.addEventListener('blur', () => stopDrag());
+
+  // Double-click restores default ratio
+  handle.addEventListener('dblclick', () => {
+    applyPct(defaultPct, true);
+  });
+
+  // Keyboard accessibility
+  handle.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); applyPct(currentPct - 2.5, true); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); applyPct(currentPct + 2.5, true); }
+    else if (e.key === 'Home' || e.key === 'Enter' || e.key === '0') { e.preventDefault(); applyPct(defaultPct, true); }
+  });
+}
+
 function syncSimIrStep(bodyId, stepIdx) {
   if (simIrLastStep[bodyId] === stepIdx) return;
   simIrLastStep[bodyId] = stepIdx;
@@ -1695,6 +1794,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (initCanvas('cAscendA3', ARCH_W, A3_H, drawAscendA3)) {
     renderA3Ir();
+    initSimSplitter('a3Split', 'ptoas-sim-split-a3', 60.5);
     visObs.observe(document.getElementById('cAscendA3'));
     bindSimControls('cAscendA3', {
       pauseId: 'pauseA3', speedGroup: true, modeAttr: 'data-a3-mode',
@@ -1737,6 +1837,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (initCanvas('cAscendA5', ARCH_W, A5_H, drawAscendA5)) {
     renderA5Ir();
+    initSimSplitter('a5Split', 'ptoas-sim-split-a5', 60.5);
     visObs.observe(document.getElementById('cAscendA5'));
     bindSimControls('cAscendA5', {
       pauseId: 'pauseA5', speedGroup: true, modeAttr: 'data-a5-mode',

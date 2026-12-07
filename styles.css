@@ -623,21 +623,144 @@ a:hover { text-decoration: underline; }
   border-color: #242e42;
 }
 
-/* Side-by-side Hardware Sim + Live Equivalent PTO IR Panel */
+/* Side-by-side Hardware Sim + Draggable Splitter + Live Equivalent PTO IR Panel */
 .sim-split {
+  --sim-left: 60.5%;
   display: grid;
-  grid-template-columns: minmax(0, 1.54fr) minmax(360px, 1fr);
-  gap: 14px;
+  grid-template-columns: calc(var(--sim-left) - 7px) 14px minmax(0, 1fr);
+  gap: 0;
   align-items: stretch;
+  position: relative;
 }
 @media (max-width: 1260px) {
   .sim-split {
     grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .sim-splitter {
+    display: none;
   }
 }
 .sim-split .canvas-wrap {
   display: flex;
   align-items: center;
+  min-width: 0;
+}
+.sim-splitter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.sim-splitter::before {
+  content: '';
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: var(--border);
+  opacity: 0.7;
+  transition: background 0.14s, opacity 0.14s, width 0.14s;
+}
+.sim-splitter-grip {
+  position: relative;
+  z-index: 1;
+  width: 6px;
+  height: 44px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+  transition: background 0.14s, border-color 0.14s, transform 0.14s, box-shadow 0.14s;
+}
+.sim-splitter-grip::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--muted) 0 3px,
+    transparent 3px 6px
+  );
+  opacity: 0.75;
+}
+.sim-splitter:hover::before,
+.sim-splitter:focus-visible::before,
+.sim-split.is-dragging .sim-splitter::before {
+  width: 2.5px;
+  background: var(--accent);
+  opacity: 0.95;
+}
+.sim-split.a5-split .sim-splitter:hover::before,
+.sim-split.a5-split .sim-splitter:focus-visible::before,
+.sim-split.a5-split.is-dragging .sim-splitter::before {
+  background: var(--violet);
+}
+.sim-splitter:hover .sim-splitter-grip,
+.sim-splitter:focus-visible .sim-splitter-grip,
+.sim-split.is-dragging .sim-splitter-grip {
+  background: var(--accent);
+  border-color: var(--accent);
+  transform: scaleX(1.18);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.sim-split.a5-split .sim-splitter:hover .sim-splitter-grip,
+.sim-split.a5-split .sim-splitter:focus-visible .sim-splitter-grip,
+.sim-split.a5-split.is-dragging .sim-splitter-grip {
+  background: var(--violet);
+  border-color: var(--violet);
+  box-shadow: 0 0 0 3px var(--violet-soft);
+}
+.sim-splitter:hover .sim-splitter-grip::after,
+.sim-splitter:focus-visible .sim-splitter-grip::after,
+.sim-split.is-dragging .sim-splitter-grip::after {
+  background: repeating-linear-gradient(
+    to bottom,
+    #ffffff 0 3px,
+    transparent 3px 6px
+  );
+  opacity: 0.95;
+}
+.sim-splitter-badge {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translate(-50%, -4px);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--surface);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.14s, transform 0.14s;
+  z-index: 6;
+  box-shadow: var(--shadow-sm);
+}
+.sim-split.is-dragging .sim-splitter-badge,
+.sim-splitter:focus-visible .sim-splitter-badge {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+body.sim-resizing,
+body.sim-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 .sim-ir-panel {
   display: flex;
@@ -675,7 +798,7 @@ a:hover { text-decoration: underline; }
   flex: 1;
   overflow: auto;
   padding: 5px 0;
-  max-height: 504px;
+  max-height: 660px;
   font-family: var(--mono);
   font-size: 11px;
   line-height: 1.42;
@@ -683,7 +806,7 @@ a:hover { text-decoration: underline; }
   scrollbar-color: rgba(148, 163, 184, 0.34) transparent;
 }
 .sim-ir-body.a5-ir-body {
-  max-height: 538px;
+  max-height: 700px;
 }
 .sim-ir-body::-webkit-scrollbar { width: 6px; height: 6px; }
 .sim-ir-body::-webkit-scrollbar-track { background: transparent; }
