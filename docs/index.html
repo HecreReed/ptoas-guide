@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>其他文档 — AI 芯片与编译器架构文档</title>
-  <meta name="description" content="AI 芯片与编译器架构文档延伸阅读与扩展资料中心：汇总官方规范、开源工具链文档、站内专题入口与待补充技术笔记预留区。" />
+  <title>其他文档 — PTOAS 文档库（186 篇非 WSE）与参考资料</title>
+  <meta name="description" content="完整收录 PTOAS 仓库 docs/ 与 ptodsl/docs/ 中全部 186 篇非 WSE 原版文档（中文指南、PTODSL、Tile Op / Micro-ISA / VMI-ISA 与架构设计文档），支持分类检索与站内 Markdown 渲染阅读。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161922'/%3E%3Crect x='9' y='9' width='14' height='14' rx='2.5' fill='none' stroke='%2360a5fa' stroke-width='2.2'/%3E%3Crect x='13' y='13' width='6' height='6' fill='%2334d399'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../styles.css?v=20261207h" />
+  <link rel="stylesheet" href="../styles.css?v=20261207i" />
 </head>
 <body>
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -96,7 +96,7 @@
           <a class="nav-extra-link is-current-page" href="./" aria-current="page">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
             <span>其他文档</span>
-            <span class="nav-extra-badge">索引</span>
+            <span class="nav-extra-badge" id="navDocsBadge">186</span>
           </a>
         </div>
       </div>
@@ -118,28 +118,90 @@
     <main class="main">
       <header class="hero">
         <div class="hero-inner">
-          <div class="hero-eyebrow"><span class="dot"></span><span>RESOURCES · SPECS · UPSTREAM REFERENCES · EXTENDED NOTES</span></div>
-          <h1>其他文档与参考资料索引</h1>
+          <div class="hero-eyebrow"><span class="dot"></span><span>PTOAS DOCS ARCHIVE (NON-WSE) · ISA SPECS · PTODSL · DESIGN DOCS</span></div>
+          <h1>其他文档 · PTOAS 原版文档库</h1>
           <p class="lead">
-            汇聚主方向之外的延伸参考文档、开源编译器与数值格式标准规范，并预留自定义专题文档区，便于后续持续挂接架构调研、性能分析笔记与工具链实战文档。
+            完整收录上游 <strong>PTOAS 仓库</strong>（<code>docs/</code> 与 <code>ptodsl/docs/</code>）中全部 <strong>非 WSE</strong> 文档：涵盖中文入门指南、PTODSL 教程、Tile Op / Micro-ISA / VMI-ISA 完整指令集规范（含 SVG 布局图）以及 95 篇编译器与架构设计文档；所有 WSE 相关私有设计文档已严格隔离在私有站，不在本页出现。
           </p>
-          <div class="hero-actions">
-            <a class="cta-primary" href="../glossary/">查阅术语大全 →</a>
-            <a class="cta-secondary" href="../">返回总览</a>
+        </div>
+        <div class="kpi-strip">
+          <div class="kpi-cell">
+            <div class="kpi-val" id="kpiDocsCount">186 篇</div>
+            <div class="kpi-label">完整收录 PTOAS docs/ 与 ptodsl/docs/ 全部非 WSE 文档</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-val" id="kpiCatsCount">9 大分类</div>
+            <div class="kpi-label">中文指南 · 手册 · PTODSL · 三层 ISA · 设计文档 · Release · CI</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-val">20 张配图</div>
+            <div class="kpi-label">原版 VMI 物理寄存器布局 SVG 与 VPTO 多卡通信拓扑图</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-val">站内直读</div>
+            <div class="kpi-label">实时检索、目录导航、代码高亮、文档内链跳转与可调分栏</div>
           </div>
         </div>
       </header>
 
-      <!-- 01: Upstream & Standard Specifications -->
-      <section class="chapter" id="sec-refs">
+      <!-- 01: Interactive PTOAS Docs Library & Markdown Reader -->
+      <section class="chapter" id="sec-ptoas-docs">
         <div class="chapter-head">
           <span class="chapter-idx">01</span>
-          <h2>官方标准与开源工具链参考</h2>
+          <h2>PTOAS 原版文档库（非 WSE · 186 篇在线直读）</h2>
         </div>
         <p class="chapter-intro">
-          阅读和深入调试昇腾算子、MLIR 编译管线及微缩放低精度格式时最常用的权威一手资料与技术规范。
+          支持按 9 大目录分类、语言（中文 / EN）和关键词筛选；点击左侧任意文档即可在右侧实时渲染阅读，文档内部相对链接（如 <code>overview/what_is_ptoas.md</code>）可直接跳转，中间分隔条可左右拖动调整列表与阅读区占比。
         </p>
 
+        <div class="docs-lib-card">
+          <div class="docs-lib-top">
+            <div class="docs-lib-search-row">
+              <label class="glossary-search-box" aria-label="搜索 PTOAS 文档">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input type="text" id="docsSearchInput" placeholder="搜索文档标题、文件名或关键词（如 bufid、membar、vmipat、flash-attention、ptodsl、sync…）" autocomplete="off" />
+              </label>
+              <div class="seg-group" role="group" aria-label="语言筛选">
+                <button type="button" class="seg-btn active" data-doc-lang="all">全部</button>
+                <button type="button" class="seg-btn" data-doc-lang="zh">中文</button>
+                <button type="button" class="seg-btn" data-doc-lang="en">EN</button>
+              </div>
+              <div class="glossary-count">显示 <strong id="docsMatchCount">186</strong> / <span id="docsTotalCount">186</span> 篇</div>
+            </div>
+            <div class="glossary-cats" id="docsCats"></div>
+          </div>
+
+          <div class="docs-lib-workbench" id="docsWorkbench">
+            <div class="docs-lib-list" id="docsLibList" aria-label="PTOAS 文档列表"></div>
+            <div class="docs-lib-splitter" id="docsSplitter" role="separator" aria-orientation="vertical" title="左右拖动调整目录与阅读区占比 · 双击恢复默认"></div>
+            <article class="docs-reader" id="docReaderPane">
+              <div class="docs-reader-head">
+                <div class="docs-reader-meta">
+                  <span class="pill pill-blue" id="docReaderCat">加载中…</span>
+                  <span class="pill pill-slate" id="docReaderSize">—</span>
+                  <div class="docs-reader-actions">
+                    <button type="button" class="btn btn-sm" id="docCopyLink">复制链接</button>
+                    <button type="button" class="btn btn-sm" id="docRawToggle">查看源码</button>
+                    <button type="button" class="btn btn-sm" id="docCopyRaw">复制全文</button>
+                  </div>
+                </div>
+                <div class="docs-reader-path" id="docReaderPath">—</div>
+              </div>
+              <div id="docReaderToc" style="display:none;"></div>
+              <div id="docReaderBody">
+                <div style="padding:36px 0;text-align:center;color:var(--muted);font-size:13.5px;">正在加载 PTOAS 文档索引…</div>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- 02: Upstream & Standard Specifications -->
+      <section class="chapter" id="sec-refs">
+        <div class="chapter-head">
+          <span class="chapter-idx">02</span>
+          <h2>官方标准与开源工具链参考</h2>
+        </div>
         <div class="docs-grid">
           <div class="doc-item-card">
             <div class="doc-item-top">
@@ -183,10 +245,10 @@
         </div>
       </section>
 
-      <!-- 02: Site Quick Index -->
+      <!-- 03: Site Quick Index -->
       <section class="chapter" id="sec-internal">
         <div class="chapter-head">
-          <span class="chapter-idx">02</span>
+          <span class="chapter-idx">03</span>
           <h2>站内专题与速查入口</h2>
         </div>
         <div class="docs-grid">
@@ -203,40 +265,11 @@
           <div class="doc-item-card">
             <div class="doc-item-top">
               <span class="pill pill-green">词汇速查</span>
-              <span class="pill pill-slate">6 大分类</span>
+              <span class="pill pill-slate">58 条术语</span>
             </div>
             <h3>AI 芯片与编译器术语大全</h3>
-            <p>收录 AIC / AIV / UB / L0C / EventID / Unit Flag / BufID / SC / VMI / VMIPAT / MXFP8 / PPA 等 50+ 核心术语的中英释义与站内跳转。</p>
+            <p>收录 AIC / AIV / UB / L0C / EventID / Unit Flag / BufID / SC / VMI / VMIPAT / MXFP8 / PPA 等 58 个核心术语的中英释义与站内跳转。</p>
             <a class="doc-item-link" href="../glossary/"><span>打开术语大全</span><span>→</span></a>
-          </div>
-        </div>
-      </section>
-
-      <!-- 03: Reserved Slots for Additional Docs -->
-      <section class="chapter" id="sec-more">
-        <div class="chapter-head">
-          <span class="chapter-idx">03</span>
-          <h2>自定义扩展文档预留区</h2>
-        </div>
-        <p class="chapter-intro">
-          以下槽位用于后续补充团队或个人专题文档（如性能调优实战、芯片架构横向评测、编译环境搭建备忘等），有新文档时可直接挂入本页并同步至左侧栏。
-        </p>
-
-        <div class="placeholder-grid">
-          <div class="placeholder-slot">
-            <span class="slot-tag">DOC SLOT 01 · 待补充</span>
-            <h3>性能调优与 Profiling 实战笔记</h3>
-            <p>预留用于沉淀 Roofline 分析方法、Bank Conflict 定位、流水线气泡排查与 Double Buffering 调优案例。</p>
-          </div>
-          <div class="placeholder-slot">
-            <span class="slot-tag">DOC SLOT 02 · 待补充</span>
-            <h3>论文精读与芯片架构横向对比</h3>
-            <p>预留用于汇总前沿 AI 芯片微架构、片上互联（NoC）、低精度数值格式与编译器调度论文解读。</p>
-          </div>
-          <div class="placeholder-slot">
-            <span class="slot-tag">DOC SLOT 03 · 待补充</span>
-            <h3>环境搭建与工具链排障备忘</h3>
-            <p>预留用于记录编译构建命令、IR Dump 调试技巧、常见报错排查清单及外部参考仓库索引。</p>
           </div>
         </div>
       </section>
@@ -257,27 +290,8 @@
     </div>
   </div>
 
-  <script src="../js/core.js?v=20261207h"></script>
-  <script src="../js/page-common.js?v=20261207h"></script>
-  <script>
-    document.addEventListener('DOMContentLoaded', () => {
-      initPageChrome({
-        chapters: [
-          { type: 'ch', title: '01 · 官方标准与开源工具链参考', sub: 'MLIR · LLVM 19 · OCP MX v1.0 · FlashAttention 论文', href: '#sec-refs' },
-          { type: 'ch', title: '02 · 站内专题与速查入口', sub: '昇腾指南与术语大全快捷直达', href: '#sec-internal' },
-          { type: 'ch', title: '03 · 自定义扩展文档预留区', sub: '性能调优 · 论文精读 · 环境排障扩展槽位', href: '#sec-more' }
-        ],
-        crossPages: [
-          { type: 'page', title: '返回：总览页', sub: '昇腾 (A3/A5/VPTO) · WSE (Linx/pyCircuit) · Agentic Chip Design', href: '../', pillCls: 'pill-slate', pillText: '总览' },
-          { type: 'page', title: '昇腾 · Ascend A3 / A5 EmitC 指南', sub: 'A2/A3/A5 架构动图 · PlanMemory · InsertSync · 118 Ops', href: '../ascend/', pillCls: 'pill-ascend', pillText: '昇腾 A3/A5' },
-          { type: 'page', title: '昇腾 · Ascend VPTO 原生后端', sub: 'VMI / VMIPAT / 32-VReg 调度 / Mixed Fatobj (50 Ops)', href: '../vpto/', pillCls: 'pill-vpto', pillText: '昇腾 VPTO' },
-          { type: 'page', external: true, title: 'WSE · Linx Backend 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验', href: LINX_PRIVATE_SITE_URL, pillCls: 'pill-linx', pillText: 'WSE 私有站' },
-          { type: 'page', external: true, title: 'WSE · pyCircuit 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验（与 Linx 同门禁）', href: PYCIRCUIT_PRIVATE_SITE_URL, pillCls: 'pill-pycircuit', pillText: 'WSE 私有站' },
-          { type: 'page', title: 'Agentic Chip Design（暂时入口）', sub: 'AI Agent 驱动芯片设计专题 · 内容待补充', href: '../agentic-chip-design/', pillCls: 'pill-agentic', pillText: 'Agentic' },
-          { type: 'page', title: '术语大全（58 条核心词条）', sub: '硬件存储 · 计算微架构 · 同步流水线 · 编译器 IR · 微缩放量化', href: '../glossary/', pillCls: 'pill-green', pillText: '术语大全' }
-        ]
-      });
-    });
-  </script>
+  <script src="../js/core.js?v=20261207i"></script>
+  <script src="../js/page-common.js?v=20261207i"></script>
+  <script src="../js/page-docs.js?v=20261207i"></script>
 </body>
 </html>

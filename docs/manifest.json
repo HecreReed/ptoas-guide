@@ -1,0 +1,1924 @@
+{
+  "source": "cann/pto-as (non-WSE docs)",
+  "commit": "70ab5b7af",
+  "totalDocs": 186,
+  "totalAssets": 20,
+  "categories": [
+    {
+      "id": "zh",
+      "label": "中文入门与用户指南",
+      "desc": "PTOAS 中文概述、安装、编译选项、自动内存规划与自动同步",
+      "count": 9
+    },
+    {
+      "id": "guides",
+      "label": "核心手册与实战指南",
+      "desc": "PTO IR 手册、VPTO 规范、BufID 同步、Simulator 仿真与离线编译",
+      "count": 11
+    },
+    {
+      "id": "ptodsl",
+      "label": "PTODSL Python 指南",
+      "desc": "Python 算子编程：Quick Start、类型、控制流、FlashAttention、SIMT 与 TileLib",
+      "count": 17
+    },
+    {
+      "id": "tile_op",
+      "label": "Tile Op ISA 规范",
+      "desc": "高层二维 Tile 视图、DMA、向量、归约、广播与类型转换 ISA",
+      "count": 12
+    },
+    {
+      "id": "micro_isa",
+      "label": "Micro-ISA 规范",
+      "desc": "底层流水线同步、VReg Load/Store、向量/Cube/SIMT 与异步通信指令集",
+      "count": 21
+    },
+    {
+      "id": "vmi_isa",
+      "label": "VMI-ISA 规范",
+      "desc": "逻辑向量中间指令集（含 18 张 SVG 物理寄存器布局映射图）",
+      "count": 11
+    },
+    {
+      "id": "designs",
+      "label": "编译器与架构设计文档",
+      "desc": "A2/A3/A5 后端、PlanMemory、InsertSync、VMIPAT、VPTOScheduler 等设计文档",
+      "count": 95
+    },
+    {
+      "id": "release",
+      "label": "版本规范快照",
+      "desc": "PTO Tile / Micro / VPTO 各里程碑版本 Spec",
+      "count": 5
+    },
+    {
+      "id": "ci",
+      "label": "CI、板端验证与打包",
+      "desc": "Nightly 板端测试、PyPTO 兼容与 CANN Wheel 打包设计",
+      "count": 5
+    }
+  ],
+  "docs": [
+    {
+      "id": "docs/zh/tileop/00-index.md",
+      "path": "content/docs/zh/tileop/00-index.md",
+      "title": "PTOAS 用户手册",
+      "summary": "- 什么是 PTOAS",
+      "cat": "zh",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 0.6
+    },
+    {
+      "id": "docs/zh/tileop/examples/build_and_run_overview.md",
+      "path": "content/docs/zh/tileop/examples/build_and_run_overview.md",
+      "title": "从 PTO 到输出代码",
+      "summary": "本文使用一个 A3 vec add kernel 贯穿编译与运行流程：两个输入向量 a、b 和输出向量 c 均包含 1024 个连续的 float32 元素，计算 c[i] = a[i] + b[i]（0 <= i < 1024）。kernel 将每个向量表示…",
+      "cat": "zh",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 10.1
+    },
+    {
+      "id": "docs/zh/tileop/examples/vec_add.pto",
+      "path": "content/docs/zh/tileop/examples/vec_add.pto",
+      "title": "vec add",
+      "summary": "docs/zh/tileop/examples/vec_add.pto",
+      "cat": "zh",
+      "lang": "en",
+      "ext": "pto",
+      "sizeKb": 2.4
+    },
+    {
+      "id": "docs/zh/tileop/installation/installation.md",
+      "path": "content/docs/zh/tileop/installation/installation.md",
+      "title": "安装指南",
+      "summary": "本文介绍通过 CANN PTO-AS run 安装包安装PTO-AS组件并部署 PTOAS 工具的方法。",
+      "cat": "zh",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 4.2
+    },
+    {
+      "id": "docs/zh/tileop/overview/what_is_ptoas.md",
+      "path": "content/docs/zh/tileop/overview/what_is_ptoas.md",
+      "title": "什么是 PTOAS",
+      "summary": "ptoas 是 PTO 程序的主要编译入口。它负责检查 .pto 文本是否为合法输入，并最终生成可调用的输出代码。",
+      "cat": "zh",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 2.9
+    },
+    {
+      "id": "docs/zh/tileop/user_guide/auto_sync_options.md",
+      "path": "content/docs/zh/tileop/user_guide/auto_sync_options.md",
+      "title": "自动同步选项",
+      "summary": "自动同步选项用于减少用户手工插入同步操作的负担。",
+      "cat": "zh",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 4.0
+    },
+    {
+      "id": "docs/zh/tileop/user_guide/compile_options.md",
+      "path": "content/docs/zh/tileop/user_guide/compile_options.md",
+      "title": "编译选项总览",
+      "summary": "本章介绍 ptoas 中与用户直接相关的常用编译选项。",
+      "cat": "zh",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 7.8
+    },
+    {
+      "id": "docs/zh/tileop/user_guide/memory_planning.md",
+      "path": "content/docs/zh/tileop/user_guide/memory_planning.md",
+      "title": "自动内存规划",
+      "summary": "自动内存规划是 ptoas 编译流程的一部分，用于减少用户手工指定本地地址的负担：编译器会依据 Tile 的地址空间、大小、对齐和使用区间分配本地偏移，并在不改变程序语义的前提下复用存储。",
+      "cat": "zh",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 1.4
+    },
+    {
+      "id": "docs/zh/tileop/user_guide/target_arch_options.md",
+      "path": "content/docs/zh/tileop/user_guide/target_arch_options.md",
+      "title": "目标架构选项",
+      "summary": "目标架构选项用于指定当前 PTO 程序面向的目标平台。",
+      "cat": "zh",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 1.5
+    },
+    {
+      "id": "docs/PTO_IR_manual.md",
+      "path": "content/docs/PTO_IR_manual.md",
+      "title": "PTO IR Reference",
+      "summary": "- Version: v 0.1",
+      "cat": "guides",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 428.0
+    },
+    {
+      "id": "docs/bufid_sync_a5_design.md",
+      "path": "content/docs/bufid_sync_a5_design.md",
+      "title": "A5 BufID Sync Design",
+      "summary": "Date: 2026-05-29",
+      "cat": "guides",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 16.1
+    },
+    {
+      "id": "docs/build_with_installed_llvm.md",
+      "path": "content/docs/build_with_installed_llvm.md",
+      "title": "基于已安装 LLVM 的 PTOAS 构建说明",
+      "summary": "本文档按 README.md 第 3 章的逻辑整理，适用于：",
+      "cat": "guides",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 4.4
+    },
+    {
+      "id": "docs/cann_run_packaging.md",
+      "path": "content/docs/cann_run_packaging.md",
+      "title": "CANN .run wheel payload",
+      "summary": "bash build.sh --pkg builds a PTOAS wheel, collects its shared dependencies with",
+      "cat": "guides",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 2.3
+    },
+    {
+      "id": "docs/kernel_side_wrapper_fatobj_link_guide_zh.md",
+      "path": "content/docs/kernel_side_wrapper_fatobj_link_guide_zh.md",
+      "title": "Kernel-side wrapper 链接 VPTO fatobj 指导",
+      "summary": "本文记录一个可复现的最小验证：kernel-side C++ wrapper / caller 与 separate compiled vector、cube callee object 通过 --cce-fatobj-link -r 合并成 bundle.o…",
+      "cat": "guides",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 12.2
+    },
+    {
+      "id": "docs/msprof_op_simulator_usage_zh.md",
+      "path": "content/docs/msprof_op_simulator_usage_zh.md",
+      "title": "使用 msprof op simulator 采集并导出 Insight trace",
+      "summary": "本文说明如何把一个 PTOAS 生成的 kernel C++ 文件构建成可运行的 host runner，使用 CANN camodel 通过 msprof op simulator 采集，再导出 MindStudio Insight 可读的 trace.js…",
+      "cat": "guides",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 10.7
+    },
+    {
+      "id": "docs/no_npu_compile_only_guide_zh.md",
+      "path": "content/docs/no_npu_compile_only_guide_zh.md",
+      "title": "无 NPU 环境的 Compile-Only 指南",
+      "summary": "本文档说明如何在没有 /dev/davinci 设备节点的机器上，使用 ptoas + CANN(bisheng) + pto-isa 对生成的 .cpp 做仅编译验证。",
+      "cat": "guides",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 10.8
+    },
+    {
+      "id": "docs/ptoas-tile-fusion-design.md",
+      "path": "content/docs/ptoas-tile-fusion-design.md",
+      "title": "Tile Fusion 设计说明文档",
+      "summary": "PTO 指令在 Davinci 架构上以 Unified Buffer（UB）中驻留的数据块（Tile）为操作对象。这种模型虽然表达能力很强，但在多条 PTO 指令连续执行时会引入两类开销：",
+      "cat": "guides",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 41.8
+    },
+    {
+      "id": "docs/sample.pto",
+      "path": "content/docs/sample.pto",
+      "title": "sample",
+      "summary": "docs/sample.pto",
+      "cat": "guides",
+      "lang": "en",
+      "ext": "pto",
+      "sizeKb": 3.7
+    },
+    {
+      "id": "docs/tilelang-dsl-syntax-sugar-proposals.md",
+      "path": "content/docs/tilelang-dsl-syntax-sugar-proposals.md",
+      "title": "TileLang DSL Syntax Sugar Proposals",
+      "summary": "This document proposes syntax sugar enhancements for the TileLang Python DSL to improve programming ergonomics while maintaining c…",
+      "cat": "guides",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 14.9
+    },
+    {
+      "id": "docs/vpto-spec.md",
+      "path": "content/docs/vpto-spec.md",
+      "title": "PTO micro Instruction Spec — Merged Draft (A5)",
+      "summary": "Status: DRAFT for review",
+      "cat": "guides",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 80.2
+    },
+    {
+      "id": "ptodsl/docs/developer_guide/tilelib-debugging-playbook.md",
+      "path": "content/ptodsl/docs/developer_guide/tilelib-debugging-playbook.md",
+      "title": "PTODSL TileLib Debugging Playbook",
+      "summary": "This playbook is for diagnosing PTODSL TileLib failures. It converts the",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 5.7
+    },
+    {
+      "id": "ptodsl/docs/developer_guide/tilelib-template-authoring.md",
+      "path": "content/ptodsl/docs/developer_guide/tilelib-template-authoring.md",
+      "title": "PTODSL TileLib Template Authoring Guide",
+      "summary": "This guide is for developers adding or changing PTODSL TileLib templates under",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 16.5
+    },
+    {
+      "id": "ptodsl/docs/user_guide/01-introduction.md",
+      "path": "content/ptodsl/docs/user_guide/01-introduction.md",
+      "title": "1. Introduction",
+      "summary": "PTO is a virtual instruction set designed for the Ascend NPU — a hardware-abstracted programming model that exposes the full capab…",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 18.9
+    },
+    {
+      "id": "ptodsl/docs/user_guide/02-quick-start.md",
+      "path": "content/ptodsl/docs/user_guide/02-quick-start.md",
+      "title": "2. Quick Start",
+      "summary": "This chapter walks through a minimal but complete PTODSL kernel — a tiled copy from one GM tensor to another — covering the essent…",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 11.2
+    },
+    {
+      "id": "ptodsl/docs/user_guide/03-kernel-entry-and-subkernels.md",
+      "path": "content/ptodsl/docs/user_guide/03-kernel-entry-and-subkernels.md",
+      "title": "3. Kernel Entries, Kernel Modules, and Sub-Kernels",
+      "summary": "PTODSL provides one kernel decorator (@pto.jit) with two roles",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 64.1
+    },
+    {
+      "id": "ptodsl/docs/user_guide/04-type-system-and-buffer.md",
+      "path": "content/ptodsl/docs/user_guide/04-type-system-and-buffer.md",
+      "title": "4. Type System and Buffer Management",
+      "summary": "This chapter covers every type you can use in a PTODSL kernel, plus the operations for allocating, managing, and reinterpreting bu…",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 21.4
+    },
+    {
+      "id": "ptodsl/docs/user_guide/05-control-flow.md",
+      "path": "content/ptodsl/docs/user_guide/05-control-flow.md",
+      "title": "5. Control Flow",
+      "summary": "PTODSL uses a tracing compilation model. When you call kernel.compile(...), PTODSL executes your Python function body once to reco…",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 29.9
+    },
+    {
+      "id": "ptodsl/docs/user_guide/06-scalar-and-pointer-ops.md",
+      "path": "content/ptodsl/docs/user_guide/06-scalar-and-pointer-ops.md",
+      "title": "6. Scalar and Pointer Operations",
+      "summary": "Chapter 5 established the rule: Python constructs are resolved at trace time, PTO constructs produce device-side behavior. This ch…",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 35.9
+    },
+    {
+      "id": "ptodsl/docs/user_guide/07-data-movement-ops.md",
+      "path": "content/ptodsl/docs/user_guide/07-data-movement-ops.md",
+      "title": "7. Data Movement Operations",
+      "summary": "This chapter covers every operation that moves data between memory spaces in PTODSL — tile-level transfers, DMA micro-instructions…",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 83.6
+    },
+    {
+      "id": "ptodsl/docs/user_guide/08-compute-operations.md",
+      "path": "content/ptodsl/docs/user_guide/08-compute-operations.md",
+      "title": "8. Compute Operations",
+      "summary": "Chapters 6 and 7 covered scalars, pointers, and data movement. This chapter covers everything that actually computes — arithmetic,…",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 132.9
+    },
+    {
+      "id": "ptodsl/docs/user_guide/09-predicate-and-mask-ops.md",
+      "path": "content/ptodsl/docs/user_guide/09-predicate-and-mask-ops.md",
+      "title": "9. Predicate and Mask Operations",
+      "summary": "Vector operations on the SIMD unit execute across many lanes in parallel — but not all lanes always hold valid data. The last chun…",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 17.4
+    },
+    {
+      "id": "ptodsl/docs/user_guide/10-sync-ops.md",
+      "path": "content/ptodsl/docs/user_guide/10-sync-ops.md",
+      "title": "10. Synchronization Operations",
+      "summary": "Chapters 7 and 8 covered data movement and computation. This chapter covers the synchronization primitives that keep those operati…",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 25.2
+    },
+    {
+      "id": "ptodsl/docs/user_guide/11-flash-attention-walkthrough.md",
+      "path": "content/ptodsl/docs/user_guide/11-flash-attention-walkthrough.md",
+      "title": "11. Flash Attention Complete Walkthrough",
+      "summary": "This chapter walks through examples/flashattentionsketch.py layer by layer, tracing a complete flash attention implementation from…",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 29.9
+    },
+    {
+      "id": "ptodsl/docs/user_guide/12-additional-examples.md",
+      "path": "content/ptodsl/docs/user_guide/12-additional-examples.md",
+      "title": "12. Additional Examples",
+      "summary": "This chapter presents four self-contained examples that build on the concepts introduced in Chapters 1–11. Each example demonstrat…",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 17.5
+    },
+    {
+      "id": "ptodsl/docs/user_guide/13-simt-micro-ops.md",
+      "path": "content/ptodsl/docs/user_guide/13-simt-micro-ops.md",
+      "title": "13. SIMT Micro-ops",
+      "summary": "Chapter 3 introduces @pto.simt helpers and launch syntax. This chapter covers",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 20.0
+    },
+    {
+      "id": "ptodsl/docs/user_guide/14-vmi-virtual-instruction-set.md",
+      "path": "content/ptodsl/docs/user_guide/14-vmi-virtual-instruction-set.md",
+      "title": "14. The Virtual Micro-instruction Set (VMI)",
+      "summary": "The Virtual Micro-instruction Set (VMI) is a logical SIMD vector instruction",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 60.9
+    },
+    {
+      "id": "ptodsl/docs/user_guide/15-special-scalar.md",
+      "path": "content/ptodsl/docs/user_guide/15-special-scalar.md",
+      "title": "15. Special Scalar Memory Access",
+      "summary": "This chapter covers scalar memory operations that are useful when a kernel",
+      "cat": "ptodsl",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 4.2
+    },
+    {
+      "id": "docs/isa/tile-op/01-tile-overview.md",
+      "path": "content/docs/isa/tile-op/01-tile-overview.md",
+      "title": "1. Tile and PTO Tile Instruction Overview",
+      "summary": "Category: Foundational concepts",
+      "cat": "tile_op",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 20.1
+    },
+    {
+      "id": "docs/isa/tile-op/02-types-and-attributes.md",
+      "path": "content/docs/isa/tile-op/02-types-and-attributes.md",
+      "title": "2. Types & Attributes",
+      "summary": "Category: Type system and attribute vocabulary",
+      "cat": "tile_op",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 8.2
+    },
+    {
+      "id": "docs/isa/tile-op/03-pointer-and-view.md",
+      "path": "content/docs/isa/tile-op/03-pointer-and-view.md",
+      "title": "3. Pointer & View Operations",
+      "summary": "Category: Address arithmetic, tensor-view construction, tile-buffer allocation",
+      "cat": "tile_op",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 13.6
+    },
+    {
+      "id": "docs/isa/tile-op/04-dma-data-movement.md",
+      "path": "content/docs/isa/tile-op/04-dma-data-movement.md",
+      "title": "4. DMA Data Movement",
+      "summary": "Category: GM↔on-chip DMA for tile buffers",
+      "cat": "tile_op",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 3.9
+    },
+    {
+      "id": "docs/isa/tile-op/05-vector-arithmetic.md",
+      "path": "content/docs/isa/tile-op/05-vector-arithmetic.md",
+      "title": "5. Vector Arithmetic and Activation Operations",
+      "summary": "Category: Base tile-local VEC arithmetic",
+      "cat": "tile_op",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 7.4
+    },
+    {
+      "id": "docs/isa/tile-op/06-reduction-ops.md",
+      "path": "content/docs/isa/tile-op/06-reduction-ops.md",
+      "title": "6. Reduction Operations",
+      "summary": "Category: Tile-local VEC reductions",
+      "cat": "tile_op",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 3.9
+    },
+    {
+      "id": "docs/isa/tile-op/07-partial-elementwise.md",
+      "path": "content/docs/isa/tile-op/07-partial-elementwise.md",
+      "title": "7. Partial Elementwise Operations",
+      "summary": "Category: Tile-local VEC partial-shape compute",
+      "cat": "tile_op",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 1.5
+    },
+    {
+      "id": "docs/isa/tile-op/08-bitwise-shift-ops.md",
+      "path": "content/docs/isa/tile-op/08-bitwise-shift-ops.md",
+      "title": "8. Bitwise and Shift Operations",
+      "summary": "Category: Tile-local integer VEC compute",
+      "cat": "tile_op",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 2.8
+    },
+    {
+      "id": "docs/isa/tile-op/09-type-conversion.md",
+      "path": "content/docs/isa/tile-op/09-type-conversion.md",
+      "title": "9. Type Conversion",
+      "summary": "Category: Element-wise type conversion",
+      "cat": "tile_op",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 1.6
+    },
+    {
+      "id": "docs/isa/tile-op/10-broadcast-and-expansion-ops.md",
+      "path": "content/docs/isa/tile-op/10-broadcast-and-expansion-ops.md",
+      "title": "10. Broadcast and Expansion Operations",
+      "summary": "Category: Tile-local VEC broadcast and expansion compute",
+      "cat": "tile_op",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 11.2
+    },
+    {
+      "id": "docs/isa/tile-op/11-selection-ops.md",
+      "path": "content/docs/isa/tile-op/11-selection-ops.md",
+      "title": "11. Selection Operations",
+      "summary": "Category: Tile-local VEC selection compute",
+      "cat": "tile_op",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 3.0
+    },
+    {
+      "id": "docs/isa/tile-op/12-fill-and-padding-ops.md",
+      "path": "content/docs/isa/tile-op/12-fill-and-padding-ops.md",
+      "title": "12. Fill and Padding Operations",
+      "summary": "Category: Tile-local fill, pad, and expansion materialization",
+      "cat": "tile_op",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 2.9
+    },
+    {
+      "id": "docs/isa-legacy/02-dma-copy.md",
+      "path": "content/docs/isa-legacy/02-dma-copy.md",
+      "title": "2. DMA Copy Programming",
+      "summary": "Category: DMA transfer configuration and execution",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 22.3
+    },
+    {
+      "id": "docs/isa-legacy/16-cube-matmul.md",
+      "path": "content/docs/isa-legacy/16-cube-matmul.md",
+      "title": "16A. Cube Matmul Raw Ops (MAT)",
+      "summary": "Category: Cube unit raw ops — low-level data movement and matrix-side configuration",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 4.3
+    },
+    {
+      "id": "docs/isa/micro-isa/01-pipeline-sync.md",
+      "path": "content/docs/isa/micro-isa/01-pipeline-sync.md",
+      "title": "1. Pipeline Synchronization",
+      "summary": "Category: Synchronization primitives for coordinating pipeline execution",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 34.4
+    },
+    {
+      "id": "docs/isa/micro-isa/02-dma-copy.md",
+      "path": "content/docs/isa/micro-isa/02-dma-copy.md",
+      "title": "2. DMA Copy Programming",
+      "summary": "Category: DMA transfer configuration and execution",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 19.8
+    },
+    {
+      "id": "docs/isa/micro-isa/03-vector-load-store.md",
+      "path": "content/docs/isa/micro-isa/03-vector-load-store.md",
+      "title": "3. Vector Load/Store",
+      "summary": "Category: UB ↔ Vector Register data movement",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 36.2
+    },
+    {
+      "id": "docs/isa/micro-isa/04-predicate-load-store.md",
+      "path": "content/docs/isa/micro-isa/04-predicate-load-store.md",
+      "title": "4. Predicate Load/Store",
+      "summary": "Category: UB ↔ Predicate Register data movement",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 7.5
+    },
+    {
+      "id": "docs/isa/micro-isa/05-materialization-predicate.md",
+      "path": "content/docs/isa/micro-isa/05-materialization-predicate.md",
+      "title": "5. Materialization & Predicate Ops",
+      "summary": "Category: Scalar broadcast, predicate generation and manipulation",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 10.8
+    },
+    {
+      "id": "docs/isa/micro-isa/06-unary-vector-ops.md",
+      "path": "content/docs/isa/micro-isa/06-unary-vector-ops.md",
+      "title": "6. Unary Vector Ops",
+      "summary": "Category: Single-input vector operations",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 5.2
+    },
+    {
+      "id": "docs/isa/micro-isa/07-binary-vector-ops.md",
+      "path": "content/docs/isa/micro-isa/07-binary-vector-ops.md",
+      "title": "7. Binary Vector Ops",
+      "summary": "Category: Two-input vector operations",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 12.5
+    },
+    {
+      "id": "docs/isa/micro-isa/08-vec-scalar-ops.md",
+      "path": "content/docs/isa/micro-isa/08-vec-scalar-ops.md",
+      "title": "8. Vec-Scalar Ops",
+      "summary": "Category: Vector-scalar operations",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 8.2
+    },
+    {
+      "id": "docs/isa/micro-isa/09-conversion-ops.md",
+      "path": "content/docs/isa/micro-isa/09-conversion-ops.md",
+      "title": "9. Conversion Ops",
+      "summary": "Category: Type conversion operations",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 16.3
+    },
+    {
+      "id": "docs/isa/micro-isa/10-reduction-ops.md",
+      "path": "content/docs/isa/micro-isa/10-reduction-ops.md",
+      "title": "10. Reduction Ops",
+      "summary": "Category: Vector reduction operations",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 14.8
+    },
+    {
+      "id": "docs/isa/micro-isa/11-compare-select.md",
+      "path": "content/docs/isa/micro-isa/11-compare-select.md",
+      "title": "11. Compare & Select",
+      "summary": "Category: Comparison and conditional selection operations",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 6.5
+    },
+    {
+      "id": "docs/isa/micro-isa/12-data-rearrangement.md",
+      "path": "content/docs/isa/micro-isa/12-data-rearrangement.md",
+      "title": "12. Data Rearrangement",
+      "summary": "Category: In-register data movement and permutation",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 7.4
+    },
+    {
+      "id": "docs/isa/micro-isa/13-dsa-sfu-ops.md",
+      "path": "content/docs/isa/micro-isa/13-dsa-sfu-ops.md",
+      "title": "13. DSA/SFU Ops",
+      "summary": "Category: Domain-specific accelerator and special function unit operations",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 12.3
+    },
+    {
+      "id": "docs/isa/micro-isa/14-generic-scalar-ops.md",
+      "path": "content/docs/isa/micro-isa/14-generic-scalar-ops.md",
+      "title": "14. Generic Scalar and Builtin Vector Operations",
+      "summary": "Category: Common value computation used around PTO operations",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 16.9
+    },
+    {
+      "id": "docs/isa/micro-isa/15-shared-scf.md",
+      "path": "content/docs/isa/micro-isa/15-shared-scf.md",
+      "title": "15. SCF (Shared MLIR Dialect)",
+      "summary": "Category: Shared structured control flow around PTO regions",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 4.0
+    },
+    {
+      "id": "docs/isa/micro-isa/16-cube-matmul.md",
+      "path": "content/docs/isa/micro-isa/16-cube-matmul.md",
+      "title": "16. Cube Matrix Multiply",
+      "summary": "Category: Cube unit ops — staged load/store, matrix multiply, and",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 63.6
+    },
+    {
+      "id": "docs/isa/micro-isa/17-simt.md",
+      "path": "content/docs/isa/micro-isa/17-simt.md",
+      "title": "17. SIMT Ops",
+      "summary": "Category: SIMT execution, lane collectives, specialized memory, and",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 46.4
+    },
+    {
+      "id": "docs/isa/micro-isa/18-special-scalar.md",
+      "path": "content/docs/isa/micro-isa/18-special-scalar.md",
+      "title": "18. Special Scalar Operations",
+      "summary": "Category: PTO scalar query, pointer/address, and scalar-memory operations",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 14.0
+    },
+    {
+      "id": "docs/isa/micro-isa/19-async-comm.md",
+      "path": "content/docs/isa/micro-isa/19-async-comm.md",
+      "title": "19. Async Communication",
+      "summary": "Category: Asynchronous GM↔GM engine transfers",
+      "cat": "micro_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 7.8
+    },
+    {
+      "id": "docs/isa/vmi-isa/00-architecture-overview.md",
+      "path": "content/docs/isa/vmi-isa/00-architecture-overview.md",
+      "title": "VMI Architecture Overview",
+      "summary": "Status: draft. This document covers the architecture and foundational concepts",
+      "cat": "vmi_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 13.3
+    },
+    {
+      "id": "docs/isa/vmi-isa/01-load-store.md",
+      "path": "content/docs/isa/vmi-isa/01-load-store.md",
+      "title": "1. Load / Store",
+      "summary": "Category: A. Mask: load none (A5 loads are unpredicated), store Pg.",
+      "cat": "vmi_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 13.1
+    },
+    {
+      "id": "docs/isa/vmi-isa/02-index-gen.md",
+      "path": "content/docs/isa/vmi-isa/02-index-gen.md",
+      "title": "2. Index-gen",
+      "summary": "Category: A. Mask: none.",
+      "cat": "vmi_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 3.3
+    },
+    {
+      "id": "docs/isa/vmi-isa/03-eltwise-compute.md",
+      "path": "content/docs/isa/vmi-isa/03-eltwise-compute.md",
+      "title": "3. Eltwise Compute",
+      "summary": "Category: A (layout-passthrough) for ordinary per-lane operations;",
+      "cat": "vmi_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 22.4
+    },
+    {
+      "id": "docs/isa/vmi-isa/04-broadcast.md",
+      "path": "content/docs/isa/vmi-isa/04-broadcast.md",
+      "title": "4. Broadcast",
+      "summary": "Category: A (ungrouped scalar→vector), B (grouped {group}).",
+      "cat": "vmi_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 4.7
+    },
+    {
+      "id": "docs/isa/vmi-isa/05-reduce.md",
+      "path": "content/docs/isa/vmi-isa/05-reduce.md",
+      "title": "5. Reduce",
+      "summary": "Category: B (VLane-aligned), C (unaligned sub-VLane).",
+      "cat": "vmi_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 12.9
+    },
+    {
+      "id": "docs/isa/vmi-isa/06-convert.md",
+      "path": "content/docs/isa/vmi-isa/06-convert.md",
+      "title": "6. Convert",
+      "summary": "Category: B (vcvt), A (vinterpretcast).",
+      "cat": "vmi_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 14.0
+    },
+    {
+      "id": "docs/isa/vmi-isa/07-sfu.md",
+      "path": "content/docs/isa/vmi-isa/07-sfu.md",
+      "title": "7. SFU",
+      "summary": "Category: A (fused arithmetic, vmull), B (vchist, vdhist), C (gather/scatter).",
+      "cat": "vmi_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 20.5
+    },
+    {
+      "id": "docs/isa/vmi-isa/08-predicate-ops.md",
+      "path": "content/docs/isa/vmi-isa/08-predicate-ops.md",
+      "title": "8. Predicate Generation Ops",
+      "summary": "Category: gen (mask producers — take no input mask).",
+      "cat": "vmi_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 4.7
+    },
+    {
+      "id": "docs/isa/vmi-isa/09-data-rearrange.md",
+      "path": "content/docs/isa/vmi-isa/09-data-rearrange.md",
+      "title": "9. Data Rearrange",
+      "summary": "Category: A (layout-transparent). Mask: Pg.",
+      "cat": "vmi_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 3.5
+    },
+    {
+      "id": "docs/isa/vmi-isa/10-appendices.md",
+      "path": "content/docs/isa/vmi-isa/10-appendices.md",
+      "title": "Appendices",
+      "summary": "docs/isa/vmi-isa/10-appendices.md",
+      "cat": "vmi_isa",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 3.9
+    },
+    {
+      "id": "docs/designs/2026-04-15-tcvt-tilelib-sample-and-work-items.md",
+      "path": "content/docs/designs/2026-04-15-tcvt-tilelib-sample-and-work-items.md",
+      "title": "pto.tcvt TileLib 模板库设计与工作项",
+      "summary": "参考 pto-isa 在 A5 上现有的 TCVTIMPL 实现，用 TileLang DSL 在 TileLib 中补齐 pto.tcvt 模板库。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 16.0
+    },
+    {
+      "id": "docs/designs/VMIToVPTO-static-analysis-report.md",
+      "path": "content/docs/designs/VMIToVPTO-static-analysis-report.md",
+      "title": "VMIToVPTO 静态分析报告记录",
+      "summary": "本文记录当时的测试结果。当前 VMIPAT 也支持多分片 partial-mask expandload 和运行时 stride 的 groupbroadcastload。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 340.5
+    },
+    {
+      "id": "docs/designs/a2a3-allocator.md",
+      "path": "content/docs/designs/a2a3-allocator.md",
+      "title": "A2/A3 VPTO UB Allocator Design",
+      "summary": "The A3 VPTO path lowers tile-level operations directly to UB pointer intrinsics",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 6.7
+    },
+    {
+      "id": "docs/designs/a2a3-dma-builtins.md",
+      "path": "content/docs/designs/a2a3-dma-builtins.md",
+      "title": "A2/A3 DMA Copy and Control Builtin Inventory",
+      "summary": "- Collection root: .local/cann, which is a symlink to /home/mouliangyu/.local/ascend/beta.1/cann in this workspace.",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 495.9
+    },
+    {
+      "id": "docs/designs/a2a3-llvm-impl.md",
+      "path": "content/docs/designs/a2a3-llvm-impl.md",
+      "title": "A3 VPTO LLVM Lowering Pipeline",
+      "summary": "The A3 (dav-c220-vec) backend reuses the same top-level VPTO emission pipeline",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 12.6
+    },
+    {
+      "id": "docs/designs/a2a3-tadd-spec.md",
+      "path": "content/docs/designs/a2a3-tadd-spec.md",
+      "title": "a2a3 llvm lowering spec",
+      "summary": "These specifications are for lowering on A2 and A3, i.e. pto -> vpto -> llvm.",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 1.9
+    },
+    {
+      "id": "docs/designs/a2a3-vector-builtins.md",
+      "path": "content/docs/designs/a2a3-vector-builtins.md",
+      "title": "A2/A3 Vector Builtin Inventory",
+      "summary": "- Collection root: .local/cann, which is a symlink to /home/mouliangyu/.local/ascend/beta.1/cann in this workspace.",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 408.5
+    },
+    {
+      "id": "docs/designs/a2a3-vpto-elementwise-impl.md",
+      "path": "content/docs/designs/a2a3-vpto-elementwise-impl.md",
+      "title": "A2/A3 VPTO Elementwise Lowering — Implementation Notes",
+      "summary": "Same as unary config layout (repeat at [63:56]).",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 6.2
+    },
+    {
+      "id": "docs/designs/a2a3-vpto-elementwise-pr-summary.md",
+      "path": "content/docs/designs/a2a3-vpto-elementwise-pr-summary.md",
+      "title": "A2/A3 VPTO Elementwise PR Summary",
+      "summary": "This branch adds the A2/A3 VPTO UB lowering path for tile elementwise operations and validates it end-to-end on A3 hardware. The i…",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 1.9
+    },
+    {
+      "id": "docs/designs/a2a3-vpto-pr908-review-audit.md",
+      "path": "content/docs/designs/a2a3-vpto-pr908-review-audit.md",
+      "title": "PR #908 Review Comment Audit",
+      "summary": "Date: 2026-07-15",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 13.6
+    },
+    {
+      "id": "docs/designs/a2a3-vpto-tgather.md",
+      "path": "content/docs/designs/a2a3-vpto-tgather.md",
+      "title": "A2/A3 VPTO Gather Lowering — Design Notes",
+      "summary": "Scope: bring tile-level gather (pto.tgather, pto.tgatherb) to the A2/A3",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 14.4
+    },
+    {
+      "id": "docs/designs/a5-urma-gather-emitc-design.md",
+      "path": "content/docs/designs/a5-urma-gather-emitc-design.md",
+      "title": "A5 URMA Gather 高层 IR 与 EmitC 实现设计",
+      "summary": "- 状态：待评审，尚未实现",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 49.2
+    },
+    {
+      "id": "docs/designs/a5-vcg-integer-native-layout.md",
+      "path": "content/docs/designs/a5-vcg-integer-native-layout.md",
+      "title": "Native A5 16-bit integer group-sum layout",
+      "summary": "A5 integer vcgadd consumes 16-bit elements and produces eight 32-bit sums.",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 6.3
+    },
+    {
+      "id": "docs/designs/acc-store-structured-interface.md",
+      "path": "content/docs/designs/acc-store-structured-interface.md",
+      "title": "accstore 统一接口设计",
+      "summary": "accstore 的目标接口只保留 targetprofile 可用的 L0C -> OUT 结构化语义：",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 11.1
+    },
+    {
+      "id": "docs/designs/adr-1463-safe-scale-address-hoisting.md",
+      "path": "content/docs/designs/adr-1463-safe-scale-address-hoisting.md",
+      "title": "ADR: safe A5 scale-address hoisting",
+      "summary": "Status: proposed",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 3.6
+    },
+    {
+      "id": "docs/designs/adr-1640-peer-contract-verification.md",
+      "path": "content/docs/designs/adr-1640-peer-contract-verification.md",
+      "title": "ADR: verify frontend peer contracts at stable module boundaries",
+      "summary": "Status: proposed",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 2.9
+    },
+    {
+      "id": "docs/designs/adr-983-fusion-sync-boundary.md",
+      "path": "content/docs/designs/adr-983-fusion-sync-boundary.md",
+      "title": "ADR: preserve A5 vector fusion boundaries during automatic synchronization",
+      "summary": "- Status: Proposed",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 3.5
+    },
+    {
+      "id": "docs/designs/cce-mlir-vgather-intrinsic-mismatch.md",
+      "path": "content/docs/designs/cce-mlir-vgather-intrinsic-mismatch.md",
+      "title": "cce-mlir: vgather/vgatherblock emits the wrong LLVM intrinsic form (mismatched vs bisheng)",
+      "summary": "Filing-ready summary of a correctness bug in cce-mlir's HIVM→LLVM lowering for",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 6.8
+    },
+    {
+      "id": "docs/designs/ci-board-validation-guide.md",
+      "path": "content/docs/designs/ci-board-validation-guide.md",
+      "title": "PTOAS CI 与上板测试说明",
+      "summary": "本文说明 PTOAS 当前与开发者最相关的 4 条验证链路：",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 13.9
+    },
+    {
+      "id": "docs/designs/continuous-short-store-membar.md",
+      "path": "content/docs/designs/continuous-short-store-membar.md",
+      "title": "Continuous short stores with automatic memory barriers",
+      "summary": "VMI short stores may require a stateful vstus stream and a terminal",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 3.7
+    },
+    {
+      "id": "docs/designs/cube-load-nd2nz-dn2nz-interface.md",
+      "path": "content/docs/designs/cube-load-nd2nz-dn2nz-interface.md",
+      "title": "cubeloadnd2nz / cubeloaddn2nz 接口统一性整理",
+      "summary": "本文只做一件事：基于 pto-isa 的真实 A5 用法，整理 cubeloadnd2nz 和 cubeloaddn2nz 对应底层接口的参数语义与典型使用场景，评估两者是否可以收敛到同一套上层接口模型。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 19.3
+    },
+    {
+      "id": "docs/designs/debug-ops-scope.md",
+      "path": "content/docs/designs/debug-ops-scope.md",
+      "title": "Conditional assertions and persistent tensor dumps",
+      "summary": "This change addresses the debug-interface subtask of the instruction-coverage",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 4.2
+    },
+    {
+      "id": "docs/designs/fixpipe-tpipe-design.md",
+      "path": "content/docs/designs/fixpipe-tpipe-design.md",
+      "title": "tpipe 支持 fixpipe 接口设计",
+      "summary": "最新 pto-isa 已提供 TPUSH<Pipe, TileProd, TConfig>(pipe, tile) 这一类",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 76.0
+    },
+    {
+      "id": "docs/designs/generated-public-interface-audit.md",
+      "path": "content/docs/designs/generated-public-interface-audit.md",
+      "title": "Generated public interface audit",
+      "summary": "This audit addresses PTOAS #1546",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 15.1
+    },
+    {
+      "id": "docs/designs/mad-lowering-contract-design.md",
+      "path": "content/docs/designs/mad-lowering-contract-design.md",
+      "title": "mad 族泛化 lowering 规则设计",
+      "summary": "mad 族当前已经拆成 semantic op 和 raw op，但 lowering 仍然不够泛化：",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 20.5
+    },
+    {
+      "id": "docs/designs/mad-semantic-op-design.md",
+      "path": "content/docs/designs/mad-semantic-op-design.md",
+      "title": "mad 族语义化 op 设计",
+      "summary": "把 pto.mad / pto.madmx 从“按 ISA 位域拼装”收敛成“语义自描述” op。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 15.1
+    },
+    {
+      "id": "docs/designs/mix-kernel-mix-backend-compile-flow.md",
+      "path": "content/docs/designs/mix-kernel-mix-backend-compile-flow.md",
+      "title": "Mix-Kernel and Mix-Backend Compile Flow",
+      "summary": "This document describes the current PTOAS implementation for two related",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 21.4
+    },
+    {
+      "id": "docs/designs/module-backend-attr-and-mixed-fatobj.md",
+      "path": "content/docs/designs/module-backend-attr-and-mixed-fatobj.md",
+      "title": "Module Backend Driver and Object Emission",
+      "summary": "This design adds a module-level backend selector and reorganizes ptoas around",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 15.9
+    },
+    {
+      "id": "docs/designs/mx-grp-axis-and-exponent-zz-design.md",
+      "path": "content/docs/designs/mx-grp-axis-and-exponent-zz-design.md",
+      "title": "A5 MX TQUANT grpaxis 与 exponent X-to-ZZ TMOV 设计",
+      "summary": "- 关联 issue：#1185",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 110.3
+    },
+    {
+      "id": "docs/designs/nz-layout-inference-alignment.md",
+      "path": "content/docs/designs/nz-layout-inference-alignment.md",
+      "title": "PTOAS Layout::NZ 推断与 pto-isa 标准五维形对齐",
+      "summary": "关联 issue: #527。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 17.4
+    },
+    {
+      "id": "docs/designs/pto-common-value-op-mapping.md",
+      "path": "content/docs/designs/pto-common-value-op-mapping.md",
+      "title": "PTO Common Value Operation Mapping",
+      "summary": "This document is the implementation inventory for making pto. the single",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 19.6
+    },
+    {
+      "id": "docs/designs/ptoas-auto-sync-design.md",
+      "path": "content/docs/designs/ptoas-auto-sync-design.md",
+      "title": "PTOAS InsertSync 自动同步机制",
+      "summary": "本文围绕三个核心问题展开：依赖如何判定、同步如何插入、event id 如何分配。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 47.0
+    },
+    {
+      "id": "docs/designs/ptoas-compiler-dso-wheel-linking.md",
+      "path": "content/docs/designs/ptoas-compiler-dso-wheel-linking.md",
+      "title": "PTOAS Compiler DSO and Wheel Linking Design",
+      "summary": "This design is implemented. Development and normal regression builds keep",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 28.7
+    },
+    {
+      "id": "docs/designs/ptoas-core-so-decouple-procedure.md",
+      "path": "content/docs/designs/ptoas-core-so-decouple-procedure.md",
+      "title": "PTOAS core.so 解耦操作流程",
+      "summary": "把 pybind11 绑定实现 PTOModule.cpp 从共享编译器 DSO libPTOASCompiler 移回 core 扩展，使 libPTOASCompiler 变成与 CPython 版本无关、可跨多个 Python ABI 共享的一份。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 13.9
+    },
+    {
+      "id": "docs/designs/ptoas-debug-name-hints-design.md",
+      "path": "content/docs/designs/ptoas-debug-name-hints-design.md",
+      "title": "PTOAS 变量名保留与调试名提示设计",
+      "summary": "本文定义 issue #337 对应的能力：",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 10.2
+    },
+    {
+      "id": "docs/designs/ptoas-emit-device-object.md",
+      "path": "content/docs/designs/ptoas-emit-device-object.md",
+      "title": "ptoas emit device object（VPTO 可重定位 AI Core device object 输出）",
+      "summary": "对应 issue #1726。为 VPTO 后端新增一种显式输出模式：跳过 host stub 编译与",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 10.3
+    },
+    {
+      "id": "docs/designs/ptoas-emit-fatobj.md",
+      "path": "content/docs/designs/ptoas-emit-fatobj.md",
+      "title": "ptoas emit fatobj",
+      "summary": "允许只有一个 module，但是最多每个 kernelkind 一个 module，只有vector|cube两类 module",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 6.0
+    },
+    {
+      "id": "docs/designs/ptoas-implicit-tmp-materialization-design.md",
+      "path": "content/docs/designs/ptoas-implicit-tmp-materialization-design.md",
+      "title": "PTOAS Implicit Tmp Materialization Design",
+      "summary": "PTOAS 前端 IR 中很多 tile op 的 tmp operand 是可选的。当前如果用户没有显式写 tmp，PTOAS 会继续 lowering 到后端不带 tmp 的 C++ 接口。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 35.4
+    },
+    {
+      "id": "docs/designs/ptoas-largest-first-fit-four-gates-memplan-design.md",
+      "path": "content/docs/designs/ptoas-largest-first-fit-four-gates-memplan-design.md",
+      "title": "PTOAS Largest-First-Fit 与四道冲突闸门内存规划设计",
+      "summary": "状态更新：legacy memplan（PTOPlanMemory.cpp）与 --plan-memory-impl 开关已删除，",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 32.7
+    },
+    {
+      "id": "docs/designs/ptoas-llvm19-downgrade.md",
+      "path": "content/docs/designs/ptoas-llvm19-downgrade.md",
+      "title": "PTOAS LLVM 19 Downgrade",
+      "summary": "PTOAS has been ported from LLVM/MLIR 21.1.8 to LLVM/MLIR 19.1.7. LLVM 19 is",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 8.6
+    },
+    {
+      "id": "docs/designs/ptoas-memory-consistency-design.md",
+      "path": "content/docs/designs/ptoas-memory-consistency-design.md",
+      "title": "PTOAS 内存一致性设计",
+      "summary": "本文说明 PTOAS 当前暴露的内存一致性 IR，以及为什么暂时移除自动",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 3.4
+    },
+    {
+      "id": "docs/designs/ptoas-mlir-namespace-and-native-isolation.md",
+      "path": "content/docs/designs/ptoas-mlir-namespace-and-native-isolation.md",
+      "title": "PTOAS MLIR Python Namespace and Native Isolation Design",
+      "summary": "This document records the agreed migration direction and its constraints. The",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 27.8
+    },
+    {
+      "id": "docs/designs/ptoas-multi-buffer-explicit-design.md",
+      "path": "content/docs/designs/ptoas-multi-buffer-explicit-design.md",
+      "title": "PTOAS Multi-Buffer 显式表达 + 自动同步 设计",
+      "summary": "本文设计 PTOAS 一套新的 multi-buffer 表达方案，覆盖：",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 24.6
+    },
+    {
+      "id": "docs/designs/ptoas-python-launcher-layout.md",
+      "path": "content/docs/designs/ptoas-python-launcher-layout.md",
+      "title": "PTOAS Python Launcher Layout Design",
+      "summary": "This document records the internal launcher contract for the Python-backed",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 16.5
+    },
+    {
+      "id": "docs/designs/ptoas-tile-native-mainline-op-migration.md",
+      "path": "content/docs/designs/ptoas-tile-native-mainline-op-migration.md",
+      "title": "PTOAS Tile-Native Mainline 按 Op 迁移设计",
+      "summary": "PTOAS 当前主 pipeline 在内存规划前后包含两个 ModuleOp pass：",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 22.8
+    },
+    {
+      "id": "docs/designs/ptoas-tileop-expand-design.md",
+      "path": "content/docs/designs/ptoas-tileop-expand-design.md",
+      "title": "Tile Lib 向量库方案设计",
+      "summary": "当前从 DSL 到硬件二进制的完整编译栈如下：",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 61.8
+    },
+    {
+      "id": "docs/designs/ptoas-tpush-tpop-design.md",
+      "path": "content/docs/designs/ptoas-tpush-tpop-design.md",
+      "title": "TALLOC/TPUSH/TPOP 前端接口与 PTOAS 实现设计",
+      "summary": "本文定义PTOAS TALLOC/TPUSH/TPOP 前端IR接口，以及其在 PTOAS 内部的 lowering、地址传播、flag 分配和 EmitC 映射规则。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 53.1
+    },
+    {
+      "id": "docs/designs/ptoas-unified-sync-design.md",
+      "path": "content/docs/designs/ptoas-unified-sync-design.md",
+      "title": "PTOAS Unified Intra-Core Sync Allocator Design",
+      "summary": "--enable-unified-sync allocates intra-core synchronization for one function",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 32.1
+    },
+    {
+      "id": "docs/designs/ptoas_persistent_simt_fragment_plan.md",
+      "path": "content/docs/designs/ptoas_persistent_simt_fragment_plan.md",
+      "title": "PTOAS SIMT 寄存器驻留 fragment 方案",
+      "summary": "RMSNorm 中存在重复的 UB 读取。权重 W 已从 GM 搬入 UB，但每个 token 进入 SimtVF 时仍需将 wub 读入寄存器；以 batch/NCORES = 64 为例，每核重复 64 次。目标是在同一 kernel 的多个 SimtVF…",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 51.5
+    },
+    {
+      "id": "docs/designs/ptodsl-ast-preprocess-control-flow.md",
+      "path": "content/docs/designs/ptodsl-ast-preprocess-control-flow.md",
+      "title": "PTODSL AST Rewrite Control Flow Design",
+      "summary": "PTODSL uses Python tracing today. Native Python if and for execute while",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 7.1
+    },
+    {
+      "id": "docs/designs/ptodsl-elementwise-1d-2d-design.md",
+      "path": "content/docs/designs/ptodsl-elementwise-1d-2d-design.md",
+      "title": "PTODSL Element-wise 1D/2D Template Design",
+      "summary": "This document is the implementation inventory and design baseline for adding",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 39.7
+    },
+    {
+      "id": "docs/designs/ptodsl-loop-unroll-hint-design.md",
+      "path": "content/docs/designs/ptodsl-loop-unroll-hint-design.md",
+      "title": "PTODSL / PTOAS Loop Unroll Hint 设计文档",
+      "summary": "修订记录（v5）：新增 pto-promote-persistent-fragment-loops——",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 59.8
+    },
+    {
+      "id": "docs/designs/ptodsl-redesign-of-simd-simt-cube-subkernel.md",
+      "path": "content/docs/designs/ptodsl-redesign-of-simd-simt-cube-subkernel.md",
+      "title": "PTODSL TileOp 单核纯 UB 设计",
+      "summary": "@pto.tileop 是可复用的片上计算 helper。调用者先完成 Tile 的分配和数据搬运，",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 14.9
+    },
+    {
+      "id": "docs/designs/ptodsl-scalar-adaptation-coercion.md",
+      "path": "content/docs/designs/ptodsl-scalar-adaptation-coercion.md",
+      "title": "PTODSL Scalar Adaptation and Coercion Design",
+      "summary": "PTODSL has several frontend paths that accept authored scalar values and lower",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 8.8
+    },
+    {
+      "id": "docs/designs/ptodsl-simt-micro-op-api-design.md",
+      "path": "content/docs/designs/ptodsl-simt-micro-op-api-design.md",
+      "title": "PTO-DSL SIMT Micro-op API Design",
+      "summary": "This document records the PTO-DSL frontend design plan for the SIMT micro-op",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 16.2
+    },
+    {
+      "id": "docs/designs/ptodsl-struct-frontend-design.md",
+      "path": "content/docs/designs/ptodsl-struct-frontend-design.md",
+      "title": "PTODSL Struct 前端支持设计",
+      "summary": "状态： 已实现，待合并",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 19.1
+    },
+    {
+      "id": "docs/designs/ptodsl-tilelib-template-selection-design.md",
+      "path": "content/docs/designs/ptodsl-tilelib-template-selection-design.md",
+      "title": "PTODSL TileLib Template Selection Design",
+      "summary": "PTOAS uses the PTODSL-native TileLib implementation for VPTO tile-op expansion.",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 9.8
+    },
+    {
+      "id": "docs/designs/ptodsl-tiletrace-poc-proposal.md",
+      "path": "content/docs/designs/ptodsl-tiletrace-poc-proposal.md",
+      "title": "ptodsl vpto POC Proposal",
+      "summary": "Today we have two very different authoring paths for VPTO-related Python DSLs:",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 6.7
+    },
+    {
+      "id": "docs/designs/shared-memory-analysis.md",
+      "path": "content/docs/designs/shared-memory-analysis.md",
+      "title": "Shared memory analysis",
+      "summary": "This change extracts MR379's value-range, access-region and dependence proofs",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 6.8
+    },
+    {
+      "id": "docs/designs/slot-event-protocol-dedup.md",
+      "path": "content/docs/designs/slot-event-protocol-dedup.md",
+      "title": "Deduplicating existing slot event protocols",
+      "summary": "The normal automatic-sync pipeline runs deduplicateSlotEventFamilies after",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 6.8
+    },
+    {
+      "id": "docs/designs/textract-nd-to-2xnz-design.md",
+      "path": "content/docs/designs/textract-nd-to-2xnz-design.md",
+      "title": "TEXTRACT ND to 2xNZ 双输出接口设计",
+      "summary": "本文定义 PTOAS 对 PTO-ISA TEXTRACT 双输出 ND-to-2xNZ overload 的完整承载方案，",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 133.0
+    },
+    {
+      "id": "docs/designs/tile-provenance.md",
+      "path": "content/docs/designs/tile-provenance.md",
+      "title": "Tile provenance and descriptor capture",
+      "summary": "TileProvenance.h provides the shared, read-only source graph for tile",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 6.4
+    },
+    {
+      "id": "docs/designs/tilelang-cube-dsl-design.md",
+      "path": "content/docs/designs/tilelang-cube-dsl-design.md",
+      "title": "TileLang Cube DSL Design",
+      "summary": "状态： 需求对齐完成，尚未实现",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 25.5
+    },
+    {
+      "id": "docs/designs/tilelang-st-framework.md",
+      "path": "content/docs/designs/tilelang-st-framework.md",
+      "title": "TileLang ST 精度验证框架",
+      "summary": "本文从 TileLang 库开发者的视角介绍当前 test/tilelangst 框架的使用方式。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 21.4
+    },
+    {
+      "id": "docs/designs/unit-flag-sync-overview.md",
+      "path": "content/docs/designs/unit-flag-sync-overview.md",
+      "title": "Unit Flag 与自动同步",
+      "summary": "Cube 上一次矩阵计算跨两条流水线：PIPEM 上的 MAD（Multiply-ADd）做 C = A×B，结果落在 L0C/ACC；PIPEFIX 上的 fixpipe 把结果搬出去。两者异步，所以需要同步。常规做法是一对显式事件：",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 17.3
+    },
+    {
+      "id": "docs/designs/vdiv-division-precision-compatibility.md",
+      "path": "content/docs/designs/vdiv-division-precision-compatibility.md",
+      "title": "vdiv division precision compatibility contract",
+      "summary": "This note fixes the compatibility mapping for the pto.vdiv / pto.vmi.vdiv",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 9.5
+    },
+    {
+      "id": "docs/designs/vecscope-membar-design.md",
+      "path": "content/docs/designs/vecscope-membar-design.md",
+      "title": "VecScope MemBar 自动插入设计",
+      "summary": "VecScope 内的 UB（Unified Buffer）向量和标量内存访问可能由不同硬件流水线执行。硬件不会",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 41.3
+    },
+    {
+      "id": "docs/designs/vecscope-membar-dynamic-streams.md",
+      "path": "content/docs/designs/vecscope-membar-dynamic-streams.md",
+      "title": "动态连续短写与跨行同步分析",
+      "summary": "开启 --enable-vecscope-mem-bar=true 时，PTOAS 可以在无需用户填写上界或断言的情况下优化部分动态连续短写。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 4.7
+    },
+    {
+      "id": "docs/designs/vf_costmodel_external_planner_protocol.md",
+      "path": "content/docs/designs/vf_costmodel_external_planner_protocol.md",
+      "title": "PTOAS + VfSim Costmodel 接口设计",
+      "summary": "本文描述 PTOAS 以源码级 submodule 方式接入 VfSimulator costmodel 的当前接口形式。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 11.0
+    },
+    {
+      "id": "docs/designs/vmi-deleted-lit-coverage.md",
+      "path": "content/docs/designs/vmi-deleted-lit-coverage.md",
+      "title": "删除 lit 的合法 N 子场景覆盖审计",
+      "summary": "基线：204a703a8。范围：git diff --name-only --diff-filter=D 204a703a8 e75b606a8 -- test/lit 列出的 126 个路径（包括一个 Inputs fixture）。主体为静态证据清单；下列…",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 81.4
+    },
+    {
+      "id": "docs/designs/vmi-e2b-scale-broadcast-optimization.md",
+      "path": "content/docs/designs/vmi-e2b-scale-broadcast-optimization.md",
+      "title": "VMI E2B Scale Broadcast Optimization Study",
+      "summary": "本文推演 VMI 是否能把 block quant 中的 scale broadcast 自动优化成",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 27.2
+    },
+    {
+      "id": "docs/designs/vmi-group-value-cast-broadcast-generalization.md",
+      "path": "content/docs/designs/vmi-group-value-cast-broadcast-generalization.md",
+      "title": "VMI Group-Value Cast And Broadcast Generalization",
+      "summary": "This note describes the generalized rule behind the",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 20.2
+    },
+    {
+      "id": "docs/designs/vmi-implementation-manual.md",
+      "path": "content/docs/designs/vmi-implementation-manual.md",
+      "title": "VMI 实现手册",
+      "summary": "当前接线：独立 vmi-layout-fold pass 已删除；精确 ensurelayout A → B → A",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 190.4
+    },
+    {
+      "id": "docs/designs/vmi-introduction.md",
+      "path": "content/docs/designs/vmi-introduction.md",
+      "title": "VMI 介绍",
+      "summary": "本文介绍 VMI 的设计入口：VMI 解决什么问题，layout 有哪些，pass pipeline",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 31.8
+    },
+    {
+      "id": "docs/designs/vmi-lane-stride-generalization-design.md",
+      "path": "content/docs/designs/vmi-lane-stride-generalization-design.md",
+      "title": "VMI Lane-Stride Layout Generalization Design",
+      "summary": "已过期，仅保留为历史设计记录。 文中的 vmi-layout-fold 及其 folding 方案不代表当前实现；该 pass 已删除。当前布局支持和 lowering 以 VMIPAT 为准，见 VMIPAT 编写手册。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 26.6
+    },
+    {
+      "id": "docs/designs/vmi-lane-stride-generalization-implementation.md",
+      "path": "content/docs/designs/vmi-lane-stride-generalization-implementation.md",
+      "title": "VMI Lane-Stride Layout Generalization Implementation Plan",
+      "summary": "本文记录历史方案。当前 compact 和 lane-stride cast 都由 VMIPAT 注册为候选，由布局分配器按成本选择。见 VMIPAT 编写手册。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 71.9
+    },
+    {
+      "id": "docs/designs/vmi-layout-assignment-implementation.md",
+      "path": "content/docs/designs/vmi-layout-assignment-implementation.md",
+      "title": "VMI Layout Assignment Implementation Plan",
+      "summary": "本文记录历史方案。当前默认流水线由布局分配器选择 VMIPAT 候选，独立的 layout-fold pass 已删除。见 VMI 介绍。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 83.4
+    },
+    {
+      "id": "docs/designs/vmi-layout-assignment-lowering-design.md",
+      "path": "content/docs/designs/vmi-layout-assignment-lowering-design.md",
+      "title": "VMI Layout Assignment And Lowering Design",
+      "summary": "本文是新的 VMI layout assignment / lowering 设计文档。它只以",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 40.2
+    },
+    {
+      "id": "docs/designs/vmi-layout-lowering-cases.md",
+      "path": "content/docs/designs/vmi-layout-lowering-cases.md",
+      "title": "VMI Layout Lowering Cases",
+      "summary": "本文是 VMI layout/lowering 的典型 case catalog，不是完整设计总文档。它只回答一个问题：",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 209.6
+    },
+    {
+      "id": "docs/designs/vmi-layout-relation-rematerialization-design.md",
+      "path": "content/docs/designs/vmi-layout-relation-rematerialization-design.md",
+      "title": "VMI Layout Relation-Aware Rematerialization Design",
+      "summary": "本文描述 VMI layout optimization 中 relation-aware rematerialization 的设计。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 6.0
+    },
+    {
+      "id": "docs/designs/vmi-layout-relation-rematerialization-implementation.md",
+      "path": "content/docs/designs/vmi-layout-relation-rematerialization-implementation.md",
+      "title": "VMI Layout Relation-Aware Rematerialization Implementation Plan",
+      "summary": "本文是 vmi-layout-relation-rematerialization-design.md 的实现计划。目标是",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 9.3
+    },
+    {
+      "id": "docs/designs/vmi-layout-request-propagation.md",
+      "path": "content/docs/designs/vmi-layout-request-propagation.md",
+      "title": "VMI Layout Request Propagation",
+      "summary": "This document describes VMI layout request propagation for layout assignment",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 59.2
+    },
+    {
+      "id": "docs/designs/vmi-mxfp8-32x32-expected-lowering.md",
+      "path": "content/docs/designs/vmi-mxfp8-32x32-expected-lowering.md",
+      "title": "VMI MXFP8 32x32 Expected VPTO Lowering",
+      "summary": "本文记录 test/vpto/cases/vminew/kernels/tquant-mxfp8-32x32-nd/kernel.pto",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 15.3
+    },
+    {
+      "id": "docs/designs/vmi-physical-memory-access-legalization-design.md",
+      "path": "content/docs/designs/vmi-physical-memory-access-legalization-design.md",
+      "title": "VMI 物理访存规划与 VPTO 合法化设计",
+      "summary": "本文档定义 VMI 访存在完成 layout assignment 后，如何先形成与具体 VPTO",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 37.1
+    },
+    {
+      "id": "docs/designs/vmi-vmull-pair-result-lowering-design.md",
+      "path": "content/docs/designs/vmi-vmull-pair-result-lowering-design.md",
+      "title": "VMI VMULL Pair-Result Lowering Design",
+      "summary": "Proposed design for mouliangyu/PTOAS:feature-vmi.",
+      "cat": "designs",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 19.3
+    },
+    {
+      "id": "docs/designs/vmipat-native-backend-validation.md",
+      "path": "content/docs/designs/vmipat-native-backend-validation.md",
+      "title": "VMIPAT native backend 验收记录",
+      "summary": "默认构建由 Python pattern 生成候选查询、cost 和 lowering C++，移除旧 catalog binary/text backend、incbin 接线与运行时 fragment/type 文本解析。生成器共享同构函数和参数表，不为每…",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 2.8
+    },
+    {
+      "id": "docs/designs/vmipat-pattern-authoring-guide.md",
+      "path": "content/docs/designs/vmipat-pattern-authoring-guide.md",
+      "title": "Copyright (c) 2026 Huawei Technologies Co., Ltd.",
+      "summary": "aritycontract.py 的 maskcarrier、physicalpartsmask 和 maskwindows",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 42.2
+    },
+    {
+      "id": "docs/designs/vpto-address-analysis-design-zh.md",
+      "path": "content/docs/designs/vpto-address-analysis-design-zh.md",
+      "title": "VPTO 通用地址分析设计",
+      "summary": "本文档提出一套面向 PTOAS VPTO 层的通用地址分析框架。它不是",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 28.4
+    },
+    {
+      "id": "docs/designs/vpto-bridge-reimplementation.md",
+      "path": "content/docs/designs/vpto-bridge-reimplementation.md",
+      "title": "VPTO C++ Bridge 技术设计",
+      "summary": "VPTO C++ Bridge 为部分 PTO 操作提供一条受控的 C++ wrapper 生成与调用路径。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 9.2
+    },
+    {
+      "id": "docs/designs/vpto-comm-model-design.md",
+      "path": "content/docs/designs/vpto-comm-model-design.md",
+      "title": "VPTO 通信模型",
+      "summary": "本文描述跨 rank 通信的编程模型：对称共享内存、单边访问、完成与可见性约定，",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 6.6
+    },
+    {
+      "id": "docs/designs/vpto-scheduler-framework.md",
+      "path": "content/docs/designs/vpto-scheduler-framework.md",
+      "title": "VPTO 指令调度 Pass 设计与实现",
+      "summary": "本文只描述当前代码已经实现的pto-vpto-scheduler的行为。尚未实现或需要实测后调整的内容统一放在最后一节。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 60.4
+    },
+    {
+      "id": "docs/designs/vpto-section-sugar.md",
+      "path": "content/docs/designs/vpto-section-sugar.md",
+      "title": "VPTO section sugar",
+      "summary": "VPTO fatobj 工作流当前使用显式双 module 编程模型：",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 7.8
+    },
+    {
+      "id": "docs/designs/vpto-simt-keep-resume-design.md",
+      "path": "content/docs/designs/vpto-simt-keep-resume-design.md",
+      "title": "VPTO SIMT pto.keep / pto.resume 设计",
+      "summary": "当前 VPTO 已支持通过 pto.storevfsimtinfo + func.call @simtfunc(...) + pto.gettidx/y/z 表达一次 SIMT VF 调用。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 11.6
+    },
+    {
+      "id": "docs/designs/vpto-soft-postupdate-design-zh.md",
+      "path": "content/docs/designs/vpto-soft-postupdate-design-zh.md",
+      "title": "VPTO Soft Post-Update 优化 Pass 设计文档",
+      "summary": "本文档设计一个新的 PTOAS pass——VPTOSoftPostUpdate，在 MLIR 层（LLVM lowering 之前）将非 Post-Update 形式的 VPTO 访存操作转换为 Post-Update 形式。首期目标指令为已支持 updat…",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 39.7
+    },
+    {
+      "id": "docs/designs/vpto-vfsimt-size-object-patch-plan.md",
+      "path": "content/docs/designs/vpto-vfsimt-size-object-patch-plan.md",
+      "title": "VPTO 寄存器驻留场景下的 VFSIMT code size 修复方案",
+      "summary": "PTOAS 使用 pto.keep/pto.resume 在连续 SIMT VF 调用之间保留寄存器值。",
+      "cat": "designs",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 21.9
+    },
+    {
+      "id": "docs/release/PTO-micro-Instruction-SPEC-v0.4.md",
+      "path": "content/docs/release/PTO-micro-Instruction-SPEC-v0.4.md",
+      "title": "PTO micro Instruction Spec — Draft (A5)",
+      "summary": "- v0.4: Update DMA instruction docs and add PTO Tile Instruction SPEC",
+      "cat": "release",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 211.5
+    },
+    {
+      "id": "docs/release/PTO-tile-Instruction-SPEC-v0.4.md",
+      "path": "content/docs/release/PTO-tile-Instruction-SPEC-v0.4.md",
+      "title": "PTO Tile Instruction SPEC (A5)",
+      "summary": "- v0.4: Initial PTO Tile Instruction SPEC covering core TileOps",
+      "cat": "release",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 75.2
+    },
+    {
+      "id": "docs/release/vpto-spec-v0.1.md",
+      "path": "content/docs/release/vpto-spec-v0.1.md",
+      "title": "PTO micro Instruction Spec — Draft (A5)",
+      "summary": "- v0.1: Doc Init",
+      "cat": "release",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 171.4
+    },
+    {
+      "id": "docs/release/vpto-spec-v0.2.md",
+      "path": "content/docs/release/vpto-spec-v0.2.md",
+      "title": "PTO micro Instruction Spec — Draft (A5)",
+      "summary": "- v0.2: Update micro Instruction latency and throughput",
+      "cat": "release",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 184.7
+    },
+    {
+      "id": "docs/release/vpto-spec-v0.3.md",
+      "path": "content/docs/release/vpto-spec-v0.3.md",
+      "title": "PTO micro Instruction Spec — Draft (A5)",
+      "summary": "- v0.3: Add runtime block query and vector-interval legality notes; Normalize load/store distribution families; Update getbuf/rlsb…",
+      "cat": "release",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 205.6
+    },
+    {
+      "id": "docs/ci/a5-nightly-board.md",
+      "path": "content/docs/ci/a5-nightly-board.md",
+      "title": "A5 nightly board validation (GitCode CI)",
+      "summary": "A5 (Ascend950PR) board validation used to run on board host 52. That host was",
+      "cat": "ci",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 30.6
+    },
+    {
+      "id": "docs/ci/pypto-compat.md",
+      "path": "content/docs/ci/pypto-compat.md",
+      "title": "PyPTO compatibility nightly",
+      "summary": "PTOAS is consumed by PyPTO as a",
+      "cat": "ci",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 19.4
+    },
+    {
+      "id": "docs/ci/pypto-lib-a5.md",
+      "path": "content/docs/ci/pypto-lib-a5.md",
+      "title": "pypto-lib A5 board nightly",
+      "summary": "pypto-lib is the model and example library built on PyPTO, and PyPTO consumes",
+      "cat": "ci",
+      "lang": "en",
+      "ext": "md",
+      "sizeKb": 6.1
+    },
+    {
+      "id": "docs/superpowers/plans/2026-08-21-pr171-cann-wheel-package.md",
+      "path": "content/docs/superpowers/plans/2026-08-21-pr171-cann-wheel-package.md",
+      "title": "PR171 CANN Wheel 安装包恢复实施计划",
+      "summary": "For agentic workers: REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans …",
+      "cat": "ci",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 8.3
+    },
+    {
+      "id": "docs/superpowers/specs/2026-08-20-pr171-cann-wheel-package-design.md",
+      "path": "content/docs/superpowers/specs/2026-08-20-pr171-cann-wheel-package-design.md",
+      "title": "PR171 CANN Wheel 安装包恢复设计",
+      "summary": "PR171 将原有的 CANN CPack/makeself 安装包替换成了自定义 Shell 自解压包，其 payload 只有一个经过修复的 PTOAS wheel：tools/ptoas/wheels/ptoas.whl。",
+      "cat": "ci",
+      "lang": "zh",
+      "ext": "md",
+      "sizeKb": 8.2
+    }
+  ]
+}
