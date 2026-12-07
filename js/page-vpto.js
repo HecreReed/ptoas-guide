@@ -519,7 +519,7 @@ document.addEventListener('DOMContentLoaded', () => {
       { type: 'ch', title: '07 · 双向代码实验室与调试排障清单', sub: 'VMI ⇄ VPTO / Mixed 联动与 pto-test-opt 调试命令', href: '#sec-lab' }
     ],
     crossPages: [
-      { type: 'page', title: '返回：三大方向总目录', sub: '昇腾 (A3/A5/VPTO) · WSE (Linx/pyCircuit) · Agentic Chip Design', href: '../', pillCls: 'pill-slate', pillText: '总目录' },
+      { type: 'page', title: '返回：总览页', sub: '昇腾 (A3/A5/VPTO) · WSE (Linx/pyCircuit) · Agentic Chip Design', href: '../', pillCls: 'pill-slate', pillText: '总览' },
       { type: 'page', title: '昇腾 · Ascend A3 / A5 EmitC 指南', sub: 'A2/A3/A5 Tile / PlanMemory / InsertSync / Comm (118 Ops)', href: '../ascend/', pillCls: 'pill-ascend', pillText: '昇腾 A3/A5' },
       { type: 'page', external: true, title: 'WSE · PTOAS Linx Backend 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验（需仓库授权）', href: LINX_PRIVATE_SITE_URL, pillCls: 'pill-linx', pillText: 'WSE 私有站' },
       { type: 'page', external: true, title: 'WSE · pyCircuit 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验（与 Linx 同门禁）', href: PYCIRCUIT_PRIVATE_SITE_URL, pillCls: 'pill-pycircuit', pillText: 'WSE 私有站' },
