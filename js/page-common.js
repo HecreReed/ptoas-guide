@@ -275,6 +275,7 @@ function createOpWorkbench(rawOps, opts = {}) {
             <button type="button" class="btn btn-sm" id="opVizPauseBtn">⏸ 暂停</button>
           </div>
         </div>
+        <div class="op-viz-params" id="opVizParams"></div>
         <div class="op-viz-stage">
           <canvas id="opVizCanvas" class="sim" width="${OP_VIZ_W}" height="${OP_VIZ_H}"></canvas>
         </div>
@@ -301,6 +302,61 @@ function createOpWorkbench(rawOps, opts = {}) {
     if (opVizEntry) {
       visObs.observe(opVizEntry.el);
       opVizEntry.drawFn(opVizEntry.ctx, 0, opVizEntry);
+    }
+
+    // Mount interactive parameter controls (if available in viz-ascend-vpto.js)
+    const paramBar = document.getElementById('opVizParams');
+    if (paramBar && typeof renderAvVizParamBar === 'function') {
+      const mountParams = () => {
+        paramBar.innerHTML = renderAvVizParamBar(op);
+      };
+      const triggerRedraw = () => {
+        if (opVizEntry) opVizEntry.drawFn(opVizEntry.ctx, opVizEntry.t, opVizEntry);
+      };
+      mountParams();
+      paramBar.addEventListener('input', ev => {
+        const el = ev.target;
+        if (!el || !el.dataset || !el.dataset.avParam) return;
+        const k = el.dataset.avParam;
+        const val = el.type === 'number' ? parseFloat(el.value) : el.value;
+        if (el.type === 'number' && Number.isNaN(val)) return;
+        setAvVizP(op, k, val);
+        triggerRedraw();
+      });
+      paramBar.addEventListener('change', ev => {
+        const el = ev.target;
+        if (!el || !el.dataset || !el.dataset.avParam) return;
+        const k = el.dataset.avParam;
+        const val = el.type === 'number' ? parseFloat(el.value) : el.value;
+        if (el.type === 'number' && Number.isNaN(val)) return;
+        setAvVizP(op, k, val);
+        if (el.dataset.avRebuild === '1') mountParams();
+        triggerRedraw();
+      });
+      paramBar.addEventListener('click', ev => {
+        const resetBtn = ev.target.closest && ev.target.closest('[data-av-reset]');
+        if (resetBtn) {
+          resetAvVizP(op);
+          mountParams();
+          triggerRedraw();
+          return;
+        }
+        const segBtn = ev.target.closest && ev.target.closest('[data-av-seg]');
+        if (segBtn) {
+          const k = segBtn.dataset.avSeg;
+          const v = segBtn.dataset.avVal;
+          setAvVizP(op, k, v);
+          if (segBtn.dataset.avRebuild === '1') mountParams();
+          else {
+            paramBar.querySelectorAll(`[data-av-seg="${k}"]`).forEach(b => b.classList.toggle('active', b === segBtn));
+          }
+          triggerRedraw();
+        }
+      });
+    }
+
+    if (typeof window.linkGlossaryTerms === 'function') {
+      window.linkGlossaryTerms(doc);
     }
 
     const pauseBtn = document.getElementById('opVizPauseBtn');
@@ -442,7 +498,10 @@ function initBidirectionalLab(labsObj, defaultKey) {
     const note = document.getElementById('labNote');
     if (lt) lt.textContent = lab.leftTitle;
     if (rt) rt.textContent = lab.rightTitle;
-    if (note) note.innerHTML = `<strong>联动说明：</strong>${renderInlineMd(lab.note)}（悬停或点击左侧/右侧任意行，即可高亮对应的双向映射关系）`;
+    if (note) {
+      note.innerHTML = `<strong>联动说明：</strong>${renderInlineMd(lab.note)}（悬停或点击左侧/右侧任意行，即可高亮对应的双向映射关系）`;
+      if (typeof window.linkGlossaryTerms === 'function') window.linkGlossaryTerms(note);
+    }
 
     const mk = (arr, lang) => {
       const hl = lang === 'cpp' ? highlightCpp : (lang === 'bash' ? highlightBash : highlightPto);
@@ -586,7 +645,18 @@ function initPageChrome(cfg) {
           if (!q || hay.includes(q)) {
             out.push({ type: 'op', uid: op.uid, title: op.displayName, sub: `[${op.family}] ${op.purpose}`, badge: getOpBadge(op) });
           }
-          if (out.length >= 36) break;
+          if (out.length >= 30) break;
+        }
+      }
+      if (typeof GLOSSARY_TERMS !== 'undefined' && Array.isArray(GLOSSARY_TERMS)) {
+        const rootP = typeof window.detectGlossaryRootPrefix === 'function' ? window.detectGlossaryRootPrefix() : './';
+        for (const t of GLOSSARY_TERMS) {
+          const hay = `${t.term} ${t.full} ${t.desc} ${(t.aliases || []).join(' ')}`.toLowerCase();
+          if (q && hay.includes(q)) {
+            const cp = (typeof CAT_PILL !== 'undefined' && CAT_PILL[t.cat]) || { cls: 'pill-green', label: '术语' };
+            out.push({ type: 'page', title: `术语 · ${t.term}`, sub: `${t.full} — ${t.desc}`, href: `${rootP}glossary/${t.slug}/`, pillCls: cp.cls, pillText: cp.label });
+          }
+          if (out.length >= 44) break;
         }
       }
       matches = out;
@@ -646,6 +716,15 @@ function initPageChrome(cfg) {
         runItem(matches[sel]);
       }
     });
+  }
+
+  // Cross-site blue glossary term auto-linking
+  if (!cfg.skipAutoTermLink && typeof window.linkGlossaryTerms === 'function') {
+    const mainRoot = document.querySelector('main.main') || document.body;
+    window.linkGlossaryTerms(mainRoot);
+  }
+  if (typeof window.observeGlossaryDynamicProse === 'function') {
+    window.observeGlossaryDynamicProse();
   }
 
   applyTheme(getInitialTheme());

@@ -401,6 +401,12 @@ function renderCurrentDocBody(rawText) {
       }
     });
   });
+
+  // Auto-link glossary terms in rendered Markdown prose
+  if (typeof window.linkGlossaryTerms === 'function') {
+    const mdRoot = bodyEl.querySelector('.md-body');
+    if (mdRoot) window.linkGlossaryTerms(mdRoot);
+  }
 }
 
 async function openDoc(docId, opts = {}) {
