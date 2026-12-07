@@ -283,7 +283,7 @@ function drawVptoSched(ctx, t) {
 }
 
 // =========================================================================
-// SIM V4: A2/A3 (220x) UB vs A5 (351x) VReg/SIMT & Bridge / Mixed Fatobj
+// SIM V4: A2/A3 UB vs A5 VReg/SIMT & Bridge / Mixed Fatobj
 // =========================================================================
 const VSIM4_H = 490;
 let vArchMode = 'a3_vs_a5';
@@ -294,11 +294,11 @@ function drawVptoArch(ctx, t) {
   const p = (t % 4.4) / 4.4;
 
   if (vArchMode === 'a3_vs_a5') {
-    txt(ctx, 'SIM V4 · VPTO 硬件代际精准对照：Ascend A2/A3 (220x) vs Ascend A5 (351x)', 24, 26, th.tealText, 12.2, 'left', '800', true);
+    txt(ctx, 'SIM V4 · VPTO 硬件代际精准对照：Ascend A2/A3 vs Ascend A5', 24, 26, th.tealText, 12.2, 'left', '800', true);
 
-    // ---- LEFT: Ascend A2/A3 (220x) ----
+    // ---- LEFT: Ascend A2/A3 ----
     rrect(ctx, 24, 52, 414, 386, 12, th.panel, th.teal, 1.6);
-    txt(ctx, 'Ascend A2 / A3 (220x) — VPTOUbOps (pto.ub.*)', 231, 76, th.tealText, 12.2, 'center', '800', true);
+    txt(ctx, 'Ascend A2 / A3 — VPTOUbOps (pto.ub.*)', 231, 76, th.tealText, 12.2, 'center', '800', true);
     txt(ctx, 'UB 192 KB (16BG×3×4KB) · 无 VReg · 每步算子都须写回 UB', 231, 97, th.muted, 9.5, 'center', '600');
 
     rrect(ctx, 48, 116, 366, 52, 8, th.blueFill, th.blue, 1.3);
@@ -323,9 +323,9 @@ function drawVptoArch(ctx, t) {
     // Live UB round-trip packet on A3
     drawPacket(ctx, { x: 108, y: 168 }, { x: 84, y: 220 }, { x: 108, y: 274 }, p, th.teal, 'UB↔UB');
 
-    // ---- RIGHT: Ascend A5 (351x) ----
+    // ---- RIGHT: Ascend A5 ----
     rrect(ctx, 462, 52, 414, 386, 12, th.panel, th.violet, 1.8);
-    txt(ctx, 'Ascend A5 (351x) — VMI → VMIPAT → pto.vpto.*', 669, 76, th.violetText, 12.2, 'center', '800', true);
+    txt(ctx, 'Ascend A5 — VMI → VMIPAT → pto.vpto.*', 669, 76, th.violetText, 12.2, 'center', '800', true);
     txt(ctx, 'UB 256 KB (8BG×2×16KB, ≤128KB SIMT DCache) · 32×256B VReg', 669, 97, th.muted, 9.5, 'center', '600');
 
     rrect(ctx, 486, 116, 366, 52, 8, th.blueFill, th.blue, 1.3);
@@ -485,7 +485,7 @@ document.addEventListener('DOMContentLoaded', () => {
       onMode: val => {
         vArchMode = val;
         document.getElementById('archInfo').innerHTML = val === 'a3_vs_a5'
-          ? '<strong>Ascend A2/A3 (220x) vs A5 (351x) 执行与同步对照</strong>：A2/A3 在 <code>192KB UB</code> 上执行 <code>pto.ub.*</code> UB-to-UB 运算（8 EventID / <code>pipe_barrier(V)</code> / FFTS+ L2G2L）；A5 在 <code>256KB UB</code> 上通过 <code>vlds/vsts</code> 驱动 <strong>32×256B VReg + 7 Mask + SIMT</strong>，配合 <code>mem_bar(VST_VLD)</code>、32-Slot BufID 与片上 <code>L0C→UB</code> 直通。'
+          ? '<strong>Ascend A2/A3 vs A5 执行与同步对照</strong>：A2/A3 在 <code>192KB UB</code> 上执行 <code>pto.ub.*</code> UB-to-UB 运算（8 EventID / <code>pipe_barrier(V)</code> / FFTS+ L2G2L）；A5 在 <code>256KB UB</code> 上通过 <code>vlds/vsts</code> 驱动 <strong>32×256B VReg + 7 Mask + SIMT</strong>，配合 <code>mem_bar(VST_VLD)</code>、32-Slot BufID 与片上 <code>L0C→UB</code> 直通。'
           : '<strong>Bridge 与 Mixed Fatobj</strong>：默认对 <code>pipe</code> 与 <code>print</code> 开启桥接（<code>cube</code> 按需开启），支持与 EmitC 子模块在 <code>ObjectEmission</code> 链接成单个 fatobj。';
       }
     });

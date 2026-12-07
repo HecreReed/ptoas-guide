@@ -6,8 +6,8 @@
 
 ## 01 · 昇腾（Ascend）
 
-- **Ascend A3（220x · EmitC）**：https://hecrereed.github.io/ptoas-guide/ascend/#sec-a3
-- **Ascend A5（351x · EmitC）**：https://hecrereed.github.io/ptoas-guide/ascend/#sec-a5
+- **Ascend A3（EmitC）**：https://hecrereed.github.io/ptoas-guide/ascend/#sec-a3
+- **Ascend A5（EmitC）**：https://hecrereed.github.io/ptoas-guide/ascend/#sec-a5
   - 完整 Ascend EmitC 手册（118 Ops）：https://hecrereed.github.io/ptoas-guide/ascend/
   - 覆盖 A2/A3 与 A5 架构动图、32B 对齐、PlanMemory、InsertSync / Unit Flag / A5 32-Slot BufID、MXFP8/4、多卡 Comm、118 个逐 Op 实时动图与 IR ⇄ `pto-isa` C++ 双向实验室
 - **Ascend VPTO 原生后端（50 Ops）**：https://hecrereed.github.io/ptoas-guide/vpto/

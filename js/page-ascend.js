@@ -149,7 +149,7 @@ function drawLegend(ctx, xRight, y, items) {
 }
 
 // =========================================================================
-// SIM A1: Ascend A2 / A3 (220x / dav-c220) Exact Hardware Architecture
+// SIM A1: Ascend A2 / A3 Exact Hardware Architecture
 // =========================================================================
 let a3Mode = 'vec';
 let a3Sel = null;
@@ -158,7 +158,7 @@ const A3_BOXES = [
   { id: 'gm', x: 18, y: 50, w: 62, h: 452, desc: '<strong>Global Memory（HBM / DDR）</strong>：全芯片所有 AI Core 共享的外部高带宽显存。在 A2/A3 上，AIC 与 AIV 没有片上直通路径，跨核 CV Mix 通信也必须经 GM RingFIFO（<code>initialize_l2g2l_pipe</code>）中转。' },
   { id: 'l2', x: 94, y: 50, w: 58, h: 452, desc: '<strong>L2 Cache（片上共享二级缓存）</strong>：位于 GM 与所有 AIC/AIV 核之间，缓存高频访问的权重、输入张量以及 L2G2L 跨核 RingFIFO 槽位，显著降低 HBM 带宽压力。' },
   { id: 'l1', x: 286, y: 88, w: 94, h: 96, desc: '<strong>L1 Buffer（512 KB · <code>loc=mat</code> · <code>__cbuf__</code>）</strong>：AIC 一级片上矩阵缓存，32B 对齐，推荐 FRACTAL_NZ 排布。MTE2 从 L2/GM 搬入（支持 ND→NZ），同时支持 FixPipe 将 L0C 写回 L1（<code>TMovCcToCb</code>）。' },
-  { id: 'l0a', x: 462, y: 68, w: 104, h: 32, desc: '<strong>L0A Buffer（64 KB · <code>loc=left</code> · <code>__ca__</code>）</strong>：Cube 左矩阵输入缓存，512B 对齐，ZZ 分形。在 A2/A3（220x）上既可经 <code>MTE1</code> 从 L1 搬入，也保留了 <code>MTE2</code> 从 L2/GM 直连通路。' },
+  { id: 'l0a', x: 462, y: 68, w: 104, h: 32, desc: '<strong>L0A Buffer（64 KB · <code>loc=left</code> · <code>__ca__</code>）</strong>：Cube 左矩阵输入缓存，512B 对齐，ZZ 分形。在 A2/A3 上既可经 <code>MTE1</code> 从 L1 搬入，也保留了 <code>MTE2</code> 从 L2/GM 直连通路。' },
   { id: 'l0b', x: 462, y: 106, w: 104, h: 30, desc: '<strong>L0B Buffer（64 KB · <code>loc=right</code> · <code>__cb__</code>）</strong>：Cube 右矩阵输入缓存，512B 对齐，ZN 分形。由 <code>MTE1</code> 从 L1（或 <code>MTE2</code> 从 L2/GM）加载。' },
   { id: 'bt', x: 462, y: 142, w: 104, h: 23, desc: '<strong>BT Buffer（BiasTable · 1 KB · <code>loc=bias</code>）</strong>：存放矩阵乘偏置（Bias）的专用小缓存，64B 对齐，由 <code>MTE1</code> 从 L1 搬入后直接馈送给 Cube 累加器。' },
   { id: 'fp', x: 462, y: 171, w: 104, h: 23, desc: '<strong>FP Buffer（FixPipe Buffer · 2 KB · <code>loc=scaling</code>）</strong>：存放随路量化/反量化 Scale 参数，128B 对齐，由 <code>FixPipe</code> 从 L1 搬入并在 L0C 写出时实时生效。' },
@@ -176,7 +176,7 @@ function drawAscendA3(ctx, t) {
   drawGridBg(ctx, ARCH_W, A3_H);
   const p = (t % 5.2) / 5.2;
 
-  txt(ctx, 'SIM A1 · Ascend A2 / A3 (220x / dav-c220) 硬件架构 — 1 AIC : 2 AIV 分离部署', 18, 23, th.blueText, 12.2, 'left', '800', true);
+  txt(ctx, 'SIM A1 · Ascend A2 / A3 硬件架构 — 1 AIC : 2 AIV 分离部署', 18, 23, th.blueText, 12.2, 'left', '800', true);
   drawLegend(ctx, ARCH_W - 18, 23, [
     { kind: 'line', color: th.blue, label: '数据流' },
     { kind: 'line', color: th.rose, dashed: true, label: '指令发射' },
@@ -219,7 +219,7 @@ function drawAscendA3(ctx, t) {
   txt(ctx, '无 FP8/FP4 · 8 EventID · 支持 Unit Flag', 888, 63, th.muted, 9.2, 'right', '700', true);
 
   // AIC wires (data)
-  // L2 -> L0A direct MTE2 (220x retains this)
+  // L2 -> L0A direct MTE2 (A2/A3 retains this)
   drawOrthoPath(ctx, [{ x: 152, y: 78 }, { x: 462, y: 78 }], th.blue, 1.5);
   drawUnitBadge(ctx, 232, 78, 'MTE2', th.amberText, th.amberFill, 42, 16);
   // L2 -> L1 MTE2
@@ -435,14 +435,14 @@ function drawAscendA3(ctx, t) {
 }
 
 // =========================================================================
-// SIM A2: Ascend A5 (351x / dav-c310) Exact Hardware Architecture
+// SIM A2: Ascend A5 Exact Hardware Architecture
 // =========================================================================
 let a5Mode = 'vreg';
 let a5Sel = null;
 
 const A5_BOXES = [
   { id: 'gm', x: 18, y: 50, w: 60, h: 486, desc: '<strong>Global Memory（HBM）</strong>：A5 上因新增片上 <code>L0C→UB</code> 与 <code>UB→L1</code> 直通，CV Mix 算子可绕过 GM 完成核间交换（L2L），大幅节省 HBM 带宽与延迟。' },
-  { id: 'l2', x: 92, y: 50, w: 56, h: 486, desc: '<strong>L2 Cache</strong>：在 A5（351x）上，<code>GM → L0A/L0B</code> 与 <code>L1 → GM</code> 直连已裁剪，Cube 侧访存统一经 <code>L2 → MTE2 → L1</code> 进出。' },
+  { id: 'l2', x: 92, y: 50, w: 56, h: 486, desc: '<strong>L2 Cache</strong>：在 A5 上，<code>GM → L0A/L0B</code> 与 <code>L1 → GM</code> 直连已裁剪，Cube 侧访存统一经 <code>L2 → MTE2 → L1</code> 进出。' },
   { id: 'l1', x: 280, y: 86, w: 88, h: 96, desc: '<strong>L1 Buffer（512 KB · <code>loc=mat</code>）</strong>：32B 对齐，FRACTAL_NZ。A5 上<strong>新增 <code>UB → L1</code> 片上直通</strong>（<code>copy_ubuf_to_cbuf</code>）直接接收 AIV0+AIV1 回拼的 NZ 矩阵；同时移除 L1 边界寄存器（不再支持 <code>SetLoadDataBoundary</code>）。' },
   { id: 'l0a', x: 444, y: 71, w: 136, h: 29, desc: '<strong>L0A (64 KB) + ★ ScaleLeft (4 KB)</strong>：A5 新增 4 KB <code>ScaleLeft</code>（<code>loc=scale_left</code>），存放 OCP MXFP8/MXFP4 的 E8M0 微缩放因子，经 <code>MTE1</code>（<code>TExtractToAmx</code>）与 L0A 同步供给 Cube MX。' },
   { id: 'l0b', x: 444, y: 105, w: 136, h: 29, desc: '<strong>L0B (64 KB) + ★ ScaleRight (4 KB)</strong>：A5 新增 4 KB <code>ScaleRight</code>（<code>loc=scale_right</code>），经 <code>MTE1</code>（<code>TExtractToBmx</code>）从 L1 搬入右矩阵微缩放因子。' },
@@ -463,7 +463,7 @@ function drawAscendA5(ctx, t) {
   drawGridBg(ctx, ARCH_W, A5_H);
   const p = (t % 5.4) / 5.4;
 
-  txt(ctx, 'SIM A2 · Ascend A5 (351x / dav-c310) 硬件架构', 18, 23, th.violetText, 12.2, 'left', '800', true);
+  txt(ctx, 'SIM A2 · Ascend A5 硬件架构', 18, 23, th.violetText, 12.2, 'left', '800', true);
   drawLegend(ctx, ARCH_W - 18, 23, [
     { kind: 'line', color: th.teal, label: 'A5 新增直通' },
     { kind: 'line', color: th.rose, dashed: true, label: '指令发射' },
@@ -496,7 +496,7 @@ function drawAscendA5(ctx, t) {
   txt(ctx, 'AIC · Cube Core (×1)', 184, 60.5, th.violetText, 10.2, 'left', '800', true);
   txt(ctx, 'A5 升级：L0C 256KB · ScaleL/R · MXFP8/4', 888, 60.5, th.muted, 9.0, 'right', '700', true);
 
-  // Pruned GM->L0A/B indicator (teaches real 351x change!)
+  // Pruned GM->L0A/B indicator (A5 change)
   ctx.save();
   ctx.strokeStyle = th.muted;
   ctx.globalAlpha = 0.55;
@@ -1093,9 +1093,9 @@ function drawAscendSync(ctx, t) {
     // MODE 4: Split-Screen Cross-Core Comparison: A3 (L2G2L + FFTS+ SU-Stall) vs A5 (L2L + SC Per-Pipe Stall)
     txt(ctx, 'SIM A5 · AIC ↔ AIV 跨核协同本质对比：A3 (L2G2L + FFTS+ 整核阻塞) vs A5 (L2L 直通 + SC 流水线级阻塞)', 22, 24, th.tealText, 11.6, 'left', '800', true);
 
-    // ---- LEFT HALF: Ascend A2/A3 (220x) ----
+    // ---- LEFT HALF: Ascend A2/A3 ----
     rrect(ctx, 22, 48, 428, 398, 12, th.panel, th.amber, 1.6);
-    txt(ctx, 'Ascend A2 / A3 (220x) — L2G2L + FFTS+ mode2', 236, 70, th.amberText, 11.6, 'center', '800', true);
+    txt(ctx, 'Ascend A2 / A3 — L2G2L + FFTS+ mode2', 236, 70, th.amberText, 11.6, 'center', '800', true);
     txt(ctx, '无片上 L0C→UB · 须绕道 GM FIFO · wait_flag_dev 整核停顿', 236, 89, th.muted, 9.0, 'center', '600');
 
     // A3 Data Path: AIC -> GM RingFIFO -> AIV0/1
@@ -1134,9 +1134,9 @@ function drawAscendSync(ctx, t) {
       txt(ctx, a3Stalled ? '✕ STALLED (整个 SU 被冻住，全部流水停顿!)' : '✓ 同步解除，恢复运行', 282, y + 13.5, a3Stalled ? th.roseText : th.greenText, 9.0, 'center', '700');
     });
 
-    // ---- RIGHT HALF: Ascend A5 (351x) ----
+    // ---- RIGHT HALF: Ascend A5 ----
     rrect(ctx, 470, 48, 428, 398, 12, th.panel, th.teal, 1.8);
-    txt(ctx, 'Ascend A5 (351x) — L2L 片上直通 + SC 32 信号量', 684, 70, th.tealText, 11.6, 'center', '800', true);
+    txt(ctx, 'Ascend A5 — L2L 片上直通 + SC 32 信号量', 684, 70, th.tealText, 11.6, 'center', '800', true);
     txt(ctx, 'FixPipe L0C→UB 零 GM 往返 · wait_intra_core 仅阻塞单流', 684, 89, th.muted, 9.0, 'center', '600');
 
     // A5 Data Path: AIC L0C --[FixPipe L2L]--> AIV0 UB & AIV1 UB directly!
@@ -1184,7 +1184,7 @@ function drawAscendSync(ctx, t) {
 // BOOTSTRAP ASCEND PAGE
 // =========================================================================
 document.addEventListener('DOMContentLoaded', () => {
-  // SIM A1: Ascend A2/A3 (220x)
+  // SIM A1: Ascend A2/A3
   if (initCanvas('cAscendA3', ARCH_W, A3_H, drawAscendA3)) {
     visObs.observe(document.getElementById('cAscendA3'));
     bindSimControls('cAscendA3', {
@@ -1193,8 +1193,8 @@ document.addEventListener('DOMContentLoaded', () => {
         a3Mode = val; a3Sel = null;
         const map = {
           vec: '<strong>Ascend A2/A3 — AIV 向量执行流</strong>：AIV 侧 <code>Scalar (PIPE_S)</code> 先向 <code>MTE2 / Vector / MTE3</code> 指令序列异步发射指令；随后数据经 <code>GM ↔ L2 → MTE2 → UB (192KB)</code>，由 <strong>UB-to-UB Vector 单元</strong>直接读写 UB 完成计算（无 VReg），再经 <code>MTE3</code> 写回 <code>L2 / GM</code>。',
-          cube: '<strong>Ascend A2/A3 — AIC 矩阵乘执行流</strong>：数据经 <code>MTE2</code> 进 <code>L1 (512KB)</code>（220x 也保留 <code>GM→L0A/B</code>），由 <code>MTE1</code> 搬入 <code>L0A/L0B (64KB)</code> 与 <code>BT (1KB)</code>，经 Cube 累加至 <code>L0C (128KB)</code>，最后由 <code>FixPipe</code> 融合 <code>FP (2KB)</code> 量化写回 L1 或 L2/GM。',
-          cvmix: '<strong>Ascend A2/A3 — CV Mix 跨核（L2G2L + FFTS+）</strong>：由于 220x <strong>没有片上 L0C→UB 直通</strong>，AIC 必须经 FixPipe 将结果写入 GM RingFIFO，发 <code>ffts_cross_core_sync (mode2)</code> 广播唤醒 AIV0/1，AIV 再通过 <code>MTE2</code> 从 L2/GM 拉入 UB。'
+          cube: '<strong>Ascend A2/A3 — AIC 矩阵乘执行流</strong>：数据经 <code>MTE2</code> 进 <code>L1 (512KB)</code>（A2/A3 也保留 <code>GM→L0A/B</code>），由 <code>MTE1</code> 搬入 <code>L0A/L0B (64KB)</code> 与 <code>BT (1KB)</code>，经 Cube 累加至 <code>L0C (128KB)</code>，最后由 <code>FixPipe</code> 融合 <code>FP (2KB)</code> 量化写回 L1 或 L2/GM。',
+          cvmix: '<strong>Ascend A2/A3 — CV Mix 跨核（L2G2L + FFTS+）</strong>：由于 A2/A3 <strong>没有片上 L0C→UB 直通</strong>，AIC 必须经 FixPipe 将结果写入 GM RingFIFO，发 <code>ffts_cross_core_sync (mode2)</code> 广播唤醒 AIV0/1，AIV 再通过 <code>MTE2</code> 从 L2/GM 拉入 UB。'
         };
         document.getElementById('a3Info').innerHTML = map[val];
       }
@@ -1205,7 +1205,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // SIM A2: Ascend A5 (351x)
+  // SIM A2: Ascend A5
   if (initCanvas('cAscendA5', ARCH_W, A5_H, drawAscendA5)) {
     visObs.observe(document.getElementById('cAscendA5'));
     bindSimControls('cAscendA5', {
@@ -1307,7 +1307,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initPageChrome({
     workbench,
     chapters: [
-      { type: 'ch', title: '01 · A2/A3 (220x) 与 A5 (351x) 硬件架构', sub: '分别拆解 A3 与 A5 存储、数据通路、Scalar 指令发射与规格对照 (SIM A1 / A2)', href: '#sec-hw' },
+      { type: 'ch', title: '01 · A2/A3 与 A5 硬件架构', sub: '分别拆解 A3 与 A5 存储、数据通路、Scalar 指令发射与规格对照 (SIM A1 / A2)', href: '#sec-hw' },
       { type: 'ch', title: '02 · Tile 类型系统与 32B 对齐', sub: '四层视图对象、Physical vs Valid Shape 实时计算 (SIM A3)', href: '#sec-types' },
       { type: 'ch', title: '03 · PlanMemory 与双缓冲 Ping-Pong', sub: 'Largest-First-Fit UB 复用与 alloc_multi_tile (SIM A4)', href: '#sec-mem' },
       { type: 'ch', title: '04 · 流水线、Unit Flag 与 A3/A5 同步', sub: 'A3 EventID、Cube Unit Flag、A5 32-Slot BufID 与 FFTS+ vs SC/L2L (SIM A5)', href: '#sec-sync' },
@@ -1347,10 +1347,10 @@ def vec_add_kernel(x0_ptr: pto.Ptr[pto.f32], x1_ptr: pto.Ptr[pto.f32], y_ptr: pt
       },
       codeCli: {
         lang: 'bash',
-        text: `# 1. 编译为 Ascend A3 (220x) 可读 pto-isa C++（默认 8-EventID + L2G2L FFTS+）
+        text: `# 1. 编译为 Ascend A3 可读 pto-isa C++（默认 8-EventID + L2G2L FFTS+）
 ptoas --pto-arch=a3 vec_add.pto -o vec_add_a3.cpp
 
-# 2. 编译为 Ascend A5 (351x) pto-isa C++（启用 32-Slot 硬件 BufID + L2L 直通）
+# 2. 编译为 Ascend A5 pto-isa C++（启用 32-Slot 硬件 BufID + L2L 直通）
 ptoas --pto-arch=a5 --enable-bufid-sync vec_add.pto -o vec_add_a5.cpp
 
 # 3. 仅运行 PlanMemory 与 InsertSync，检查分配出的 TASSIGN 偏移与同步插入点

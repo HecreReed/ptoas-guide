@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../styles.css?v=20261207" />
+  <link rel="stylesheet" href="../styles.css?v=20261207b" />
 </head>
 <body>
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -54,8 +54,8 @@
           </summary>
           <div class="nav-tree-body">
             <ul class="nav-list">
-              <li><a class="nav-link is-current-page" href="#sec-a3"><span class="nav-num">●</span><span>Ascend A3（220x · EmitC）</span></a></li>
-              <li><a class="nav-link is-current-page" href="#sec-a5"><span class="nav-num">●</span><span>Ascend A5（351x · EmitC）</span></a></li>
+              <li><a class="nav-link is-current-page" href="#sec-a3"><span class="nav-num">●</span><span>Ascend A3（EmitC）</span></a></li>
+              <li><a class="nav-link is-current-page" href="#sec-a5"><span class="nav-num">●</span><span>Ascend A5（EmitC）</span></a></li>
             </ul>
             <details class="nav-subtree" open>
               <summary>
@@ -157,28 +157,18 @@
       <section class="chapter" id="sec-hw">
         <div class="chapter-head">
           <span class="chapter-idx">01</span>
-          <h2>Ascend A2/A3 (220x) 与 A5 (351x) 硬件架构、数据通路与执行模型</h2>
+          <h2>Ascend A2/A3 与 A5 硬件架构、数据通路与执行模型</h2>
         </div>
         <p class="chapter-intro">
-          编写 Ascend 算子前，必须建立与芯片代际严格对应的硬件地图。昇腾大算力芯片（A2/A3 与 A5）均采用 <strong>1 AIC（Cube 矩阵核）: 2 AIV（Vector 向量核）</strong>的分离部署架构，每个核拥有独立的 <strong>Scalar（标量调度单元 SU）</strong>、<code>ICache / DCache</code> 与多条异步硬件<strong>指令序列（Issue Queue）</strong>；但 <strong>A3（220x）</strong> 与 <strong>A5（351x）</strong> 在片上容量、向量执行模型、核间数据通路与同步硬件上存在本质代差，下面分别精确拆解。
+          编写 Ascend 算子前，必须建立与芯片代际严格对应的硬件地图。昇腾大算力芯片（A2/A3 与 A5）均采用 <strong>1 AIC（Cube 矩阵核）: 2 AIV（Vector 向量核）</strong>的分离部署架构，每个核拥有独立的 <strong>Scalar（标量调度单元 SU）</strong>、<code>ICache / DCache</code> 与多条异步硬件<strong>指令序列（Issue Queue）</strong>；但 <strong>A3</strong> 与 <strong>A5</strong> 在片上容量、向量执行模型、核间数据通路与同步硬件上存在本质代差，下面分别精确拆解。
         </p>
 
-        <div class="beginner-box">
-          <strong>CANN 9.0 官方文档中四个 NPU 架构版本如何对应 A3 / A5？</strong>
-          <div style="margin-top:6px;">
-            • <strong>200x</strong>（如 <code>2002</code>，Ascend 310P / 610）：早期<strong>同核架构</strong>（Cube 与 Vector 共享同一个 Scalar，<code>L0C → UB</code> 需经 Vector 中转）。<br/>
-            • <strong>220x</strong>（如 <code>2201</code>，<strong>Atlas A2 / A3</strong>，对应 <code>PTO_NPU_ARCH_A2A3</code>）：<strong>AIC/AIV 1:2 分离架构</strong>，UB 192KB、L0C 128KB、无 VReg、<strong>无 <code>L0C→UB</code> / <code>UB→L1</code> 片上直通</strong>，跨核须借道 GM FIFO + FFTS+。<br/>
-            • <strong>300x</strong>（如 <code>3002/3003</code>，Ascend 310B / KirinX90 等）：3xx 系边缘与轻量化推理架构。<br/>
-            • <strong>351x</strong>（如 <code>3510</code>，<strong>Atlas A5 / Ascend 950PR·950DT</strong>，与 <code>3101</code> 同属 <code>PTO_NPU_ARCH_A5</code>）：新一代 <strong>AIC/AIV 1:2 分离架构</strong>，UB 升至 256KB、L0C 翻倍至 256KB、新增 <strong>32×256B VReg + 7 Mask + SIMT</strong>、<strong><code>L0C→UB</code> 与 <code>UB→L1</code> 片上直通</strong>、<strong>ScaleL/R (MXFP8/4)</strong>、<strong>32-Slot 硬件 BufID</strong> 与 <strong>SC 32 信号量（流水线级等待）</strong>。
-          </div>
-        </div>
-
-        <!-- SIM A1: Ascend A2/A3 (220x) Exact Hardware Architecture -->
+        <!-- SIM A1: Ascend A2/A3 Hardware Architecture -->
         <div class="card" id="sec-a3">
           <div class="card-head">
-            <h3><span class="sim-tag">SIM A1</span>Ascend A2/A3（220x / dav-c220）硬件架构、数据通路与指令发射</h3>
+            <h3><span class="sim-tag">SIM A1</span>Ascend A2/A3 硬件架构、数据通路与指令发射</h3>
           </div>
-          <p class="card-sub">严格对照 CANN 9.0 <code>220x</code> 硬件规格绘制：包含 <code>Global Memory ↔ L2 Cache</code>、AIC 与 AIV 各自独立的 <code>DCache / ICache → Scalar → 指令序列</code>，以及精确标注的 <code>MTE2 / MTE1 / MTE3 / FixPipe</code> 搬运引擎。切换模式观察<strong>指令发射（虚线）</strong>与<strong>数据流（实线）</strong>并发推进；点击任意硬件单元查看精确容量、对齐与 PTO <code>loc</code>。</p>
+          <p class="card-sub">包含 <code>Global Memory ↔ L2 Cache</code>、AIC 与 AIV 各自独立的 <code>DCache / ICache → Scalar → 指令序列</code>，以及精确标注的 <code>MTE2 / MTE1 / MTE3 / FixPipe</code> 搬运引擎。切换模式观察<strong>指令发射（虚线）</strong>与<strong>数据流（实线）</strong>并发推进；点击任意硬件单元查看精确容量、对齐与 PTO <code>loc</code>。</p>
           <div class="hud-bar">
             <div class="seg-group">
               <button type="button" class="seg-btn active" data-a3-mode="vec">AIV 向量流 (UB-to-UB)</button>
@@ -200,10 +190,10 @@
           </div>
         </div>
 
-        <!-- SIM A2: Ascend A5 (351x) Exact Hardware Architecture -->
+        <!-- SIM A2: Ascend A5 Hardware Architecture -->
         <div class="card" id="sec-a5">
           <div class="card-head">
-            <h3><span class="sim-tag">SIM A2</span>Ascend A5（351x / dav-c310）硬件架构、新增片上直通与 VReg / SIMT</h3>
+            <h3><span class="sim-tag">SIM A2</span>Ascend A5 硬件架构、新增片上直通与 VReg / SIMT</h3>
           </div>
           <p class="card-sub">精准标注 A5 相对 A3 的全部硬件演进：容量翻倍的 <code>L0C (256KB)</code> / <code>UB (256KB)</code> / <code>BT·FP (4KB)</code>、新增 <code>ScaleL/R (4KB)</code>、AIV <strong>32×256B VReg + 7 Mask</strong> 与 <strong>SIMT + DCache</strong>、<strong>AIC↔AIV 片上直通（<code>L0C→UB</code> &amp; <code>UB→L1</code>）</strong>、裁剪 <code>GM→L0A/B</code> 与 <code>L1→GM</code> 旧通路，以及 <strong>32-Slot BufID + SC 32 信号量</strong>。点击任意方框查看精确参数。</p>
           <div class="hud-bar">
@@ -233,8 +223,8 @@
             <thead>
               <tr>
                 <th>硬件维度 / PTO <code>loc</code></th>
-                <th>Ascend A2 / A3（<code>220x</code> / <code>2201</code>）</th>
-                <th>Ascend A5（<code>351x</code> / <code>3510</code> &amp; <code>3101</code>）</th>
+                <th>Ascend A2 / A3</th>
+                <th>Ascend A5</th>
                 <th>对算子编写与 PTOAS 编译的影响</th>
               </tr>
             </thead>
@@ -441,8 +431,8 @@
             <thead>
               <tr>
                 <th>同步原语 / 场景</th>
-                <th>Ascend A2 / A3（<code>220x</code>）实现</th>
-                <th>Ascend A5（<code>351x</code>）实现</th>
+                <th>Ascend A2 / A3 实现</th>
+                <th>Ascend A5 实现</th>
                 <th>关键性能与编程差异</th>
               </tr>
             </thead>
@@ -663,11 +653,11 @@
     </div>
   </div>
 
-  <script src="../js/core.js?v=20261207"></script>
-  <script src="../js/ops-ascend.js?v=20261207"></script>
-  <script src="../js/viz-ascend-vpto.js?v=20261207"></script>
-  <script src="../js/labs.js?v=20261207"></script>
-  <script src="../js/page-common.js?v=20261207"></script>
-  <script src="../js/page-ascend.js?v=20261207"></script>
+  <script src="../js/core.js?v=20261207b"></script>
+  <script src="../js/ops-ascend.js?v=20261207b"></script>
+  <script src="../js/viz-ascend-vpto.js?v=20261207b"></script>
+  <script src="../js/labs.js?v=20261207b"></script>
+  <script src="../js/page-common.js?v=20261207b"></script>
+  <script src="../js/page-ascend.js?v=20261207b"></script>
 </body>
 </html>

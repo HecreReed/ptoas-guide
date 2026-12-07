@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../styles.css?v=20261207" />
+  <link rel="stylesheet" href="../styles.css?v=20261207b" />
 </head>
 <body>
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -54,8 +54,8 @@
           </summary>
           <div class="nav-tree-body">
             <ul class="nav-list">
-              <li><a class="nav-link" href="../ascend/#sec-a3"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A3（220x · EmitC）</span></a></li>
-              <li><a class="nav-link" href="../ascend/#sec-a5"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A5（351x · EmitC）</span></a></li>
+              <li><a class="nav-link" href="../ascend/#sec-a3"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A3（EmitC）</span></a></li>
+              <li><a class="nav-link" href="../ascend/#sec-a5"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A5（EmitC）</span></a></li>
               <li><a class="nav-link is-current-page vpto-cur" href="./"><span class="nav-num">●</span><span>Ascend VPTO（50 Ops）</span></a></li>
             </ul>
             <details class="nav-subtree" open>
@@ -349,12 +349,12 @@
 
         <div class="card">
           <div class="card-head">
-            <h3><span class="sim-tag">SIM V4</span>Ascend A2/A3 (220x UB-to-UB) vs A5 (351x VReg+SIMT) &amp; Mixed Fatobj</h3>
+            <h3><span class="sim-tag">SIM V4</span>Ascend A2/A3 (UB-to-UB) vs A5 (VReg+SIMT) &amp; Mixed Fatobj</h3>
           </div>
-          <p class="card-sub">精准对比 VPTO 后端在 <strong>A2/A3（220x）</strong> 与 <strong>A5（351x）</strong> 上的存储容量、向量指令形态、核内/跨核同步差异（完整 AIC/AIV 硬件数据通路图见 <a href="../ascend/#sec-hw">Ascend 页 SIM A1 / A2</a>），以及 Bridge 与 Mixed Fatobj 链接流程。</p>
+          <p class="card-sub">精准对比 VPTO 后端在 <strong>A2/A3</strong> 与 <strong>A5</strong> 上的存储容量、向量指令形态、核内/跨核同步差异（完整 AIC/AIV 硬件数据通路图见 <a href="../ascend/#sec-hw">Ascend 页 SIM A1 / A2</a>），以及 Bridge 与 Mixed Fatobj 链接流程。</p>
           <div class="hud-bar">
             <div class="seg-group">
-              <button type="button" class="seg-btn active" data-arch-mode="a3_vs_a5">A2/A3 (220x) vs A5 (351x)</button>
+              <button type="button" class="seg-btn active" data-arch-mode="a3_vs_a5">A2/A3 vs A5</button>
               <button type="button" class="seg-btn" data-arch-mode="bridge_mixed">Bridge 与 Mixed Fatobj</button>
             </div>
             <div class="hud-right">
@@ -368,7 +368,7 @@
           </div>
           <div class="canvas-wrap"><canvas id="cVptoArch" class="sim" width="900" height="490"></canvas></div>
           <div class="info-panel" id="archInfo">
-            <strong>Ascend A2/A3 (220x) vs A5 (351x) 执行与同步对照</strong>：A2/A3 在 <code>192KB UB</code> 上执行 <code>pto.ub.*</code> UB-to-UB 运算（8 EventID / <code>pipe_barrier(V)</code> / FFTS+ L2G2L）；A5 在 <code>256KB UB</code> 上通过 <code>vlds/vsts</code> 驱动 <strong>32×256B VReg + 7 Mask + SIMT</strong>，配合 <code>mem_bar(VST_VLD)</code>、32-Slot BufID 与片上 <code>L0C→UB</code> 直通。
+            <strong>Ascend A2/A3 vs A5 执行与同步对照</strong>：A2/A3 在 <code>192KB UB</code> 上执行 <code>pto.ub.*</code> UB-to-UB 运算（8 EventID / <code>pipe_barrier(V)</code> / FFTS+ L2G2L）；A5 在 <code>256KB UB</code> 上通过 <code>vlds/vsts</code> 驱动 <strong>32×256B VReg + 7 Mask + SIMT</strong>，配合 <code>mem_bar(VST_VLD)</code>、32-Slot BufID 与片上 <code>L0C→UB</code> 直通。
           </div>
         </div>
 
@@ -521,11 +521,11 @@
     </div>
   </div>
 
-  <script src="../js/core.js?v=20261207"></script>
-  <script src="../js/ops-vpto.js?v=20261207"></script>
-  <script src="../js/viz-ascend-vpto.js?v=20261207"></script>
-  <script src="../js/labs.js?v=20261207"></script>
-  <script src="../js/page-common.js?v=20261207"></script>
-  <script src="../js/page-vpto.js?v=20261207"></script>
+  <script src="../js/core.js?v=20261207b"></script>
+  <script src="../js/ops-vpto.js?v=20261207b"></script>
+  <script src="../js/viz-ascend-vpto.js?v=20261207b"></script>
+  <script src="../js/labs.js?v=20261207b"></script>
+  <script src="../js/page-common.js?v=20261207b"></script>
+  <script src="../js/page-vpto.js?v=20261207b"></script>
 </body>
 </html>
