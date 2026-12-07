@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>术语大全 — AI 芯片与编译器架构文档</title>
+  <meta name="description" content="AI 芯片硬件微架构、存储层级、异步流水线同步、MLIR 编译器、微缩放量化（MXFP8/4）与 Agentic 芯片设计核心术语速查大全。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161922'/%3E%3Crect x='9' y='9' width='14' height='14' rx='2.5' fill='none' stroke='%2360a5fa' stroke-width='2.2'/%3E%3Crect x='13' y='13' width='6' height='6' fill='%2334d399'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../styles.css?v=20261207h" />
+</head>
+<body>
+  <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
+  <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+  <button type="button" class="mobile-toggle" id="mobileToggle">☰ 术语大全</button>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="../">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">AI 芯片与编译器架构文档</div>
+          <div class="brand-sub">昇腾 · WSE · Agentic</div>
+        </div>
+      </a>
+
+      <!-- Unified 4-item Top Switcher -->
+      <nav class="backend-switcher" aria-label="切换方向页面">
+        <a class="bs-link" href="../"><span class="bs-dot"></span>总览</a>
+        <a class="bs-link" href="../ascend/"><span class="bs-dot ascend"></span>昇腾</a>
+        <a class="bs-link" data-linx-external href="https://linx-ptoas-guide.pages.dev/" target="_blank" rel="noopener noreferrer"><span class="bs-dot linx"></span>WSE 🔒</a>
+        <a class="bs-link" href="../agentic-chip-design/"><span class="bs-dot agentic"></span>Agentic</a>
+      </nav>
+
+      <button type="button" class="cmd-trigger" id="cmdTrigger">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <span>搜索术语或跳转页面…</span>
+        <kbd class="cmd-kbd">⌘K</kbd>
+      </button>
+
+      <div class="nav-tree-wrap">
+        <div class="nav-section-lbl">总览</div>
+
+        <details class="nav-tree">
+          <summary>
+            <span class="nav-tree-label"><span class="bs-dot ascend"></span><span>01 · 昇腾（Ascend）</span></span>
+            <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+          </summary>
+          <div class="nav-tree-body">
+            <ul class="nav-list">
+              <li><a class="nav-link" href="../ascend/#sec-a3"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A3（EmitC）</span></a></li>
+              <li><a class="nav-link" href="../ascend/#sec-a5"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A5（EmitC）</span></a></li>
+              <li><a class="nav-link" href="../vpto/"><span class="nav-num" style="color:var(--violet);">→</span><span>Ascend VPTO（50 Ops）</span></a></li>
+            </ul>
+          </div>
+        </details>
+
+        <details class="nav-tree">
+          <summary>
+            <span class="nav-tree-label"><span class="bs-dot linx"></span><span>02 · WSE（🔒 私有）</span></span>
+            <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+          </summary>
+          <div class="nav-tree-body">
+            <ul class="nav-list">
+              <li><a class="nav-link" data-linx-external href="https://linx-ptoas-guide.pages.dev/" target="_blank" rel="noopener noreferrer"><span class="nav-num" style="color:var(--amber);">↗</span><span>Linx Backend 🔒</span></a></li>
+              <li><a class="nav-link" data-pycircuit-external href="https://linx-ptoas-guide.pages.dev/pycircuit/" target="_blank" rel="noopener noreferrer"><span class="nav-num" style="color:var(--teal);">↗</span><span>pyCircuit 🔒</span></a></li>
+            </ul>
+          </div>
+        </details>
+
+        <details class="nav-tree">
+          <summary>
+            <span class="nav-tree-label"><span class="bs-dot agentic"></span><span>03 · Agentic Chip Design</span></span>
+            <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+          </summary>
+          <div class="nav-tree-body">
+            <ul class="nav-list">
+              <li><a class="nav-link" href="../agentic-chip-design/"><span class="nav-num" style="color:var(--emerald);">→</span><span>Agentic Chip Design</span></a></li>
+            </ul>
+          </div>
+        </details>
+
+        <div class="nav-extra-group">
+          <div class="nav-extra-lbl">参考与扩展</div>
+          <a class="nav-extra-link is-current-page" href="./" aria-current="page">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            <span>术语大全</span>
+            <span class="nav-extra-badge" id="navGlossaryBadge">58</span>
+          </a>
+          <a class="nav-extra-link" href="../docs/">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            <span>其他文档</span>
+            <span class="nav-extra-badge">索引</span>
+          </a>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="util-row">
+          <button type="button" class="util-btn" id="themeBtn">
+            <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <span id="themeLbl">深色</span>
+          </button>
+          <button type="button" class="util-btn" id="globalPauseBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            <span id="globalPauseLbl">暂停动图</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="hero">
+        <div class="hero-inner">
+          <div class="hero-eyebrow"><span class="dot"></span><span>GLOSSARY · HARDWARE · PIPELINE · COMPILER · QUANTIZATION · AGENTIC</span></div>
+          <h1>AI 芯片与编译器术语大全</h1>
+          <p class="lead">
+            集中整理阅读与编写 AI 加速器算子、编译器 Pass 及芯片架构文档时高频遇到的中英文缩写与工程概念，支持按分类筛选、关键词实时检索与一键直达站内对应章节动图。
+          </p>
+        </div>
+        <div class="kpi-strip">
+          <div class="kpi-cell">
+            <div class="kpi-val" id="kpiTotalTerms">58 条</div>
+            <div class="kpi-label">覆盖硬件存储、计算单元、同步机制、编译器 IR 与量化</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-val">6 大分类</div>
+            <div class="kpi-label">存储层级 · 计算微架构 · 同步流水线 · 编译器 · 数据类型 · Agentic</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-val">实时检索</div>
+            <div class="kpi-label">支持英文缩写、全称、中文释义及关键字毫秒级模糊过滤</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-val">动图联动</div>
+            <div class="kpi-label">核心词条附带直达链接，随时跳回对应交互模拟与章节</div>
+          </div>
+        </div>
+      </header>
+
+      <section class="chapter" id="sec-glossary">
+        <div class="chapter-head">
+          <span class="chapter-idx">01</span>
+          <h2>核心术语检索与分类词典</h2>
+        </div>
+
+        <div class="glossary-toolbar">
+          <div class="glossary-search-row">
+            <label class="glossary-search-box" aria-label="搜索术语">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="text" id="glossaryInput" placeholder="输入缩写或关键词过滤（如 UB、BufID、Unit Flag、L2L、VMI、MXFP8、PPA…）" autocomplete="off" />
+            </label>
+            <div class="glossary-count">显示 <strong id="glossaryCount">0</strong> / <span id="glossaryTotal">0</span> 条术语</div>
+          </div>
+          <div class="glossary-cats" id="glossaryCats" role="tablist" aria-label="术语分类筛选"></div>
+        </div>
+
+        <div class="glossary-grid" id="glossaryGrid"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- COMMAND PALETTE -->
+  <div class="cmd-overlay" id="cmdOverlay" role="dialog" aria-modal="true" aria-label="快速跳转">
+    <div class="cmd-dialog">
+      <div class="cmd-input-row">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="text" id="cmdInput" placeholder="输入术语、方向或页面名快速跳转..." autocomplete="off" />
+      </div>
+      <div class="cmd-results" id="cmdResults"></div>
+      <div class="cmd-foot">
+        <span><code>↑</code> <code>↓</code> 选择</span><span><code>Enter</code> 跳转</span><span><code>Esc</code> 关闭</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="../js/core.js?v=20261207h"></script>
+  <script src="../js/page-common.js?v=20261207h"></script>
+  <script src="../js/page-glossary.js?v=20261207h"></script>
+</body>
+</html>
