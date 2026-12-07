@@ -519,9 +519,11 @@ document.addEventListener('DOMContentLoaded', () => {
       { type: 'ch', title: '07 · 双向代码实验室与调试排障清单', sub: 'VMI ⇄ VPTO / Mixed 联动与 pto-test-opt 调试命令', href: '#sec-lab' }
     ],
     crossPages: [
-      { type: 'page', title: '切换到：PTOAS 总览入口页', sub: '三后端全景对比与选型参考', href: '../', pillCls: 'pill-slate', pillText: '总览' },
-      { type: 'page', title: '切换到：Ascend EmitC 后端独立指南', sub: 'A2/A3/A5 Tile / PlanMemory / InsertSync / Comm (118 Ops)', href: '../ascend/', pillCls: 'pill-ascend', pillText: 'Ascend' },
-      { type: 'page', external: true, title: '跳转到：Linx 独立私密指南 🔒', sub: '独立私有托管站 · 需 Cloudflare Access 授权登录访问', href: LINX_PRIVATE_SITE_URL, pillCls: 'pill-linx', pillText: '私有站' }
+      { type: 'page', title: '返回：三大方向总目录', sub: '昇腾 (A3/A5/VPTO) · WSE (Linx/pyCircuit) · Agentic Chip Design', href: '../', pillCls: 'pill-slate', pillText: '总目录' },
+      { type: 'page', title: '昇腾 · Ascend A3 / A5 EmitC 指南', sub: 'A2/A3/A5 Tile / PlanMemory / InsertSync / Comm (118 Ops)', href: '../ascend/', pillCls: 'pill-ascend', pillText: '昇腾 A3/A5' },
+      { type: 'page', external: true, title: 'WSE · PTOAS Linx Backend 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验（需仓库授权）', href: LINX_PRIVATE_SITE_URL, pillCls: 'pill-linx', pillText: 'WSE 私有站' },
+      { type: 'page', title: 'WSE · pyCircuit', sub: 'WSE 方向硬件电路建模框架 · 专题入口', href: '../pycircuit/', pillCls: 'pill-pycircuit', pillText: 'WSE' },
+      { type: 'page', title: 'Agentic Chip Design（暂时入口）', sub: 'AI Agent 驱动芯片设计专题 · 内容待补充', href: '../agentic-chip-design/', pillCls: 'pill-agentic', pillText: 'Agentic' }
     ],
     codeBlocks: {
       codeVptoCli: {

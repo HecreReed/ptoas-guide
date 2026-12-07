@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PTOAS 多后端交互式架构指南 — Ascend EmitC · VPTO</title>
-  <meta name="description" content="PTOAS（cann/pto-as v0.80）公开交互式学习入口：提供 Ascend EmitC（118 Ops）与 VPTO 原生后端（50 Ops）独立文档页面，并附受权限保护的 Linx 外部跳转入口。" />
+  <title>AI 芯片与编译器架构文档总目录 — 昇腾 · WSE · Agentic Chip Design</title>
+  <meta name="description" content="芯片架构与编译器交互式文档总目录：覆盖昇腾（A3 / A5 / VPTO）、WSE（PTOAS Linx Backend 私密站 · pyCircuit）以及 Agentic Chip Design 三大方向。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161922'/%3E%3Crect x='9' y='9' width='14' height='14' rx='2.5' fill='none' stroke='%2360a5fa' stroke-width='2.2'/%3E%3Crect x='13' y='13' width='6' height='6' fill='%2334d399'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -25,38 +25,51 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">PTOAS 后端文档站</div>
-          <div class="brand-sub">Ascend · VPTO</div>
+          <div class="brand-title">PTOAS &amp; 架构文档站</div>
+          <div class="brand-sub">昇腾 · WSE · Agentic</div>
         </div>
       </div>
 
-      <!-- Unified 4-page Backend Switcher -->
-      <nav class="backend-switcher" aria-label="切换后端页面">
-        <a class="bs-link active" href="./" aria-current="page"><span class="bs-dot"></span>总览</a>
-        <a class="bs-link" href="./ascend/"><span class="bs-dot ascend"></span>Ascend</a>
-        <a class="bs-link" href="./vpto/"><span class="bs-dot vpto"></span>VPTO</a>
-        <a class="bs-link" data-linx-external href="https://linx-ptoas-guide.pages.dev/" target="_blank" rel="noopener noreferrer"><span class="bs-dot linx"></span>Linx 🔒</a>
+      <!-- Unified 3-Direction Quick Switcher -->
+      <nav class="backend-switcher" aria-label="切换方向与文档页">
+        <a class="bs-link active" href="./" aria-current="page"><span class="bs-dot"></span>总目录</a>
+        <a class="bs-link" href="./ascend/"><span class="bs-dot ascend"></span>昇腾 A3/A5</a>
+        <a class="bs-link" href="./vpto/"><span class="bs-dot vpto"></span>昇腾 VPTO</a>
+        <a class="bs-link" data-linx-external href="https://linx-ptoas-guide.pages.dev/" target="_blank" rel="noopener noreferrer"><span class="bs-dot linx"></span>WSE Linx 🔒</a>
+        <a class="bs-link" href="./pycircuit/"><span class="bs-dot pycircuit"></span>WSE pyCircuit</a>
+        <a class="bs-link" href="./agentic-chip-design/"><span class="bs-dot agentic"></span>Agentic</a>
       </nav>
 
       <button type="button" class="cmd-trigger" id="cmdTrigger">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <span>快速跳转后端页面…</span>
+        <span>快速跳转方向与子模块…</span>
         <kbd class="cmd-kbd">⌘K</kbd>
       </button>
 
       <div>
-        <div class="nav-section-lbl">总览页目录</div>
+        <div class="nav-section-lbl">总目录页导航</div>
         <ul class="nav-list">
-          <li><a class="nav-link active" href="#sec-backends"><span class="nav-num">01</span><span>后端文档入口</span></a></li>
-          <li><a class="nav-link" href="#sec-pipeline"><span class="nav-num">02</span><span>EmitC / VPTO / Mixed 编译管线</span></a></li>
-          <li><a class="nav-link" href="#sec-compare"><span class="nav-num">03</span><span>核心维度对比与选型</span></a></li>
+          <li><a class="nav-link active" href="#sec-directions"><span class="nav-num">01</span><span>三大方向总目录</span></a></li>
+          <li><a class="nav-link" href="#sec-pipeline"><span class="nav-num">02</span><span>昇腾编译管线全景</span></a></li>
+          <li><a class="nav-link" href="#sec-compare"><span class="nav-num">03</span><span>昇腾路径对比与选型</span></a></li>
         </ul>
 
-        <div class="nav-group-label">直达后端独立页</div>
+        <div class="nav-group-label">01 · 昇腾（Ascend）</div>
         <ul class="nav-list">
-          <li><a class="nav-link" href="./ascend/"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend EmitC（118 Ops）</span></a></li>
-          <li><a class="nav-link" href="./vpto/"><span class="nav-num" style="color:var(--violet);">→</span><span>VPTO 原生后端（50 Ops）</span></a></li>
-          <li><a class="nav-link" data-linx-external href="https://linx-ptoas-guide.pages.dev/" target="_blank" rel="noopener noreferrer"><span class="nav-num" style="color:var(--amber);">↗</span><span>Linx 私密指南 🔒</span></a></li>
+          <li><a class="nav-link" href="./ascend/#sec-a3"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A3（220x · EmitC）</span></a></li>
+          <li><a class="nav-link" href="./ascend/#sec-a5"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A5（351x · EmitC）</span></a></li>
+          <li><a class="nav-link" href="./vpto/"><span class="nav-num" style="color:var(--violet);">→</span><span>Ascend VPTO（50 Ops）</span></a></li>
+        </ul>
+
+        <div class="nav-group-label">02 · WSE</div>
+        <ul class="nav-list">
+          <li><a class="nav-link" data-linx-external href="https://linx-ptoas-guide.pages.dev/" target="_blank" rel="noopener noreferrer"><span class="nav-num" style="color:var(--amber);">↗</span><span>PTOAS Linx Backend 🔒</span></a></li>
+          <li><a class="nav-link" href="./pycircuit/"><span class="nav-num" style="color:var(--teal);">→</span><span>pyCircuit</span></a></li>
+        </ul>
+
+        <div class="nav-group-label">03 · Agentic Chip Design</div>
+        <ul class="nav-list">
+          <li><a class="nav-link" href="./agentic-chip-design/"><span class="nav-num" style="color:var(--emerald);">→</span><span>Agentic Chip Design（暂时入口）</span></a></li>
         </ul>
       </div>
 
@@ -72,8 +85,8 @@
           </button>
         </div>
         <div class="sidebar-meta">
-          <strong><span>基准版本</span><span class="meta-mono">PTOAS v0.80</span></strong>
-          <div>Ascend EmitC 与 VPTO 原生后端各自独立成页，深浅色主题跨页自动同步；Linx 指南独立私有托管。</div>
+          <strong><span>总目录体系</span><span class="meta-mono">3 Directions</span></strong>
+          <div>昇腾（A3/A5/VPTO）、WSE（PTOAS Linx Backend 私密站 / pyCircuit）与 Agentic Chip Design 统一入口，深浅色主题跨页同步。</div>
         </div>
       </div>
     </aside>
@@ -82,114 +95,148 @@
       <!-- HERO -->
       <header class="hero">
         <div class="hero-inner">
-          <div class="hero-eyebrow"><span class="dot"></span><span>PTOAS v0.80 · ASCEND EMITC &amp; VPTO INTERACTIVE GUIDES</span></div>
-          <h1>PTOAS 后端交互式架构文档</h1>
+          <div class="hero-eyebrow"><span class="dot"></span><span>ASCEND (A3 · A5 · VPTO) · WSE (LINX · PYCIRCUIT) · AGENTIC CHIP DESIGN</span></div>
+          <h1>AI 芯片与编译器架构文档总目录</h1>
           <p class="lead">
-            <strong>PTOAS（Parallel Tile Operation Assembler）</strong> 是基于 MLIR 的 Tile 级算子编译器。本公开站提供 <strong>Ascend EmitC</strong> 与 <strong>Ascend VPTO 原生后端</strong> 两套独立完整交互指南，配备架构动图、逐 Op 实时图解与双向代码对照实验室；<strong>Linx 后端指南</strong>已拆分为独立私有托管站，授权用户可通过页面入口外链跳转访问。
+            统一梳理三大技术方向：<strong>昇腾（Ascend）</strong> 覆盖 <strong>A3</strong>、<strong>A5</strong>（EmitC 118 Ops）与 <strong>VPTO</strong> 原生后端（50 Ops）；<strong>WSE</strong> 包含受权限保护的 <strong>PTOAS Linx Backend</strong> 独立私密站与 <strong>pyCircuit</strong>；<strong>Agentic Chip Design</strong> 预留专题入口以便持续扩充。
           </p>
           <div class="hero-actions">
-            <a class="cta-primary" href="./ascend/">进入 Ascend EmitC 指南 →</a>
-            <a class="cta-secondary" href="./vpto/">进入 VPTO 原生后端指南</a>
-            <a class="cta-secondary" data-linx-external href="https://linx-ptoas-guide.pages.dev/" target="_blank" rel="noopener noreferrer">跳转 Linx 私密站 🔒 ↗</a>
+            <a class="cta-primary" href="./ascend/">进入昇腾（A3 / A5 / EmitC）→</a>
+            <a class="cta-secondary" data-linx-external href="https://linx-ptoas-guide.pages.dev/" target="_blank" rel="noopener noreferrer">前往 WSE · PTOAS Linx Backend 🔒 ↗</a>
+            <a class="cta-secondary" href="./agentic-chip-design/">Agentic Chip Design 入口 →</a>
           </div>
         </div>
         <div class="kpi-strip">
           <div class="kpi-cell">
-            <div class="kpi-val">2 公开站内页</div>
-            <div class="kpi-label">Ascend EmitC · VPTO Native 各有专属目录、架构动图与代码实验室</div>
+            <div class="kpi-val">3 大方向</div>
+            <div class="kpi-label">昇腾（Ascend）· WSE · Agentic Chip Design 统一总目录</div>
           </div>
           <div class="kpi-cell">
-            <div class="kpi-val">168 Ops</div>
-            <div class="kpi-label">118 Ascend EmitC + 50 VMI/VPTO/UB 全量逐条实时交互动图</div>
+            <div class="kpi-val">A3 · A5 · VPTO</div>
+            <div class="kpi-label">昇腾方向全覆盖：EmitC 118 Ops + VPTO 原生后端 50 Ops</div>
           </div>
           <div class="kpi-cell">
-            <div class="kpi-val">A2/A3 · A5</div>
-            <div class="kpi-label">完整区分昇腾 A2/A3（220x）与 A5（351x · 32×256B VReg/BufID）</div>
+            <div class="kpi-val">WSE · 2 子项</div>
+            <div class="kpi-label">PTOAS Linx Backend（私有鉴权外链 🔒）与 pyCircuit</div>
           </div>
           <div class="kpi-cell">
-            <div class="kpi-val">Mixed Fatobj</div>
-            <div class="kpi-label">支持在同一 <code>.pto</code> 中混编 EmitC 与 VPTO 子模块</div>
+            <div class="kpi-val">Agentic 入口</div>
+            <div class="kpi-label">Agentic Chip Design 专题页面已预留，后续按需填充</div>
           </div>
         </div>
       </header>
 
-      <!-- ================= 01: THREE BACKEND ENTRY CARDS ================= -->
-      <section class="chapter" id="sec-backends">
+      <!-- ================= 01: THREE DIRECTIONS DIRECTORY ================= -->
+      <section class="chapter" id="sec-directions">
         <div class="chapter-head">
           <span class="chapter-idx">01</span>
-          <h2>选择对应后端文档</h2>
+          <h2>三大方向总目录</h2>
         </div>
         <p class="chapter-intro">
-          每个后端对应一套独立的深度交互页面。你可以在任何页面的左侧栏顶部一键切换，无需反复回退。
+          按 <strong>昇腾</strong>、<strong>WSE</strong>、<strong>Agentic Chip Design</strong> 三个主方向组织文档入口。点击卡片内任意子方向即可直达对应页面或外部私有站；任意页面左侧栏顶部均支持跨方向快速切换。
         </p>
 
         <div class="portal-grid">
-          <a class="portal-card" href="./ascend/">
+          <!-- Direction 1: Ascend -->
+          <div class="portal-card">
             <div class="portal-card-top">
-              <span class="pill pill-ascend">默认路径 · EmitC</span>
-              <span class="pill pill-slate">118 Ops</span>
+              <span class="pill pill-ascend">方向 01 · 昇腾</span>
+              <span class="pill pill-slate">A3 · A5 · VPTO</span>
             </div>
-            <h3>Ascend EmitC Backend</h3>
-            <p>面向昇腾 A2/A3/A5 的主力后端。把 Tile IR 自动做完片上地址规划与流水线同步后，生成可读的 <code>pto-isa</code> C++ 源码交由 BiSheng 编译。</p>
-            <ul class="portal-points">
-              <li>GM / L1 / L0A-B / L0C / UB 存储层级交互图</li>
-              <li>交互式 Physical vs Valid Shape 32B 对齐演示</li>
-              <li>PlanMemory 复用、InsertSync RAW/WAR、A5 BufID 与 TPipe</li>
-              <li>A5 MXFP8/4、多卡 <code>pto::comm</code> 与 118 个逐 Op 动图</li>
-            </ul>
-            <div class="portal-cta"><span>进入 Ascend EmitC 完整页面</span><span>→</span></div>
-          </a>
+            <h3>昇腾（Ascend）</h3>
+            <p>面向昇腾 NPU 的 PTOAS 编译器与硬件架构交互手册，完整覆盖 A3 / A5 微架构、EmitC（118 Ops）与 VPTO 原生编译后端（50 Ops）。</p>
+            <div class="portal-sublinks">
+              <a class="portal-sublink" href="./ascend/#sec-a3">
+                <div class="portal-sublink-main">
+                  <span class="portal-sublink-title">Ascend A3（220x · EmitC）</span>
+                  <span class="portal-sublink-sub">192KB UB · 8 EventID · L2G2L FFTS+ · PlanMemory / InsertSync</span>
+                </div>
+                <span class="portal-sublink-arrow">→</span>
+              </a>
+              <a class="portal-sublink" href="./ascend/#sec-a5">
+                <div class="portal-sublink-main">
+                  <span class="portal-sublink-title">Ascend A5（351x · EmitC）</span>
+                  <span class="portal-sublink-sub">256KB UB · 32×256B VReg · 32 BufID · MXFP8/4 · L2L 直通</span>
+                </div>
+                <span class="portal-sublink-arrow">→</span>
+              </a>
+              <a class="portal-sublink" href="./vpto/">
+                <div class="portal-sublink-main">
+                  <span class="portal-sublink-title">Ascend VPTO（LLVM 19 原生）</span>
+                  <span class="portal-sublink-sub">VMI · VMIPAT 布局求解 · 32-VReg 调度/Remat · 50 Ops</span>
+                </div>
+                <span class="portal-sublink-arrow">→</span>
+              </a>
+            </div>
+            <a class="portal-cta" href="./ascend/"><span>进入 Ascend EmitC 完整手册（118 Ops）</span><span>→</span></a>
+          </div>
 
-          <a class="portal-card vpto-card" href="./vpto/">
+          <!-- Direction 2: WSE -->
+          <div class="portal-card linx-card">
             <div class="portal-card-top">
-              <span class="pill pill-vpto">原生编译 · LLVM 19</span>
-              <span class="pill pill-slate">50 Ops</span>
+              <span class="pill pill-linx">方向 02 · WSE</span>
+              <span class="pill pill-slate">🔒 含私有站</span>
             </div>
-            <h3>Ascend VPTO Backend</h3>
-            <p>跳过 C++ 中间层，经 TileLib/SoftOps 展开为逻辑向量 <strong>VMI</strong>，由 <strong>VMIPAT</strong> 求解 256B VReg 布局与调度重算，直连 LLVM 19 生成设备 <code>.o</code>。</p>
-            <ul class="portal-points">
-              <li>A5 VReg 原生 / A2-A3 UB 原生 / Mixed Fatobj 管线</li>
-              <li>VMI 四大布局 → A5 8×32B VCG 映射动图</li>
-              <li>VPTOScheduler 交错与 32-VReg 压力 / Bounded Remat</li>
-              <li>50 个 VMI / VPTO / A3 UB / SIMT 逐 Op 动图与调试排障</li>
-            </ul>
-            <div class="portal-cta"><span>进入 VPTO 原生后端页面</span><span>→</span></div>
-          </a>
+            <h3>WSE</h3>
+            <p>围绕 WSE / Linx 生态的编译器后端与硬件电路建模方向。敏感架构与后端实现独立托管在受鉴权保护的私有站，与本公开站完全隔离。</p>
+            <div class="portal-sublinks">
+              <a class="portal-sublink" data-linx-external href="https://linx-ptoas-guide.pages.dev/" target="_blank" rel="noopener noreferrer">
+                <div class="portal-sublink-main">
+                  <span class="portal-sublink-title">PTOAS Linx Backend 🔒</span>
+                  <span class="portal-sublink-sub">独立私密托管站 · GitHub OAuth 权限校验（需仓库授权）</span>
+                </div>
+                <span class="portal-sublink-arrow">↗</span>
+              </a>
+              <a class="portal-sublink" href="./pycircuit/">
+                <div class="portal-sublink-main">
+                  <span class="portal-sublink-title">pyCircuit</span>
+                  <span class="portal-sublink-sub">WSE 方向硬件电路建模框架 · 专题入口（建设中）</span>
+                </div>
+                <span class="portal-sublink-arrow">→</span>
+              </a>
+            </div>
+            <a class="portal-cta" data-linx-external href="https://linx-ptoas-guide.pages.dev/" target="_blank" rel="noopener noreferrer"><span>前往 PTOAS Linx Backend 私密站</span><span>↗</span></a>
+          </div>
 
-          <a class="portal-card linx-card" data-linx-external href="https://linx-ptoas-guide.pages.dev/" target="_blank" rel="noopener noreferrer">
+          <!-- Direction 3: Agentic Chip Design -->
+          <div class="portal-card agentic-card">
             <div class="portal-card-top">
-              <span class="pill pill-linx">外部私密站 · 受访问控制</span>
-              <span class="pill pill-slate">🔒 需授权</span>
+              <span class="pill pill-agentic">方向 03 · Agentic</span>
+              <span class="pill pill-slate">暂时入口</span>
             </div>
-            <h3>Linx Backend（独立私密站）</h3>
-            <p>本公开站不再托管 Linx 后端文档内容。该指南由独立私有仓库维护并部署在受鉴权保护的外部站点，仅白名单授权成员可访问。</p>
-            <ul class="portal-points">
-              <li>独立私有代码仓托管，与本公开站完全解耦</li>
-              <li>前端通过 Cloudflare Access 零信任登录门禁鉴权</li>
-              <li>点击本卡片将在新标签页跳转至外部认证入口</li>
-            </ul>
-            <div class="portal-cta"><span>前往 Linx 私密指南（需登录）</span><span>↗</span></div>
-          </a>
+            <h3>Agentic Chip Design</h3>
+            <p>面向 AI Agent 驱动芯片设计、架构探索、硬件代码生成与自动化验证流程的专题方向。当前已搭建独立入口页面，后续内容将持续补充。</p>
+            <div class="portal-sublinks">
+              <a class="portal-sublink" href="./agentic-chip-design/">
+                <div class="portal-sublink-main">
+                  <span class="portal-sublink-title">专题暂时入口（内容待补充）</span>
+                  <span class="portal-sublink-sub">已预留页面结构、导航与搜索注册，待按模块填充文档</span>
+                </div>
+                <span class="portal-sublink-arrow">→</span>
+              </a>
+            </div>
+            <a class="portal-cta" href="./agentic-chip-design/"><span>进入 Agentic Chip Design 入口</span><span>→</span></a>
+          </div>
         </div>
       </section>
 
-      <!-- ================= 02: COMPILER PIPELINE SIM 01 ================= -->
+      <!-- ================= 02: ASCEND COMPILER PIPELINE SIM 01 ================= -->
       <section class="chapter" id="sec-pipeline">
         <div class="chapter-head">
           <span class="chapter-idx">02</span>
-          <h2>EmitC、VPTO 与 Mixed Fatobj 编译管线全景对比</h2>
+          <h2>昇腾编译管线全景：EmitC、VPTO 与 Mixed Fatobj</h2>
         </div>
         <p class="chapter-intro">
-          通过下方交互图对比三条编译路径从输入 <code>.pto</code> 到最终产物的关键 Pass 差异；点击画布内任意模块方框即可查看详细职责。
+          通过下方交互图对比昇腾方向三条编译路径从输入 <code>.pto</code> 到最终产物的关键 Pass 差异；点击画布内任意模块方框即可查看详细职责。
         </p>
 
         <div class="card">
           <div class="card-head">
-            <h3><span class="sim-tag">SIM 01</span>PTOAS 编译管线全景</h3>
+            <h3><span class="sim-tag">SIM 01</span>PTOAS 昇腾编译管线全景</h3>
           </div>
           <div class="hud-bar">
             <div class="seg-group">
-              <button type="button" class="seg-btn active" data-pipe-mode="emitc">Ascend EmitC</button>
+              <button type="button" class="seg-btn active" data-pipe-mode="emitc">Ascend EmitC (A3/A5)</button>
               <button type="button" class="seg-btn" data-pipe-mode="vpto">Ascend VPTO</button>
               <button type="button" class="seg-btn" data-pipe-mode="mixed">Mixed Fatobj 混编</button>
             </div>
@@ -204,16 +251,16 @@
           </div>
           <div class="canvas-wrap"><canvas id="cPipe" class="sim" width="900" height="436"></canvas></div>
           <div class="info-panel" id="pipeInfo">
-            <strong>Ascend EmitC 后端（默认路径）</strong>：经 <code>PlanMemory</code> 静态分配 UB/L1 偏移（<code>TASSIGN</code>）、<code>InsertSync</code> 插入跨流水线事件/BufID 同步，输出可读的 <code>pto-isa</code> C++ 交由 BiSheng 编译。→ <a href="./ascend/">进入 Ascend 独立指南</a>
+            <strong>Ascend EmitC 后端（A3 / A5 默认路径）</strong>：经 <code>PlanMemory</code> 静态分配 UB/L1 偏移（<code>TASSIGN</code>）、<code>InsertSync</code> 插入跨流水线事件/BufID 同步，输出可读的 <code>pto-isa</code> C++ 交由 BiSheng 编译。→ <a href="./ascend/">进入 Ascend 独立指南</a>
           </div>
         </div>
       </section>
 
-      <!-- ================= 03: COMPARISON TABLE & ROADMAP ================= -->
+      <!-- ================= 03: ASCEND COMPARISON TABLE ================= -->
       <section class="chapter" id="sec-compare">
         <div class="chapter-head">
           <span class="chapter-idx">03</span>
-          <h2>核心维度横向对比与选型参考</h2>
+          <h2>昇腾路径核心维度对比与选型参考</h2>
         </div>
 
         <div class="tbl-wrap">
@@ -221,8 +268,8 @@
             <thead>
               <tr>
                 <th>对比维度</th>
-                <th><a href="./ascend/">Ascend EmitC 后端</a></th>
-                <th><a href="./vpto/">Ascend VPTO 后端</a></th>
+                <th><a href="./ascend/">Ascend EmitC（A3 / A5）</a></th>
+                <th><a href="./vpto/">Ascend VPTO 原生后端</a></th>
               </tr>
             </thead>
             <tbody>
@@ -268,7 +315,7 @@
     <div class="cmd-dialog">
       <div class="cmd-input-row">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input type="text" id="cmdInput" placeholder="输入 ascend / vpto / linx 快速切换后端独立指南..." autocomplete="off" />
+        <input type="text" id="cmdInput" placeholder="输入 昇腾 / a3 / a5 / vpto / wse / linx / pycircuit / agentic 快速跳转..." autocomplete="off" />
       </div>
       <div class="cmd-results" id="cmdResults"></div>
       <div class="cmd-foot">

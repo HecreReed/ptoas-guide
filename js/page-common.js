@@ -1,7 +1,7 @@
-// Shared multi-page engine for Overview, Ascend EmitC, and VPTO dedicated backend pages
+// Shared multi-page engine for Overview, Ascend (A3/A5/VPTO), WSE (pyCircuit), and Agentic Chip Design pages
 'use strict';
 
-// External private Linx guide URL (hosted independently on Cloudflare Pages + Access)
+// External private WSE · PTOAS Linx Backend guide URL (Cloudflare Pages + GitHub OAuth gate)
 const LINX_PRIVATE_SITE_URL = 'https://linx-ptoas-guide.pages.dev/';
 
 function bindSimControls(canvasId, cfg) {
