@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../styles.css?v=20261207j" />
+  <link rel="stylesheet" href="../styles.css?v=20261208a" />
 </head>
 <body data-root="../">
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -567,6 +567,17 @@
               <div class="op-count" id="opCount">显示 <strong>118</strong> / 118 Ops</div>
             </div>
 
+            <div class="handbook-arch-row">
+              <span class="handbook-arch-lbl">目标架构：</span>
+              <div class="seg-group" role="tablist" aria-label="按 Ascend 架构筛选与切换视图">
+                <button type="button" class="seg-btn active" data-op-arch-filter="all">全部 (118)</button>
+                <button type="button" class="seg-btn" data-op-arch-filter="a3">Ascend A3 (101)</button>
+                <button type="button" class="seg-btn" data-op-arch-filter="a5">Ascend A5 (118)</button>
+                <button type="button" class="seg-btn" data-op-arch-filter="a5_only">仅 A5 新增 (17)</button>
+              </div>
+              <span class="handbook-arch-hint">切换 A3 / A5 同步刷新动图、输入输出、合法性规则与 .pto / C++ 示例</span>
+            </div>
+
             <div class="op-tools">
               <div class="search-wrap">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -695,13 +706,14 @@
     </div>
   </div>
 
-  <script src="../js/core.js?v=20261207j"></script>
-  <script src="../js/glossary-data.js?v=20261207j"></script>
-  <script src="../js/term-linker.js?v=20261207j"></script>
-  <script src="../js/ops-ascend.js?v=20261207j"></script>
-  <script src="../js/viz-ascend-vpto.js?v=20261207j"></script>
-  <script src="../js/labs.js?v=20261207j"></script>
-  <script src="../js/page-common.js?v=20261207j"></script>
-  <script src="../js/page-ascend.js?v=20261207j"></script>
+  <script src="../js/core.js?v=20261208a"></script>
+  <script src="../js/glossary-data.js?v=20261208a"></script>
+  <script src="../js/term-linker.js?v=20261208a"></script>
+  <script src="../js/ops-ascend.js?v=20261208a"></script>
+  <script src="../js/ascend-arch-profiles.js?v=20261208a"></script>
+  <script src="../js/viz-ascend-vpto.js?v=20261208a"></script>
+  <script src="../js/labs.js?v=20261208a"></script>
+  <script src="../js/page-common.js?v=20261208a"></script>
+  <script src="../js/page-ascend.js?v=20261208a"></script>
 </body>
 </html>

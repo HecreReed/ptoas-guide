@@ -1927,6 +1927,8 @@ document.addEventListener('DOMContentLoaded', () => {
   };
   const workbench = createOpWorkbench(ASCEND_OPS, {
     defaultOp: 'tmov',
+    enableArchSwitch: true,
+    defaultArch: 'a5',
     cppTabTitle: 'EmitC pto-isa C++',
     cppTabBar: 'GENERATED PTO-ISA C++ (EmitC)',
     vptoTabTitle: '对应 VPTO 展开',

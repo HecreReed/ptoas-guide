@@ -75,6 +75,8 @@ function createOpWorkbench(rawOps, opts = {}) {
   }));
   const opMap = new Map(ops.map(o => [o.uid, o]));
   let activeFilter = 'all';
+  let activeArchFilter = 'all';
+  let activeArch = opts.defaultArch || 'a5';
   let activeFamily = 'all';
   let activeQuery = '';
   let currentOp = null;
@@ -83,11 +85,18 @@ function createOpWorkbench(rawOps, opts = {}) {
   let opVizEntry = null;
 
   const filterFn = opts.filterFn || ((op, key) => key === 'all' || op.group === key);
+  const archFilterMatch = (op, archKey) => {
+    const isA5Only = String(op.arch || '').trim() === 'A5';
+    if (archKey === 'a3') return !isA5Only;
+    if (archKey === 'a5_only') return isA5Only;
+    return true;
+  };
 
   function getFiltered() {
     const q = activeQuery.trim().toLowerCase();
     return ops.filter(op => {
       if (!filterFn(op, activeFilter)) return false;
+      if (opts.enableArchSwitch && !archFilterMatch(op, activeArchFilter)) return false;
       if (activeFamily !== 'all' && op.family !== activeFamily) return false;
       if (!q) return true;
       const hay = `${op.uid} ${op.displayName} ${op.api} ${op.family} ${op.backend} ${op.arch} ${op.pipe} ${op.purpose}`.toLowerCase();
@@ -102,6 +111,7 @@ function createOpWorkbench(rawOps, opts = {}) {
     const seen = new Set();
     for (const op of ops) {
       if (!filterFn(op, activeFilter)) continue;
+      if (opts.enableArchSwitch && !archFilterMatch(op, activeArchFilter)) continue;
       if (!seen.has(op.family)) { seen.add(op.family); fams.push(op.family); }
     }
     const prev = activeFamily;
@@ -168,18 +178,19 @@ function createOpWorkbench(rawOps, opts = {}) {
 
     let activeCode = op.module || op.stmt || '';
     let activeLang = 'pto';
-    let barLabel = 'COMPLETE PTO IR (.pto)';
+    const archTag = op.activeArch ? ` · ${op.activeArch.toUpperCase()}` : '';
+    let barLabel = `COMPLETE PTO IR (.pto${archTag})`;
     let hlIdx = findHlLine(activeCode, op);
 
     if (currentCodeTab === 'cpp') {
       activeCode = op.cpp || '// 该 Op 直接走 VPTO / LLVM 路径，无 EmitC C++ 模板';
       activeLang = (activeCode.includes('pto.') && !activeCode.includes(';')) ? 'pto' : 'cpp';
-      barLabel = opts.cppTabBar || 'GENERATED TARGET CODE';
+      barLabel = (opts.cppTabBar || 'GENERATED TARGET CODE') + archTag;
       hlIdx = -1;
     } else if (currentCodeTab === 'vpto') {
       activeCode = op.vpto;
       activeLang = 'pto';
-      barLabel = 'VPTO / LOWERED IR VIEW';
+      barLabel = 'VPTO / LOWERED IR VIEW' + archTag;
       hlIdx = -1;
     }
 
@@ -225,11 +236,16 @@ function createOpWorkbench(rawOps, opts = {}) {
     if (copyBtn) copyBtn.addEventListener('click', () => copyText(activeCode, copyBtn));
   }
 
-  function selectOp(uid, pushHash = false) {
-    const op = opMap.get(uid) || ops[0];
-    if (!op) return;
-    currentOp = op;
-    currentCodeTab = 'pto';
+  function selectOp(uid, pushHash = false, keepCodeTab = false) {
+    const rawOp = opMap.get(uid) || ops[0];
+    if (!rawOp) return;
+    const sameOp = currentOp && currentOp.uid === rawOp.uid;
+    currentOp = rawOp;
+    if (!keepCodeTab && !sameOp) currentCodeTab = 'pto';
+
+    const op = (opts.enableArchSwitch && typeof window.resolveAscendOpForArch === 'function')
+      ? window.resolveAscendOpForArch(rawOp, activeArch)
+      : rawOp;
 
     if (pushHash) {
       const h = '#op-' + op.uid;
@@ -249,11 +265,28 @@ function createOpWorkbench(rawOps, opts = {}) {
       ? `<ul>${op.rules.map(r => `<li>${renderInlineMd(r)}</li>`).join('')}</ul>`
       : '<p>遵循对应方言的标准 MLIR 静态类型与形状校验规则。</p>';
 
+    const archSwitchHtml = opts.enableArchSwitch ? `
+      <div class="seg-group op-arch-seg" role="tablist" aria-label="切换动图与说明的目标架构">
+        <button type="button" class="seg-btn${activeArch === 'a3' ? ' active' : ''}" data-opviz-arch="a3" title="切换为 Ascend A2/A3 (dav-c220) 视角">A3</button>
+        <button type="button" class="seg-btn${activeArch === 'a5' ? ' active' : ''}" data-opviz-arch="a5" title="切换为 Ascend A5 (dav-c310) 视角">A5</button>
+      </div>` : '';
+
+    const archBannerHtml = opts.enableArchSwitch ? `
+      <div class="op-arch-banner ${op.archSupported === false ? 'is-unsupported' : (activeArch === 'a3' ? 'is-a3' : 'is-a5')}">
+        <span class="op-arch-tag">${escHtml(op.archBadge || (activeArch === 'a3' ? 'Ascend A3' : 'Ascend A5'))}</span>
+        <span class="op-arch-diff">${renderInlineMd(op.archDiffSummary || '')}</span>
+      </div>` : '';
+
+    const activeArchPill = opts.enableArchSwitch
+      ? `<span class="pill ${op.archSupported === false ? 'pill-rose' : (activeArch === 'a3' ? 'pill-amber' : 'pill-violet')}">${escHtml(op.archSupported === false ? 'A3 不支持 (仅 A5)' : (activeArch === 'a3' ? '当前视图: A3' : '当前视图: A5'))}</span>`
+      : '';
+
     doc.innerHTML = `
       <div class="op-doc-header">
         <div class="op-meta-row">
           <span class="pill ${badge.cls}">${escHtml(op.backend)}</span>
-          <span class="pill pill-slate">${escHtml(op.arch)}</span>
+          <span class="pill pill-slate">支持: ${escHtml(op.arch)}</span>
+          ${activeArchPill}
           <span class="pill pill-slate">${escHtml(op.pipe)}</span>
           <span class="pill pill-slate">${escHtml(op.family)}</span>
           <button type="button" class="btn btn-sm op-permalink-btn" id="opPermalinkBtn">复制直达链接</button>
@@ -266,6 +299,7 @@ function createOpWorkbench(rawOps, opts = {}) {
         <div class="op-viz-bar">
           <div class="op-viz-title"><span class="op-viz-dot"></span><span>实时执行与数据流图解 — ${escHtml(op.displayName)}</span></div>
           <div class="hud-right">
+            ${archSwitchHtml}
             <div class="seg-group">
               <button type="button" class="seg-btn" data-opviz-spd="0.5">0.5×</button>
               <button type="button" class="seg-btn active" data-opviz-spd="1">1×</button>
@@ -281,13 +315,15 @@ function createOpWorkbench(rawOps, opts = {}) {
         </div>
       </div>
 
+      ${archBannerHtml}
+
       <div class="op-spec-grid">
-        <div class="op-spec-sec"><h4>操作数与签名要点</h4><p>${renderInlineMd(op.operands || '')}</p></div>
-        <div class="op-spec-sec"><h4>硬件语义与行为</h4><p>${renderInlineMd(op.semantics || op.purpose)}</p></div>
-        <div class="op-spec-sec"><h4>合法性约束与检查规则</h4>${rulesHtml}</div>
+        <div class="op-spec-sec"><h4>操作数与签名要点${opts.enableArchSwitch ? ` (${activeArch.toUpperCase()})` : ''}</h4><p>${renderInlineMd(op.operands || '')}</p></div>
+        <div class="op-spec-sec"><h4>硬件语义与行为${opts.enableArchSwitch ? ` (${activeArch.toUpperCase()})` : ''}</h4><p>${renderInlineMd(op.semantics || op.purpose)}</p></div>
+        <div class="op-spec-sec"><h4>合法性约束与检查规则${opts.enableArchSwitch ? ` (${activeArch.toUpperCase()})` : ''}</h4>${rulesHtml}</div>
       </div>
 
-      ${op.tip ? `<div class="op-tip"><div class="op-tip-lbl">工程实践与使用要点</div><p>${renderInlineMd(op.tip)}</p></div>` : ''}
+      ${op.tip ? `<div class="op-tip"><div class="op-tip-lbl">工程实践与使用要点${opts.enableArchSwitch ? ` (${activeArch.toUpperCase()})` : ''}</div><p>${renderInlineMd(op.tip)}</p></div>` : ''}
       <div id="opCodeWrap"></div>
     `;
 
@@ -383,6 +419,28 @@ function createOpWorkbench(rawOps, opts = {}) {
       });
     });
 
+    if (opts.enableArchSwitch) {
+      doc.querySelectorAll('[data-opviz-arch]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const nextArch = btn.getAttribute('data-opviz-arch');
+          if (!nextArch || nextArch === activeArch) return;
+          activeArch = nextArch;
+          // Sync top arch filter pills cleanly without losing current Op
+          const topBtns = document.querySelectorAll('[data-op-arch-filter]');
+          if (topBtns.length) {
+            if (activeArchFilter === 'a3' && nextArch === 'a5') activeArchFilter = 'a5';
+            else if ((activeArchFilter === 'a5' || activeArchFilter === 'a5_only') && nextArch === 'a3') {
+              activeArchFilter = op.isA5Only ? 'all' : 'a3';
+            }
+            topBtns.forEach(b => b.classList.toggle('active', b.getAttribute('data-op-arch-filter') === activeArchFilter));
+            populateFamilies();
+            renderList();
+          }
+          selectOp(op.uid, false, true);
+        });
+      });
+    }
+
     renderCodePanel(op);
   }
 
@@ -392,6 +450,12 @@ function createOpWorkbench(rawOps, opts = {}) {
     if (activeFilter !== 'all') {
       activeFilter = 'all';
       document.querySelectorAll('[data-op-group]').forEach(b => b.classList.toggle('active', b.getAttribute('data-op-group') === 'all'));
+      populateFamilies();
+    }
+    if (opts.enableArchSwitch && !archFilterMatch(op, activeArchFilter)) {
+      activeArchFilter = 'all';
+      document.querySelectorAll('[data-op-arch-filter]').forEach(b => b.classList.toggle('active', b.getAttribute('data-op-arch-filter') === 'all'));
+      if (String(op.arch || '').trim() === 'A5') activeArch = 'a5';
       populateFamilies();
     }
     if (activeFamily !== 'all') {
@@ -425,6 +489,24 @@ function createOpWorkbench(rawOps, opts = {}) {
       }
     });
   });
+
+  if (opts.enableArchSwitch) {
+    document.querySelectorAll('[data-op-arch-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeArchFilter = btn.getAttribute('data-op-arch-filter') || 'all';
+        if (activeArchFilter === 'a3') activeArch = 'a3';
+        else if (activeArchFilter === 'a5' || activeArchFilter === 'a5_only') activeArch = 'a5';
+        document.querySelectorAll('[data-op-arch-filter]').forEach(b => b.classList.toggle('active', b === btn));
+        populateFamilies();
+        renderList();
+        const filtered = getFiltered();
+        if (filtered.length) {
+          const keepCur = currentOp && filtered.some(o => o.uid === currentOp.uid);
+          selectOp(keepCur ? currentOp.uid : filtered[0].uid, false, keepCur);
+        }
+      });
+    });
+  }
 
   const famSel = document.getElementById('opFamily');
   if (famSel) {

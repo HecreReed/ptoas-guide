@@ -52,17 +52,39 @@ function parseHexAddr(str, fallback = 0x1000) {
   return Number.isFinite(n) && n >= 0 ? (n & 0xFFFFF) : fallback;
 }
 
+function avStateKey(op) {
+  const id = (op && op.id) || 'default';
+  const arch = (op && op.activeArch) || '';
+  return arch ? `${id}__${arch}` : id;
+}
+
+function avIsA3(op) {
+  return Boolean(op && op.activeArch === 'a3');
+}
+
+function avArchLabel(op) {
+  if (!op || !op.activeArch) return '';
+  return op.activeArch === 'a3' ? '[A3] ' : '[A5] ';
+}
+
 function getAvVizParamDefs(op) {
+  if (op && op.archSupported === false) {
+    return [
+      { k: 'fallbackView', l: 'A3 视图', t: 'select', opts: [['compare', '对比 A5 原生 vs A3 替代'], ['fallback', '聚焦 A3 替代数据流']], def: 'compare' }
+    ];
+  }
   const k = (op && op.viz && op.viz.kind) || '';
   const id = (op && op.id) || '';
   const sym = (op && op.viz && op.viz.op) || '';
+  const isA3 = avIsA3(op);
+  const stKey = avStateKey(op);
 
   switch (k) {
     case 'view':
       return [
         { k: 'M', l: 'M', t: 'number', min: 8, max: 1024, step: 8, def: 32, w: 56 },
         { k: 'N', l: 'N', t: 'number', min: 8, max: 1024, step: 8, def: 64, w: 56 },
-        { k: 'dtype', l: 'dtype', t: 'select', opts: ['f32', 'f16', 'bf16', 'i8'], def: 'f32' },
+        { k: 'dtype', l: 'dtype', t: 'select', opts: isA3 ? ['f32', 'f16', 'bf16', 'i8'] : ['f32', 'f16', 'bf16', 'f8E4M3FN', 'f8E8M0FNU', 'i8'], def: 'f32' },
         { k: 'stride0', l: 'rowStride', t: 'number', min: 8, max: 2048, step: 8, def: 64, w: 58 }
       ];
     case 'partition':
@@ -73,15 +95,17 @@ function getAvVizParamDefs(op) {
       ];
     case 'alloc_tile':
       return [
-        { k: 'loc', l: '内存域', t: 'select', opts: [['auto', '自动巡检'], ['vec', 'UB (loc=vec)'], ['mat', 'L1 (loc=mat)'], ['acc', 'L0A/B/C']], def: 'auto' },
+        { k: 'loc', l: '内存域', t: 'select', opts: isA3
+          ? [['auto', '自动巡检'], ['vec', 'UB (192KB)'], ['mat', 'L1 (512KB)'], ['acc', 'L0C (128KB)']]
+          : [['auto', '自动巡检'], ['vec', 'UB (256KB)'], ['mat', 'L1 (512KB)'], ['acc', 'L0C (256KB) / ScaleL·R']], def: 'auto' },
         { k: 'rows', l: 'Rows', t: 'select', opts: ['16', '32', '64'], def: '32' },
         { k: 'cols', l: 'Cols', t: 'select', opts: ['32', '64', '128'], def: '64' },
         { k: 'baseHex', l: '基址', t: 'text', def: '0x0000', w: 66 }
       ];
     case 'multi_tile':
       return [
-        { k: 'depth', l: '缓冲深度', t: 'select', opts: [['2', 'depth=2 (Ping-Pong)'], ['3', 'depth=3 (Triple)'], ['4', 'depth=4']], def: '2' },
-        { k: 'loc', l: '位置', t: 'select', opts: ['UB (vec)', 'L1 (mat)'], def: 'UB (vec)' }
+        { k: 'depth', l: '缓冲深度', t: 'select', opts: isA3 ? [['2', 'depth=2 (EventID Ping-Pong)'], ['3', 'depth=3']] : [['2', 'depth=2 (BufID Ping-Pong)'], ['3', 'depth=3 (Triple)'], ['4', 'depth=4']], def: '2' },
+        { k: 'loc', l: '位置', t: 'select', opts: isA3 ? ['UB (192KB)', 'L1 (512KB)'] : ['UB (256KB)', 'L1 (512KB)'], def: isA3 ? 'UB (192KB)' : 'UB (256KB)' }
       ];
     case 'subview':
       return [
@@ -98,15 +122,21 @@ function getAvVizParamDefs(op) {
     case 'tload':
     case 'tstore':
       return [
-        { k: 'loc', l: '片上域', t: 'select', opts: [['vec', 'UB (loc=vec)'], ['mat', 'L1 (loc=mat)']], def: id.includes('l1') ? 'mat' : 'vec' },
-        { k: 'dtype', l: 'dtype', t: 'select', opts: ['f16', 'f32', 'bf16', 'i8'], def: 'f16' },
+        { k: 'loc', l: '片上域', t: 'select', opts: isA3
+          ? [['vec', 'UB (192KB)'], ['mat', 'L1 (512KB)']]
+          : [['vec', 'UB (256KB)'], ['mat', 'L1 (512KB)']], def: id.includes('l1') ? 'mat' : 'vec' },
+        { k: 'dtype', l: 'dtype', t: 'select', opts: isA3 ? ['f16', 'f32', 'bf16', 'i8'] : ['f16', 'f32', 'bf16', 'f8E4M3FN', 'i8'], def: 'f16' },
         { k: 'validC', l: '有效列(1-4)', t: 'number', min: 1, max: 4, step: 1, def: 4, w: 46 },
-        { k: 'pad', l: '模式', t: 'select', opts: k === 'tload' ? ['NONE', 'PAD_ZERO', 'ND→NZ'] : ['NORMAL', 'ATOMIC_ADD', 'CLIP_VALID'], def: k === 'tload' ? 'NONE' : 'NORMAL' }
+        { k: 'pad', l: '模式', t: 'select', opts: k === 'tload'
+          ? (isA3 ? ['NONE', 'ND→NZ'] : ['NONE', 'PAD_ZERO', 'PAD_MIN(-∞)', 'ND→NZ'])
+          : ['NORMAL', 'ATOMIC_ADD', 'CLIP_VALID'], def: k === 'tload' ? 'NONE' : 'NORMAL' }
       ];
     case 'tmov_ascend':
       return [
-        { k: 'path', l: '搬运通路', t: 'select', opts: [['auto', '自动轮播'], ['0', 'L1 → L0A/B (MTE1)'], ['1', 'L0C → UB/GM (FixPipe)'], ['2', 'UB → UB/L1 (V/MTE3)']], def: id === 'vpto.mte_l1_l0a' ? '0' : 'auto' },
-        { k: 'dtype', l: 'dtype', t: 'select', opts: ['f16', 'bf16', 'f32', 'f8'], def: 'f16' }
+        { k: 'path', l: '搬运通路', t: 'select', opts: isA3
+          ? [['auto', '自动轮播 (A3 合法通路)'], ['0', 'L1 → L0A/B (MTE1)'], ['1', 'L0C → L1 (FixPipe · 无UB直通)'], ['2', 'UB → UB (PIPE_V)']]
+          : [['auto', '自动轮播 (A5 全通路)'], ['0', 'L1 → L0A/B/Scale (MTE1)'], ['1', 'L0C → UB 直通 (FixPipe L2L)'], ['2', 'UB → L1 回流 (MTE3 ND→NZ)']], def: id === 'vpto.mte_l1_l0a' ? '0' : 'auto' },
+        { k: 'dtype', l: 'dtype', t: 'select', opts: isA3 ? ['f16', 'bf16', 'f32'] : ['f16', 'bf16', 'f32', 'f8E4M3FN', 'E8M0'], def: 'f16' }
       ];
     case 'textract':
     case 'tinsert':
@@ -120,7 +150,7 @@ function getAvVizParamDefs(op) {
         { k: 'validR', l: 'validR(1-4)', t: 'number', min: 1, max: 4, step: 1, def: 3, w: 46 },
         { k: 'validC', l: 'validC(1-4)', t: 'number', min: 1, max: 4, step: 1, def: 3, w: 46 },
         { k: 'padMode', l: 'pad_val', t: 'select', opts: [['0.0', '0.0 (Sum)'], ['-∞', '-∞ (Max)'], ['+∞', '+∞ (Min)'], ['custom', '自定义']], def: '0.0', rebuild: true },
-        ...(avVizState[id] && avVizState[id].padMode === 'custom'
+        ...(avVizState[stKey] && avVizState[stKey].padMode === 'custom'
           ? [{ k: 'customPad', l: '数值', t: 'number', min: -9999, max: 9999, step: 1, def: -1, w: 58 }]
           : [])
       ];
@@ -252,8 +282,8 @@ function getAvVizParamDefs(op) {
       ];
     case 'tcvt':
       return [
-        { k: 'srcT', l: 'src', t: 'select', opts: ['f32', 'f16', 'bf16', 'i32'], def: 'f32' },
-        { k: 'dstT', l: 'dst', t: 'select', opts: ['bf16', 'f16', 'i8', 'f32'], def: 'bf16' },
+        { k: 'srcT', l: 'src', t: 'select', opts: isA3 ? ['f32', 'f16', 'bf16', 'i32'] : ['f32', 'f16', 'bf16', 'f8E4M3FN', 'i32'], def: 'f32' },
+        { k: 'dstT', l: 'dst', t: 'select', opts: isA3 ? ['bf16', 'f16', 'i8', 'f32'] : ['bf16', 'f16', 'f8E4M3FN', 'i8', 'f32'], def: 'bf16' },
         { k: 'rm', l: '舍入', t: 'select', opts: [['RN', 'RN (最近偶)'], ['RZ', 'RZ (向零)'], ['RA', 'RA (四舍五入)'], ['FLOOR', 'FLOOR']], def: 'RN' },
         { k: 'vals', l: '输入(4值)', t: 'text', def: '1.49, -2.73, 0.51, 3.88', w: 142 }
       ];
@@ -261,7 +291,7 @@ function getAvVizParamDefs(op) {
       return [
         { k: 'scale', l: 'scale', t: 'number', min: 0.1, max: 128, step: 0.5, def: 12.8, w: 56 },
         { k: 'zp', l: 'zero_pt', t: 'number', min: -128, max: 128, step: 1, def: 0, w: 50 },
-        { k: 'dstT', l: '目标', t: 'select', opts: [['i8', 'INT8 [-128,127]'], ['u8', 'UINT8 [0,255]']], def: 'i8' },
+        { k: 'dstT', l: '目标', t: 'select', opts: isA3 ? [['i8', 'INT8 [-128,127]'], ['u8', 'UINT8 [0,255]']] : [['i8', 'INT8 [-128,127]'], ['u8', 'UINT8 [0,255]'], ['fp8', 'FP8 (A5)']], def: 'i8' },
         { k: 'vals', l: '输入(4值)', t: 'text', def: '1.49, -2.73, 0.51, 3.88', w: 136 }
       ];
     case 'tquant_mx':
@@ -289,8 +319,8 @@ function getAvVizParamDefs(op) {
       ];
     case 'sync_flag':
       return [
-        { k: 'srcP', l: '源流', t: 'select', opts: ['PIPE_MTE2', 'PIPE_MTE1', 'PIPE_V', 'PIPE_M', 'PIPE_MTE3'], def: 'PIPE_MTE2' },
-        { k: 'dstP', l: '目标流', t: 'select', opts: ['PIPE_V', 'PIPE_MTE3', 'PIPE_M', 'PIPE_MTE1', 'PIPE_MTE2'], def: 'PIPE_V' },
+        { k: 'srcP', l: '源流', t: 'select', opts: isA3 ? ['PIPE_MTE2', 'PIPE_MTE1', 'PIPE_V', 'PIPE_M', 'PIPE_MTE3'] : ['PIPE_MTE2', 'PIPE_MTE1', 'PIPE_V', 'PIPE_M', 'PIPE_MTE3', 'PIPE_S'], def: 'PIPE_MTE2' },
+        { k: 'dstP', l: '目标流', t: 'select', opts: isA3 ? ['PIPE_V', 'PIPE_MTE3', 'PIPE_M', 'PIPE_MTE1', 'PIPE_MTE2'] : ['PIPE_V', 'PIPE_MTE3', 'PIPE_M', 'PIPE_MTE1', 'PIPE_MTE2', 'PIPE_S'], def: 'PIPE_V' },
         { k: 'ev', l: 'EventID', t: 'select', opts: ['E0', 'E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7'], def: 'E0' }
       ];
     case 'barrier':
@@ -409,7 +439,7 @@ function getAvVizParamDefs(op) {
 }
 
 function getAvVizP(op) {
-  const id = (op && op.id) || 'default';
+  const id = avStateKey(op);
   const defs = getAvVizParamDefs(op);
   if (!avVizState[id]) avVizState[id] = {};
   const st = avVizState[id];
@@ -421,13 +451,13 @@ function getAvVizP(op) {
 }
 
 function setAvVizP(op, key, val) {
-  const id = (op && op.id) || 'default';
+  const id = avStateKey(op);
   if (!avVizState[id]) avVizState[id] = {};
   avVizState[id][key] = val;
 }
 
 function resetAvVizP(op) {
-  const id = (op && op.id) || 'default';
+  const id = avStateKey(op);
   delete avVizState[id];
 }
 
@@ -564,13 +594,20 @@ function vizAvAllocTile(ctx, t, op) {
   const base = parseHexAddr(prm.baseHex, 0x0000);
   const hex = n => '0x' + n.toString(16).toUpperCase().padStart(4, '0');
 
-  avHeader(ctx, `pto.${op.id}`, `${isAssign ? '显式片上地址绑定' : '静态片上缓冲区声明'} · ${rows}×${cols} (${(bytes / 1024).toFixed(1)} KiB)`, th.blueText);
+  const isA3 = avIsA3(op);
+  avHeader(ctx, `${avArchLabel(op)}pto.${op.id}`, `${isAssign ? '显式片上地址绑定' : '静态片上缓冲区声明'} · ${isA3 ? 'UB 192KB / L0C 128KB' : 'UB 256KB / L0C 256KB + ScaleL/R'}`, th.blueText);
 
-  const locs = [
-    { name: 'UB (loc=vec)', addr: hex(base), sz: `${(bytes / 1024).toFixed(1)} KiB`, c: th.blue, f: th.blueFill },
-    { name: 'L1 (loc=mat)', addr: hex(base + 0x4000), sz: `${(bytes * 2 / 1024).toFixed(1)} KiB`, c: th.violet, f: th.violetFill },
-    { name: 'L0A/L0B/L0C', addr: hex(base), sz: `${(bytes * 2 / 1024).toFixed(1)} KiB`, c: th.amber, f: th.amberFill }
-  ];
+  const locs = isA3
+    ? [
+      { name: 'UB (192KB · vec)', addr: hex(base), sz: `${(bytes / 1024).toFixed(1)} KiB`, c: th.blue, f: th.blueFill },
+      { name: 'L1 (512KB · mat)', addr: hex(base + 0x4000), sz: `${(bytes * 2 / 1024).toFixed(1)} KiB`, c: th.violet, f: th.violetFill },
+      { name: 'L0C 128KB / BT 1KB', addr: hex(base), sz: `${(bytes * 2 / 1024).toFixed(1)} KiB`, c: th.amber, f: th.amberFill }
+    ]
+    : [
+      { name: 'UB (256KB · vec)', addr: hex(base), sz: `${(bytes / 1024).toFixed(1)} KiB`, c: th.blue, f: th.blueFill },
+      { name: 'L1 (512KB · mat)', addr: hex(base + 0x4000), sz: `${(bytes * 2 / 1024).toFixed(1)} KiB`, c: th.violet, f: th.violetFill },
+      { name: 'L0C 256KB / Scale 4KB', addr: hex(base), sz: `${(bytes * 2 / 1024).toFixed(1)} KiB`, c: th.amber, f: th.amberFill }
+    ];
   locs.forEach((L, i) => {
     const hi = i === locIdx;
     rrect(ctx, 28, 42 + i * 50, 210, 42, 8, hi ? L.f : th.panel, hi ? L.c : th.panelBorder, hi ? 1.8 : 1.2);
@@ -603,7 +640,8 @@ function vizAvMultiTile(ctx, t, op) {
   const depth = Math.max(2, Math.min(4, parseInt(prm.depth, 10) || 2));
   const p = (t % 3.6) / 3.6;
   const activeSlot = Math.floor(p * depth) % depth;
-  avHeader(ctx, 'pto.alloc_multi_tile', `${prm.loc} · 多槽位轮转 (depth=${depth})`, th.violetText);
+  const isA3 = avIsA3(op);
+  avHeader(ctx, `${avArchLabel(op)}pto.alloc_multi_tile`, `${prm.loc} · depth=${depth} · ${isA3 ? 'EventID (须 Prime/Drain)' : '32-Slot BufID 无锁轮转'}`, th.violetText);
 
   drawMemBox(ctx, 28, 38, 224, 150, `Multi-Tile (${prm.loc}, depth=${depth})`, `共 ${depth} 个物理槽位交替复用`, th.violet, th.panel);
   const rowH = depth <= 2 ? 38 : (depth === 3 ? 28 : 22);
@@ -706,11 +744,12 @@ function vizAvDma(ctx, t, dir, op) {
   const isLoad = dir === 'load';
   const isL1 = prm.loc === 'mat';
   const validC = Math.max(1, Math.min(4, Math.round(Number(prm.validC) || 4)));
-  const dstName = isL1 ? `L1 Buffer (loc=mat · ${prm.dtype})` : `UB Buffer (loc=vec · ${prm.dtype})`;
+  const isA3 = avIsA3(op);
+  const dstName = isL1 ? `L1 (512KB · ${prm.dtype})` : `UB (${isA3 ? '192KB' : '256KB'} · ${prm.dtype})`;
   const pipeName = isLoad ? 'PIPE_MTE2 (DMA 读入)' : 'PIPE_MTE3 (DMA 写出)';
   const col = isLoad ? th.blue : th.green;
   const fill = isLoad ? th.blueFill : th.greenFill;
-  avHeader(ctx, `pto.${op.id}`, `${pipeName} · 模式=${prm.pad} · validCols=${validC}/4`, col);
+  avHeader(ctx, `${avArchLabel(op)}pto.${op.id}`, `${pipeName} · ${prm.pad} · ${isA3 ? '8-EventID' : '32-BufID'} · validC=${validC}/4`, col);
 
   const leftTitle = isLoad ? `Global Memory (${prm.dtype})` : dstName;
   const rightTitle = isLoad ? dstName : `Global Memory (${prm.dtype})`;
@@ -758,13 +797,20 @@ function vizAvTmovAscend(ctx, t, op) {
   const prm = getAvVizP(op);
   const p = (t % 4.5) / 4.5;
   const path = prm.path === 'auto' ? Math.floor(p * 3) : (parseInt(prm.path, 10) || 0);
-  const paths = [
-    { from: `L1 (mat · ${prm.dtype})`, to: `L0A / L0B (${prm.dtype})`, pipe: 'PIPE_MTE1', note: 'Cube 左/右矩阵分形加载 (NZ→ZZ/ZN)', c: th.violet, f: th.violetFill },
-    { from: 'L0C (acc · f32)', to: `UB / L1 / GM (${prm.dtype})`, pipe: 'PIPE_FIX', note: 'FixPipe 写回与后处理（FP32→目标精度/量化/ReLU）', c: th.green, f: th.greenFill },
-    { from: `UB (vec · ${prm.dtype})`, to: `UB / L1 (${prm.dtype})`, pipe: 'PIPE_V / MTE3', note: '片上跨区或布局重排拷贝（A5 支持 UB→L1 回流）', c: th.blue, f: th.blueFill }
-  ];
+  const isA3 = avIsA3(op);
+  const paths = isA3
+    ? [
+      { from: `L1 (mat · ${prm.dtype})`, to: `L0A / L0B (${prm.dtype})`, pipe: 'PIPE_MTE1', note: 'A3 Cube 分形加载 (NZ→ZZ/ZN)；完成后须 EventID(MTE1→M)', c: th.violet, f: th.violetFill },
+      { from: 'L0C (128KB · f32)', to: `L1 (512KB · ${prm.dtype})`, pipe: 'PIPE_FIX', note: 'A3 FixPipe 仅支持 L0C→L1/GM（无 L0C→UB 片上直通！）', c: th.amber, f: th.amberFill },
+      { from: `UB (192KB · ${prm.dtype})`, to: `UB (192KB · ${prm.dtype})`, pipe: 'PIPE_V', note: 'A3 仅支持 UB→UB 片内拷贝（无 UB→L1 跨核回流）', c: th.blue, f: th.blueFill }
+    ]
+    : [
+      { from: `L1 (mat · ${prm.dtype})`, to: `L0A/B/Scale (${prm.dtype})`, pipe: 'PIPE_MTE1', note: 'A5 除 L0A/L0B 外还支持将 E8M0 缩放块搬入 4KB ScaleL/ScaleR', c: th.violet, f: th.violetFill },
+      { from: 'L0C (256KB · f32)', to: `AIV UB (256KB · ${prm.dtype})`, pipe: 'PIPE_FIX (L2L)', note: 'A5 新增 FixPipe L0C→UB 片上直通（Dual SplitM/N，0 GM 往返！）', c: th.green, f: th.greenFill },
+      { from: `AIV UB (256KB · ${prm.dtype})`, to: `AIC L1 (512KB · NZ)`, pipe: 'PIPE_MTE3 (L2L)', note: 'A5 新增 UB→L1 片上回流（随路 ND→NZ，支撑零 GM FlashAttention）', c: th.blue, f: th.blueFill }
+    ];
   const cur = paths[path % 3];
-  avHeader(ctx, `pto.${op.id}`, `片上层级搬运 · ${cur.pipe}`, cur.c);
+  avHeader(ctx, `${avArchLabel(op)}pto.${op.id}`, `片上层级搬运 · ${cur.pipe}`, cur.c);
 
   drawMemBox(ctx, 36, 46, 200, 134, cur.from, 'Source On-Chip Buffer', cur.c, th.panel);
   drawMatrix(ctx, 64, 90, 34, 24, 5, 3, 4, (r, c) => `a${r}${c}`, {
@@ -1011,7 +1057,11 @@ function vizAvElemBin(ctx, t, op) {
     return fmtNum(a + b);
   };
 
-  avHeader(ctx, `pto.${op.id}`, `逐元素二元运算 (${sym}) · ${prm.dtype} · PIPE_V`, th.blueText);
+  const isA3 = avIsA3(op);
+  const archExec = op && op.activeArch
+    ? (isA3 ? 'A3 UB-to-UB (192KB · pipe_barrier)' : 'A5 32×256B VReg 融合')
+    : 'PIPE_V';
+  avHeader(ctx, `${avArchLabel(op)}pto.${op.id}`, `二元运算 (${sym}) · ${prm.dtype} · ${archExec}`, th.blueText);
 
   drawMemBox(ctx, 26, 40, 194, 146, `src0 (${prm.dtype})`, '可直接在上方修改数值', th.blue, th.panel);
   drawMatrix(ctx, 44, 86, 48, 38, 6, 2, 3, (r, c) => fmtNum(A[r][c]), {
@@ -1061,7 +1111,9 @@ function vizAvElemScalar(ctx, t, op) {
     return fmtNum(v + s);
   };
 
-  avHeader(ctx, `pto.${op.id}`, `向量-标量运算 (${sym}) · s = ${fmtNum(s)}`, th.blueText);
+  const isA3 = avIsA3(op);
+  const archExec = op && op.activeArch ? (isA3 ? 'A3 UB-to-UB' : 'A5 32-VReg 融合') : 'PIPE_V';
+  avHeader(ctx, `${avArchLabel(op)}pto.${op.id}`, `向量-标量 (${sym}) · s=${fmtNum(s)} · ${archExec}`, th.blueText);
 
   drawMemBox(ctx, 28, 40, 210, 146, isFill ? '无源 Tile (纯标量填充)' : 'src (UB Tile)', isFill ? '直接以标量广播填满目标 Tile' : '2D 向量缓冲区', th.blue, th.panel);
   if (isFill) {
@@ -1111,7 +1163,9 @@ function vizAvElemUnary(ctx, t, op) {
     return fmtNum(v);
   };
 
-  avHeader(ctx, `pto.${op.id}`, `逐元素一元函数 ${sym} · ${prm.dtype} · PIPE_V`, th.violetText);
+  const isA3 = avIsA3(op);
+  const archExec = op && op.activeArch ? (isA3 ? 'A3 UB-to-UB' : 'A5 32-VReg / SoftOps') : 'PIPE_V';
+  avHeader(ctx, `${avArchLabel(op)}pto.${op.id}`, `一元函数 ${sym} · ${prm.dtype} · ${archExec}`, th.violetText);
 
   drawMemBox(ctx, 36, 40, 224, 146, `src (${prm.dtype})`, '自定义输入向量', th.blue, th.panel);
   drawMatrix(ctx, 58, 86, 54, 38, 6, 2, 3, (r, c) => fmtNum(X[r][c]), {
@@ -1144,7 +1198,8 @@ function vizAvCmpSel(ctx, t, isSel, op) {
     const opMap = { GT: '>', GE: '≥', LT: '<', LE: '≤', EQ: '=', NE: '≠' };
     const test = (a, b) => (cmp === 'GT' ? a > b : cmp === 'GE' ? a >= b : cmp === 'LT' ? a < b : cmp === 'LE' ? a <= b : cmp === 'EQ' ? a === b : a !== b) ? 1 : 0;
     const mask = A.map((v, i) => test(v, B[i]));
-    avHeader(ctx, `pto.${op.id}`, `逐元素比较 (${cmp}: ${opMap[cmp]}) → 位掩码 [${mask.join('')}]`, th.amberText);
+    const isA3 = avIsA3(op);
+    avHeader(ctx, `${avArchLabel(op)}pto.${op.id}`, `逐元素比较 (${cmp}) → ${isA3 ? 'UB 压缩 bitmask' : '7 物理 Predicate P0..P6'} [${mask.join('')}]`, th.amberText);
 
     drawMemBox(ctx, 26, 40, 200, 146, 'src0 vs src1', `比较条件: ${cmp} (${opMap[cmp]})`, th.blue, th.panel);
     for (let i = 0; i < 4; i++) {
@@ -1165,7 +1220,8 @@ function vizAvCmpSel(ctx, t, isSel, op) {
     drawStageNote(ctx, `比较结果紧凑打包为位掩码 [${mask.join(', ')}]（1 byte 存 8 个布尔值），零分支开销`, th.amberText);
   } else {
     const mask = parseBitList(prm.mask, [1, 0, 0, 1], 4);
-    avHeader(ctx, `pto.${op.id}`, `按位掩码条件选择 · mask=[${mask.join(',')}]`, th.amberText);
+    const isA3 = avIsA3(op);
+    avHeader(ctx, `${avArchLabel(op)}pto.${op.id}`, `条件选择 · mask=[${mask.join(',')}] · ${isA3 ? '真实 %tmp + UB' : 'P0..P6 (%tmp占位)'}`, th.amberText);
 
     drawMemBox(ctx, 26, 38, 196, 150, 'Mask Bits', '1→src0, 0→src1', th.amber, th.panel);
     mask.forEach((m, i) => {
@@ -1225,7 +1281,8 @@ function vizAvRowColReduce(ctx, t, isCol, op) {
     return fmtNum(sub.reduce((a, b) => a + b, 0));
   };
 
-  avHeader(ctx, `pto.${op.id}`, `${isCol ? '按列归约' : '按行归约'} (${sym}) · 有效长度=${validN}/4 · ×${scale}`, th.violetText);
+  const isA3 = avIsA3(op);
+  avHeader(ctx, `${avArchLabel(op)}pto.${op.id}`, `${isCol ? '按列归约' : '按行归约'} (${sym}) · ${isA3 ? '真实 %tmp + UB-to-UB' : '32-VReg vcg 折叠 (%tmp占位)'}`, th.violetText);
 
   drawMemBox(ctx, 32, 36, 280, 154, 'src (4×4 Tile)', isCol ? `归约第 ${active} 列（前 ${validN} 行有效）` : `归约第 ${active} 行（前 ${validN} 列有效）`, th.blue, th.panel);
   drawMatrix(ctx, 64, 76, 48, 22, 6, 4, 4, (r, c) => fmtNum(vals[r][c]), {
@@ -1284,7 +1341,8 @@ function vizAvRowColExpand(ctx, t, isCol, op) {
     return `${x}${sym}${v}`;
   };
 
-  avHeader(ctx, `pto.${op.id}`, isCol ? '列广播 (1×4 → 4×4)' : `行广播融合 (${sym}: 4×1 → 4×4${sym !== 'bcast' ? ', x0=' + bx : ''})`, th.tealText);
+  const isA3 = avIsA3(op);
+  avHeader(ctx, `${avArchLabel(op)}pto.${op.id}`, `${isCol ? '列广播' : `行广播融合 (${sym})`} · ${isA3 ? 'A3 UB-to-UB (f32/f16)' : 'A5 VReg vcgbcast (+bf16/ui8)'}`, th.tealText);
 
   drawMemBox(ctx, 32, 38, 198, 150, isCol ? '1×4 Row Vector' : '4×1 Col Vector', '可修改源向量数值', th.teal, th.panel);
   if (!isCol) {
@@ -1412,7 +1470,8 @@ function vizAvOnChipGatherScatter(ctx, t, isScatter, op) {
   const hi = Math.floor(p * 4) % 4;
   const col = isScatter ? th.amber : th.teal;
   const fill = isScatter ? th.amberFill : th.tealFill;
-  avHeader(ctx, `pto.${op.id}`, `${isScatter ? 'UB 索引散射' : 'UB 索引查表'} · ${isByte ? '字节偏移(×4B)' : '元素下标'}`, col);
+  const isA3 = avIsA3(op);
+  avHeader(ctx, `${avArchLabel(op)}pto.${op.id}`, `${isScatter ? 'UB 索引散射' : (isA3 ? 'A3 UB-to-UB 查表 (无 vgather2)' : 'A5 原生 256B vgather2')} · ${isByte ? '字节偏移' : '元素下标'}`, col);
 
   drawMemBox(ctx, 28, 38, 250, 150, isScatter ? 'dst UB Table [0..5]' : 'src UB Table [0..5]', '片上低延迟索引表', th.blue, th.panel);
   drawMatrix(ctx, 52, 82, 58, 38, 8, 2, 3, (r, c) => `v${r * 3 + c}`, {
@@ -1753,7 +1812,8 @@ function vizAvCube(ctx, t, isGemv, op) {
   const p = (t % 3.8) / 3.8;
   const kStep = prm.kSlice === 'auto' ? Math.floor(p * 3) : (parseInt(prm.kSlice, 10) || 0);
   const macs = Number(M) * Number(K) * Number(N);
-  avHeader(ctx, `pto.${op.id}`, `${isGemv ? 'GEMV' : 'Cube Matmul'} (${M}×${K}×${N} · ${mode}) · ${(macs / 1024).toFixed(0)}K MACs`, th.violetText);
+  const isA3 = avIsA3(op);
+  avHeader(ctx, `${avArchLabel(op)}pto.${op.id}`, `${isGemv ? 'GEMV' : 'Cube Matmul'} (${M}×${K}×${N}) · ${isA3 ? 'L0C 128KB · BT 1KB · EventID' : 'L0C 256KB · BT/Scale 4KB · BufID'}`, th.violetText);
 
   drawMemBox(ctx, 24, 38, 166, 150, isGemv ? `L0A (1×${K})` : `L0A (${M}×${K})`, 'loc=left · ZZ', th.blue, th.panel);
   drawMatrix(ctx, 42, 84, 40, isGemv ? 38 : 26, 5, isGemv ? 1 : 3, 3, (r, c) => `A${r}${c}`, {
@@ -1791,21 +1851,22 @@ function vizAvSections(ctx, t, isSimt, op) {
 
   if (!isSimt) {
     const activeCube = prm.focus === 'cube' ? true : (prm.focus === 'vec' ? false : p < 0.5);
-    avHeader(ctx, `pto.${op.id}`, `CV Mix 异构核域 · ${prm.ratio}`, th.violetText);
+    const isA3 = avIsA3(op);
+    avHeader(ctx, `${avArchLabel(op)}pto.${op.id}`, `${prm.ratio} · ${isA3 ? 'A3: 192KB UB · L2G2L + FFTS+' : 'A5: 256KB UB + 32-VReg · L2L + SC'}`, th.violetText);
 
     rrect(ctx, 32, 42, 322, 146, 11, activeCube ? th.violetFill : th.panel, th.violet, activeCube ? 2.2 : 1.3);
     txt(ctx, 'pto.section.cube  (AIC)', 193, 66, th.violetText, 12.5, 'center', '800', true);
-    txt(ctx, 'L1 · L0A · L0B · L0C · FixPipe', 193, 92, th.ink2, 10.5, 'center', '600', true);
-    txt(ctx, '负责大矩阵乘、卷积与量化前传', 193, 120, th.muted, 10.5, 'center', '600');
+    txt(ctx, isA3 ? 'L1 512K · L0C 128K · BT 1K · FP 2K' : 'L1 512K · L0C 256K · BT/FP/Scale 4K', 193, 92, th.ink2, 10, 'center', '600', true);
+    txt(ctx, isA3 ? 'FP16/BF16/INT8 · 无 L0C→UB 直通' : '原生 FP8/FP4/MX · FixPipe L0C→UB 直通', 193, 120, th.muted, 10, 'center', '600');
     rrect(ctx, 94, 142, 198, 28, 7, th.panel, th.violet, 1.2);
     txt(ctx, prm.ratio, 193, 156, th.violetText, 10, 'center', '700', true);
 
     rrect(ctx, 406, 42, 322, 146, 11, !activeCube ? th.blueFill : th.panel, th.blue, !activeCube ? 2.2 : 1.3);
     txt(ctx, `pto.section.vector  (${prm.ratio.includes('2 AIV') ? 'AIV × 2' : 'AIV × 1'})`, 567, 66, th.blueText, 12.5, 'center', '800', true);
-    txt(ctx, 'UB (256KB) · 256B VReg · SIMD ALU', 567, 92, th.ink2, 10.5, 'center', '600', true);
-    txt(ctx, '负责 Softmax、LayerNorm、激活、量化', 567, 120, th.muted, 10.5, 'center', '600');
+    txt(ctx, isA3 ? 'UB 192KB · UB-to-UB SIMD (无 VReg)' : 'UB 256KB · 32×256B VReg · SIMT', 567, 92, th.ink2, 10, 'center', '600', true);
+    txt(ctx, isA3 ? '跨核走 GM FIFO + FFTS+ (整核阻塞)' : '跨核走 L2L 片上直通 + SC (单流阻塞)', 567, 120, th.muted, 10, 'center', '600');
     rrect(ctx, 468, 142, 198, 28, 7, th.panel, th.blue, 1.2);
-    txt(ctx, '核间通过 TPipe / SC 接力', 567, 156, th.blueText, 10, 'center', '700', true);
+    txt(ctx, isA3 ? 'L2G2L + FFTS+ mode2' : 'L2L 直通 + SC 32 信号量', 567, 156, th.blueText, 10, 'center', '700', true);
 
     drawArrow(ctx, 358, 102, 402, 102, th.green, 2);
     drawArrow(ctx, 402, 130, 358, 130, th.amber, 2);
@@ -1868,7 +1929,8 @@ function vizAvBarrier(ctx, t, op) {
   const pipe = prm.pipe || 'PIPE_V';
   const p = (t % 3.2) / 3.2;
   const pass = p > 0.5;
-  avHeader(ctx, `pto.${op.id}`, `同流水线顺序栅栏 (${pipe})`, th.roseText);
+  const isA3 = avIsA3(op);
+  avHeader(ctx, `${avArchLabel(op)}pto.${op.id}`, `同流水线栅栏 (${pipe}) · ${isA3 ? 'A3 UB-to-UB 高频必插' : 'A5 VReg 融合链内可省略'}`, th.roseText);
 
   rrect(ctx, 36, 58, 688, 108, 11, th.panel, th.panelBorder, 1.4);
   txt(ctx, `${pipe} 指令流`, 102, 112, th.blueText, 11, 'center', '800', true);
@@ -2533,10 +2595,85 @@ function vizAvSimtShuffle(ctx, t, op) {
 }
 
 // =========================================================================
+// A3 INCOMPATIBILITY / FALLBACK VISUALIZER (for 17 A5-only Ops in A3 view)
+// =========================================================================
+function vizAvA3Unsupported(ctx, t, op) {
+  const th = T();
+  const prm = getAvVizP(op);
+  const p = (t % 3.6) / 3.6;
+  const id = op.id || '';
+  const fbMap = {
+    'tquant.mx': { a5: 'tquant.mx → FP8/FP4 + E8M0', a3: ['trowmax(abs)', 'tquant → INT8', '常规 L1 搬运'] },
+    'tmatmul.mx': { a5: 'ScaleL/R (4KB) + Cube MX', a3: ['AIV tdequant\n→ FP16', 'MTE2 / MTE1\n→ L0A / L0B', '常规 tmatmul\n(L0C 128KB)'] },
+    tgemv: { a5: '专用硬件 tgemv (1×K×N)', a3: ['M 补齐至 16 行', '走常规 tmatmul', '或 AIV 点积归约'] },
+    'tgemv.mx': { a5: 'MXFP4/8 免反量化 tgemv.mx', a3: ['AIV tdequant\n解包权重', 'M=16 tmatmul\n(FP16)', '或 AIV 向量\n点积归约'] },
+    'section.simt': { a5: 'A5 SIMT Warp + DCache', a3: ['section.vector\n核域执行', 'tcmp 生成\nUB 位掩码', '无分支 tsel\n掩码屏蔽'] },
+    get_buf: { a5: 'A5 32-Slot BufID get_buf', a3: ['循环外 Prime\nEventID', 'wait_flag\n(E0..E7)', '显式配对\nRAW / WAR'] },
+    rls_buf: { a5: 'A5 32-Slot BufID rls_buf', a3: ['生产者写完\n当前槽位', 'set_flag\n(E0..E7)', '循环后 Drain\n排空边界'] },
+    talloc: { a5: 'A5 TPipe 片上 L2L 申请', a3: ['GM RingFIFO\n环形槽位', 'wait_flag_dev\n(FFTS+)', '整核 SU 暂停\n等待释放'] },
+    tpush: { a5: 'FixPipe L0C→UB 直通 + SC', a3: ['tstore 写回\nGM FIFO', 'ffts_cross_core\n广播唤醒', '2× GM 往返\n(L2G2L)'] },
+    tpop: { a5: 'A5 TPipe 片上直通弹出', a3: ['wait_flag_dev\n等待信号', 'MTE2 tload\n← GM FIFO', '读入 192KB\nUB 计算'] },
+    tfree: { a5: 'SC 信号量单流归还槽位', a3: ['2 AIV 各自\n完成计算', 'FFTS+ 归约\n唤醒 AIC', '释放 GM\nFIFO 槽位'] },
+    'comm.tput_async_gather': { a5: 'URMA_SGE 多段聚合异步直写', a3: ['循环多次\ntput_async', '或先 UB/GM\n连续打包', '再单次发出\ntput_async'] },
+    tinterleave: { a5: 'A5 硬件奇偶交织指令', a3: ['tci 生成\n交织下标', 'tgather\n查表重排', '写回 192KB\nUB 缓冲'] },
+    tdeinterleave: { a5: 'A5 硬件 vdintlv 拆通道', a3: ['构造偶/奇\n两份下标', '两次 tgather\n分别抽取', '分离输出\ndst0 / dst1'] },
+    thistogram: { a5: 'A5 硬件直方图分桶指令', a3: ['小桶: tcmps\n+ trowsum', '大桶: PIPE_S\n标量循环', '逐元素累加\nbins 计数'] },
+    trowexpandexpdif: { a5: 'VReg 单步 exp(x - rowmax)', a3: ['trowexpandsub\n(写回 UB)', 'pipe_barrier\n(PIPE_V)', 'texp 读 UB\n求指数'] },
+    trandom: { a5: 'A5 硬件伪随机数生成器', a3: ['Host 预生成\n随机掩码', 'tload 搬入\n192KB UB', '或 Philox\n软件 PRNG'] }
+  };
+  const info = fbMap[id] || { a5: `A5 原生 pto.${id}`, a3: ['A3 无原生指令', '使用等价组合', '切 A5 看动图'] };
+  const focusFb = prm.fallbackView === 'fallback';
+
+  avHeader(ctx, `[A3 不支持] pto.${id}`, 'Ascend A5 专属硬件能力 · 下方演示 A3 兼容替代路径', th.roseText);
+
+  if (!focusFb) {
+    rrect(ctx, 24, 40, 250, 148, 10, th.roseFill, th.rose, 1.5);
+    txt(ctx, '✕ Ascend A3 无此硬件单元', 149, 66, th.roseText, 11, 'center', '800');
+    rrect(ctx, 38, 86, 222, 42, 7, th.panel, th.rose, 1.2);
+    txt(ctx, info.a5, 149, 107, th.ink, 10, 'center', '700', true);
+    txt(ctx, '仅支持 --pto-arch=a5 (dav-c310)', 149, 148, th.roseText, 9.5, 'center', '700', true);
+    txt(ctx, '点右上角 [A5] 切回原生动图', 149, 168, th.muted, 9.2, 'center', '600');
+
+    drawArrow(ctx, 280, 114, 322, 114, th.amber, 2, true);
+    txt(ctx, 'A3 替代', 301, 96, th.amberText, 9.2, 'center', '800');
+  }
+
+  const rx = focusFb ? 44 : 330;
+  const rw = focusFb ? 672 : 406;
+  drawMemBox(ctx, rx, 40, rw, 148, 'Ascend A2/A3 兼容替代执行流 (dav-c220)', '按序等价完成同一数学 / 同步语义', th.amber, th.panel);
+
+  const stepIdx = Math.floor(p * 3) % 3;
+  const bw = focusFb ? 190 : 114;
+  const gap = focusFb ? 26 : 16;
+  const sx0 = rx + (rw - (3 * bw + 2 * gap)) / 2;
+  info.a3.forEach((lbl, i) => {
+    const x = sx0 + i * (bw + gap);
+    const active = i === stepIdx;
+    const lines = String(lbl).split('\n');
+    rrect(ctx, x, 100, bw, 72, 8, active ? th.amberFill : th.panel2, active ? th.amber : th.slotBorder, active ? 2 : 1.2);
+    txt(ctx, `Step ${i + 1}`, x + bw / 2, 116, active ? th.amberText : th.muted, 9.2, 'center', '800', true);
+    if (lines.length === 1) {
+      txt(ctx, lines[0], x + bw / 2, 144, active ? th.ink : th.ink2, focusFb ? 10.5 : 9.4, 'center', '700', true);
+    } else {
+      txt(ctx, lines[0], x + bw / 2, 136, active ? th.ink : th.ink2, focusFb ? 10.2 : 9.2, 'center', '700', true);
+      txt(ctx, lines[1], x + bw / 2, 154, active ? th.amberText : th.muted, focusFb ? 9.8 : 8.8, 'center', '700', true);
+    }
+    if (i < 2) {
+      drawArrow(ctx, x + bw + 2, 136, x + bw + gap - 2, 136, th.amber, 1.8);
+    }
+  });
+  drawPacket(ctx, { x: sx0 + bw / 2, y: 95 }, { x: sx0 + bw + gap + bw / 2, y: 78 }, { x: sx0 + 2 * (bw + gap) + bw / 2, y: 95 }, p, th.amber);
+  drawStageNote(ctx, `Ascend A2/A3 不可直接编译 pto.${id}；上述为工程等价替代流（点击上方「A5」按钮即可切回原生硬件动图）`, th.roseText);
+}
+
+// =========================================================================
 // MASTER DISPATCHER
 // =========================================================================
 function drawAscendVptoOpViz(ctx, t, op) {
   drawGridBg(ctx, OP_VIZ_W, OP_VIZ_H);
+  if (op && op.archSupported === false) {
+    return vizAvA3Unsupported(ctx, t, op);
+  }
   const k = (op && op.viz && op.viz.kind) || '';
 
   switch (k) {
