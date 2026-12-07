@@ -13,12 +13,13 @@
 - **Ascend VPTO 原生后端（50 Ops）**：https://hecrereed.github.io/ptoas-guide/vpto/
   - 覆盖 A5 VReg / A3 UB / Mixed Fatobj 管线、ExpandTileOp/TileLib/SoftOps、VMI 四大布局映射、VPTOScheduler 与 32-VReg Bounded Remat、50 个逐 Op 实时动图
 
-## 02 · WSE
+## 02 · WSE（🔒 全方向独立私有托管）
+
+本公开站不托管任何 WSE 相关文档内容，仅提供受权限保护的外链入口（链接配置在 `js/page-common.js`）：
 
 - **PTOAS Linx Backend（独立私密站 🔒）**：https://linx-ptoas-guide.pages.dev/
-  - 由独立私有仓库托管并通过 Cloudflare Pages + GitHub OAuth 权限校验访问；本公开站不托管 Linx 后端文档内容，仅提供外链入口（配置在 `js/page-common.js` 的 `LINX_PRIVATE_SITE_URL`）
-- **pyCircuit**：https://hecrereed.github.io/ptoas-guide/pycircuit/
-  - WSE 方向硬件电路建模框架专题入口（建设中）
+- **pyCircuit（独立私密站 🔒）**：https://linx-ptoas-guide.pages.dev/pycircuit/
+  - 两者同属私有仓库 `HecreReed/linx-ptoas-guide`，统一通过 Cloudflare Pages + GitHub OAuth 权限校验访问
 
 ## 03 · Agentic Chip Design
 

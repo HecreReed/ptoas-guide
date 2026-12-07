@@ -1,8 +1,9 @@
 // Shared multi-page engine for Overview, Ascend (A3/A5/VPTO), WSE (pyCircuit), and Agentic Chip Design pages
 'use strict';
 
-// External private WSE · PTOAS Linx Backend guide URL (Cloudflare Pages + GitHub OAuth gate)
+// External private WSE guide URLs (Cloudflare Pages + GitHub OAuth gate)
 const LINX_PRIVATE_SITE_URL = 'https://linx-ptoas-guide.pages.dev/';
+const PYCIRCUIT_PRIVATE_SITE_URL = 'https://linx-ptoas-guide.pages.dev/pycircuit/';
 
 function bindSimControls(canvasId, cfg) {
   const c = canvases[canvasId];
@@ -489,9 +490,14 @@ function initBidirectionalLab(labsObj, defaultKey) {
 // REUSABLE PAGE CHROME + COMMAND PALETTE (Cmd+K)
 // =========================================================================
 function initPageChrome(cfg) {
-  // Sync external private Linx links from single URL constant
+  // Sync external private WSE links from single URL constants
   document.querySelectorAll('[data-linx-external]').forEach(a => {
     a.setAttribute('href', LINX_PRIVATE_SITE_URL);
+    a.setAttribute('target', '_blank');
+    a.setAttribute('rel', 'noopener noreferrer');
+  });
+  document.querySelectorAll('[data-pycircuit-external]').forEach(a => {
+    a.setAttribute('href', PYCIRCUIT_PRIVATE_SITE_URL);
     a.setAttribute('target', '_blank');
     a.setAttribute('rel', 'noopener noreferrer');
   });
