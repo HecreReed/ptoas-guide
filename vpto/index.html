@@ -18,17 +18,17 @@
 
   <div class="layout">
     <aside class="sidebar" id="sidebar">
-      <div class="brand">
+      <a class="brand" href="../">
         <div class="brand-mark" aria-hidden="true">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>
+            <rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>
           </svg>
         </div>
         <div>
-          <div class="brand-title">VPTO Backend 指南</div>
-          <div class="brand-sub">VMI · VMIPAT · LLVM 19</div>
+          <div class="brand-title">PTOAS &amp; 架构文档站</div>
+          <div class="brand-sub">昇腾 · WSE · Agentic</div>
         </div>
-      </div>
+      </a>
 
       <!-- Unified 4-item Top Switcher -->
       <nav class="backend-switcher" aria-label="切换方向页面">
@@ -44,22 +44,62 @@
         <kbd class="cmd-kbd">⌘K</kbd>
       </button>
 
-      <div>
-        <div class="nav-section-lbl">VPTO 原生后端目录</div>
-        <ul class="nav-list">
-          <li><a class="nav-link active" href="#sec-pipe"><span class="nav-num">01</span><span>为什么需要 VPTO 与全管线</span></a></li>
-          <li><a class="nav-link" href="#sec-expand"><span class="nav-num">02</span><span>ExpandTileOp、TileLib 与 SoftOps</span></a></li>
-          <li><a class="nav-link" href="#sec-vmi"><span class="nav-num">03</span><span>VMI 逻辑向量与 VMIPAT 布局</span></a></li>
-          <li><a class="nav-link" href="#sec-sched"><span class="nav-num">04</span><span>vecscope、调度器与 Remat</span></a></li>
-          <li><a class="nav-link" href="#sec-bridge"><span class="nav-num">05</span><span>A3 UB、Bridge 与 Mixed Fatobj</span></a></li>
-          <li><a class="nav-link" href="#sec-ops"><span class="nav-num">06</span><span>50 个 VMI / VPTO / UB Op 详解</span></a></li>
-          <li><a class="nav-link" href="#sec-lab"><span class="nav-num">07</span><span>双向代码实验室与调试排障</span></a></li>
-        </ul>
+      <div class="nav-tree-wrap">
+        <div class="nav-section-lbl">总览</div>
 
-        <div class="nav-group-label">昇腾子模块</div>
-        <ul class="nav-list">
-          <li><a class="nav-link" href="../ascend/"><span class="nav-num" style="color:var(--accent);">→</span><span>切换至 A3 / A5 EmitC</span></a></li>
-        </ul>
+        <details class="nav-tree" open>
+          <summary>
+            <span class="nav-tree-label"><span class="bs-dot ascend"></span><span>01 · 昇腾（Ascend）</span></span>
+            <svg class="nav-tree-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+          </summary>
+          <div class="nav-tree-body">
+            <ul class="nav-list">
+              <li><a class="nav-link" href="../ascend/#sec-a3"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A3（220x · EmitC）</span></a></li>
+              <li><a class="nav-link" href="../ascend/#sec-a5"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A5（351x · EmitC）</span></a></li>
+              <li><a class="nav-link is-current-page vpto-cur" href="./"><span class="nav-num">●</span><span>Ascend VPTO（50 Ops）</span></a></li>
+            </ul>
+            <details class="nav-subtree" open>
+              <summary>
+                <span>本页章节（01–07）</span>
+                <svg class="nav-tree-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+              </summary>
+              <ul class="nav-list">
+                <li><a class="nav-link active" href="#sec-pipe"><span class="nav-num">01</span><span>为什么需要 VPTO 与全管线</span></a></li>
+                <li><a class="nav-link" href="#sec-expand"><span class="nav-num">02</span><span>ExpandTileOp、TileLib 与 SoftOps</span></a></li>
+                <li><a class="nav-link" href="#sec-vmi"><span class="nav-num">03</span><span>VMI 逻辑向量与 VMIPAT 布局</span></a></li>
+                <li><a class="nav-link" href="#sec-sched"><span class="nav-num">04</span><span>vecscope、调度器与 Remat</span></a></li>
+                <li><a class="nav-link" href="#sec-bridge"><span class="nav-num">05</span><span>A3 UB、Bridge 与 Mixed Fatobj</span></a></li>
+                <li><a class="nav-link" href="#sec-ops"><span class="nav-num">06</span><span>50 个 VMI / VPTO / UB Op 详解</span></a></li>
+                <li><a class="nav-link" href="#sec-lab"><span class="nav-num">07</span><span>双向代码实验室与调试排障</span></a></li>
+              </ul>
+            </details>
+          </div>
+        </details>
+
+        <details class="nav-tree">
+          <summary>
+            <span class="nav-tree-label"><span class="bs-dot linx"></span><span>02 · WSE（🔒 私有）</span></span>
+            <svg class="nav-tree-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+          </summary>
+          <div class="nav-tree-body">
+            <ul class="nav-list">
+              <li><a class="nav-link" data-linx-external href="https://linx-ptoas-guide.pages.dev/" target="_blank" rel="noopener noreferrer"><span class="nav-num" style="color:var(--amber);">↗</span><span>PTOAS Linx Backend 🔒</span></a></li>
+              <li><a class="nav-link" data-pycircuit-external href="https://linx-ptoas-guide.pages.dev/pycircuit/" target="_blank" rel="noopener noreferrer"><span class="nav-num" style="color:var(--teal);">↗</span><span>pyCircuit 🔒</span></a></li>
+            </ul>
+          </div>
+        </details>
+
+        <details class="nav-tree">
+          <summary>
+            <span class="nav-tree-label"><span class="bs-dot agentic"></span><span>03 · Agentic Chip Design</span></span>
+            <svg class="nav-tree-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+          </summary>
+          <div class="nav-tree-body">
+            <ul class="nav-list">
+              <li><a class="nav-link" href="../agentic-chip-design/"><span class="nav-num" style="color:var(--emerald);">→</span><span>Agentic Chip Design</span></a></li>
+            </ul>
+          </div>
+        </details>
       </div>
 
       <div class="sidebar-footer">
@@ -72,10 +112,6 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
             <span id="globalPauseLbl">暂停动图</span>
           </button>
-        </div>
-        <div class="sidebar-meta">
-          <strong><span>Ascend VPTO</span><span class="meta-mono">LLVM 19 Native</span></strong>
-          <div>基于 <code>cann/pto-as</code> v0.80（含 VMIPAT）整理。如需常规 <code>pto-isa</code> C++ 路径，可切至 <a href="../ascend/">Ascend EmitC</a>。</div>
         </div>
       </div>
     </aside>
