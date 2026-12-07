@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../styles.css?v=20261207d" />
+  <link rel="stylesheet" href="../styles.css?v=20261207f" />
 </head>
 <body>
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -184,7 +184,17 @@
               <button type="button" class="btn btn-sm" id="pauseA3">⏸ 暂停</button>
             </div>
           </div>
-          <div class="canvas-wrap"><canvas id="cAscendA3" class="sim" width="920" height="592"></canvas></div>
+          <div class="sim-split">
+            <div class="canvas-wrap"><canvas id="cAscendA3" class="sim" width="920" height="592"></canvas></div>
+            <div class="sim-ir-panel" id="a3IrPanel">
+              <div class="sim-ir-bar">
+                <span class="sim-ir-title"><span class="code-dot"></span><span id="a3IrTitle">EQUIVALENT PTO IR · SOFTMAX (A3)</span></span>
+                <button type="button" class="code-act-btn" id="a3IrCopy">复制 IR</button>
+              </div>
+              <div class="sim-ir-body" id="a3IrBody"></div>
+              <div class="sim-ir-foot"><span>与左侧步骤实时联动</span><span>点击代码行跳转阶段</span></div>
+            </div>
+          </div>
           <div class="info-panel" id="a3Info">
             <strong>Ascend A2/A3 — Softmax 执行与同步流程</strong>：<code>MTE2</code> 搬入 <code>X→UB</code> 后发 <code>set_flag(MTE2→V, E0)</code> 唤醒 Vector；由于 A3 无 VReg，<code>trowmax / sub / texp / trowsum / div</code> 每一步都须读写 192KB UB 并插 <code>pipe_barrier(PIPE_V)</code>；算完发 <code>E1</code> 通知 <code>MTE3</code> 写出，最后由 <code>E2 (WAR)</code> 释放 UB 槽位供下轮复用。
           </div>
@@ -211,7 +221,17 @@
               <button type="button" class="btn btn-sm" id="pauseA5">⏸ 暂停</button>
             </div>
           </div>
-          <div class="canvas-wrap"><canvas id="cAscendA5" class="sim" width="920" height="624"></canvas></div>
+          <div class="sim-split">
+            <div class="canvas-wrap"><canvas id="cAscendA5" class="sim" width="920" height="624"></canvas></div>
+            <div class="sim-ir-panel a5-ir" id="a5IrPanel">
+              <div class="sim-ir-bar">
+                <span class="sim-ir-title"><span class="code-dot" style="background:var(--violet);"></span><span id="a5IrTitle">EQUIVALENT PTO IR · SOFTMAX (A5)</span></span>
+                <button type="button" class="code-act-btn" id="a5IrCopy">复制 IR</button>
+              </div>
+              <div class="sim-ir-body a5-ir-body" id="a5IrBody"></div>
+              <div class="sim-ir-foot"><span>与左侧步骤实时联动</span><span>点击代码行跳转阶段</span></div>
+            </div>
+          </div>
           <div class="info-panel" id="a5Info">
             <strong>Ascend A5 — Softmax 执行与同步流程</strong>：<code>MTE2</code> 持有硬件 <code>BufID B0</code> 搬入 <code>X→UB</code> 并释放给 Vector；<code>vlds</code> 载入 <strong>32×256B VReg</strong> 后，<code>rowmax / sub / exp / rowsum / div</code> 全程在 VReg↔SIMD 寄存器内完成（免中间 UB 读写与 <code>pipe_barrier</code>）；最后 <code>vsts</code> 写回 UB + <code>mem_bar(VST_VLD)</code>，<code>MTE3</code> 凭 <code>B0</code> 写出并自动归还 WAR 令牌。
           </div>
@@ -653,11 +673,11 @@
     </div>
   </div>
 
-  <script src="../js/core.js?v=20261207d"></script>
-  <script src="../js/ops-ascend.js?v=20261207d"></script>
-  <script src="../js/viz-ascend-vpto.js?v=20261207d"></script>
-  <script src="../js/labs.js?v=20261207d"></script>
-  <script src="../js/page-common.js?v=20261207d"></script>
-  <script src="../js/page-ascend.js?v=20261207d"></script>
+  <script src="../js/core.js?v=20261207f"></script>
+  <script src="../js/ops-ascend.js?v=20261207f"></script>
+  <script src="../js/viz-ascend-vpto.js?v=20261207f"></script>
+  <script src="../js/labs.js?v=20261207f"></script>
+  <script src="../js/page-common.js?v=20261207f"></script>
+  <script src="../js/page-ascend.js?v=20261207f"></script>
 </body>
 </html>

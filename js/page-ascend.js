@@ -212,6 +212,260 @@ function drawStepBar(ctx, y, steps, activeIdx, localU, accentCol, accentFill, ac
   });
 }
 
+const STEP_GLYPHS = ['①', '②', '③', '④', '⑤'];
+const simIrLastStep = {};
+const simIrRawText = {};
+
+function renderSimIrPanel(cfg) {
+  const body = document.getElementById(cfg.bodyId);
+  const titleEl = document.getElementById(cfg.titleId);
+  if (!body || !cfg.irDef) return;
+  if (titleEl) titleEl.textContent = cfg.irDef.title;
+  simIrRawText[cfg.bodyId] = cfg.irDef.lines.map(r => r[0]).join('\n');
+  simIrLastStep[cfg.bodyId] = -2;
+
+  body.innerHTML = cfg.irDef.lines.map(([code, st]) => {
+    const isStatic = st < 0;
+    const glyph = isStatic ? '·' : STEP_GLYPHS[st];
+    return `<button type="button" class="sim-ir-line${isStatic ? ' is-static' : ''}" data-ir-step="${st}"><span class="sim-ir-step">${glyph}</span><span class="sim-ir-code">${highlightPto(code)}</span></button>`;
+  }).join('');
+
+  body.querySelectorAll('.sim-ir-line:not(.is-static)').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const st = parseInt(btn.getAttribute('data-ir-step'), 10);
+      const c = canvases[cfg.canvasId];
+      if (c) c.t = (st + 0.15) * (OP_CYCLE_SEC / 5);
+      if (cfg.onSelectStep) cfg.onSelectStep(st);
+      if (cfg.steps && cfg.steps[st]) {
+        const info = document.getElementById(cfg.infoId);
+        if (info) info.innerHTML = cfg.steps[st].desc;
+      }
+      redrawAllCanvases();
+    });
+  });
+}
+
+function syncSimIrStep(bodyId, stepIdx) {
+  if (simIrLastStep[bodyId] === stepIdx) return;
+  simIrLastStep[bodyId] = stepIdx;
+  const body = document.getElementById(bodyId);
+  if (!body) return;
+  let firstActive = null;
+  let lastActive = null;
+  body.querySelectorAll('.sim-ir-line').forEach(el => {
+    const st = parseInt(el.getAttribute('data-ir-step'), 10);
+    const active = st === stepIdx;
+    el.classList.toggle('is-active', active);
+    if (active) {
+      if (!firstActive) firstActive = el;
+      lastActive = el;
+    }
+  });
+  // Container-only scroll so outer page never jumps
+  if (firstActive && lastActive && body.scrollHeight > body.clientHeight + 2) {
+    const top = firstActive.offsetTop;
+    const bottom = lastActive.offsetTop + lastActive.offsetHeight;
+    if (top < body.scrollTop + 8) {
+      body.scrollTop = Math.max(0, top - 10);
+    } else if (bottom > body.scrollTop + body.clientHeight - 8) {
+      body.scrollTop = Math.min(body.scrollHeight - body.clientHeight, bottom - body.clientHeight + 10);
+    }
+  }
+}
+
+const A3_IRS = {
+  softmax: {
+    title: 'EQUIVALENT PTO IR · SOFTMAX (A3)',
+    lines: [
+      ['// A2/A3 Softmax: UB-to-UB + EventID/Barrier', -1],
+      ['%ub_x = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x64>', -1],
+      ['%rmax = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x1>', -1],
+      ['%rsum = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x1>', -1],
+      ['%ub_y = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x64>', -1],
+      ['// ① MTE2 搬入 X→UB + RAW EventID0', 0],
+      ['pto.tload ins(%gm_x) outs(%ub_x)', 0],
+      ['pto.set_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]', 0],
+      ['pto.wait_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]', 0],
+      ['// ② UB-to-UB 归约与减法（须 pipe_barrier）', 1],
+      ['pto.trowmax ins(%ub_x) outs(%rmax)', 1],
+      ['pto.barrier <PIPE_V>', 1],
+      ['pto.trowexpandsub ins(%ub_x, %rmax) outs(%ub_x)', 1],
+      ['// ③ texp/rowsum/div（每步落 UB）+ 发 E1', 2],
+      ['pto.barrier <PIPE_V>', 2],
+      ['pto.texp ins(%ub_x) outs(%ub_x)', 2],
+      ['pto.barrier <PIPE_V>', 2],
+      ['pto.trowsum ins(%ub_x) outs(%rsum)', 2],
+      ['pto.barrier <PIPE_V>', 2],
+      ['pto.trowexpanddiv ins(%ub_x, %rsum) outs(%ub_y)', 2],
+      ['pto.set_flag[<PIPE_V>, <PIPE_MTE3>, <EVENT_ID1>]', 2],
+      ['// ④ MTE3 等 E1 后写出结果 Y→GM', 3],
+      ['pto.wait_flag[<PIPE_V>, <PIPE_MTE3>, <EVENT_ID1>]', 3],
+      ['pto.tstore ins(%ub_y) outs(%gm_y)', 3],
+      ['// ⑤ 显式 WAR EventID2 归还 UB 槽位', 4],
+      ['pto.set_flag[<PIPE_MTE3>, <PIPE_MTE2>, <EVENT_ID2>]', 4],
+      ['pto.wait_flag[<PIPE_MTE3>, <PIPE_MTE2>, <EVENT_ID2>]', 4]
+    ]
+  },
+  tmatmul: {
+    title: 'EQUIVALENT PTO IR · TMATMUL (A3)',
+    lines: [
+      ['// A2/A3 TMatmul: EventID + Unit Flag (K-loop)', -1],
+      ['%l1_a = pto.alloc_tile : !pto.tile_buf<mat, f16, 64x64>', -1],
+      ['%l0a  = pto.alloc_tile : !pto.tile_buf<left, f16, 64x64>', -1],
+      ['%l0b  = pto.alloc_tile : !pto.tile_buf<right, f16, 64x64>', -1],
+      ['%bt   = pto.alloc_tile : !pto.tile_buf<bias, f32, 1x64>', -1],
+      ['%l0c  = pto.alloc_tile : !pto.tile_buf<acc, f32, 64x64>', -1],
+      ['// ① MTE2 搬入 A/B→L1(512KB) + RAW E0', 0],
+      ['pto.tload ins(%gm_a) outs(%l1_a)', 0],
+      ['pto.tload ins(%gm_b) outs(%l1_b)', 0],
+      ['pto.set_flag[<PIPE_MTE2>, <PIPE_MTE1>, <EVENT_ID0>]', 0],
+      ['// ② MTE1 搬入 L0A/L0B/BT(1KB) + RAW E1', 1],
+      ['pto.wait_flag[<PIPE_MTE2>, <PIPE_MTE1>, <EVENT_ID0>]', 1],
+      ['pto.tmov ins(%l1_a) outs(%l0a)', 1],
+      ['pto.tmov ins(%l1_b) outs(%l0b)', 1],
+      ['pto.tmov ins(%l1_bias) outs(%bt)', 1],
+      ['pto.set_flag[<PIPE_MTE1>, <PIPE_M>, <EVENT_ID1>]', 1],
+      ['// ③ Cube 累加→L0C(128KB) + 置位 Unit Flag', 2],
+      ['pto.wait_flag[<PIPE_MTE1>, <PIPE_M>, <EVENT_ID1>]', 2],
+      ['pto.tmatmul.bias ins(%l0a, %l0b, %bt) outs(%l0c)', 2],
+      ['// Unit Flag M→FIX (SET)：1-bit 硬件握手', 2],
+      ['// ④ FixPipe 融合 FP(2KB) 写出并清零 Unit Flag', 3],
+      ['pto.tstore ins(%l0c) outs(%gm_c)  // PIPE_FIX (CLR)', 3],
+      ['// ⑤ K-loop WAR：释放 L0A/L0B 供下轮预取', 4],
+      ['pto.set_flag[<PIPE_M>, <PIPE_MTE1>, <EVENT_ID2>]', 4],
+      ['pto.wait_flag[<PIPE_M>, <PIPE_MTE1>, <EVENT_ID2>]', 4]
+    ]
+  },
+  attention: {
+    title: 'EQUIVALENT PTO IR · FLASHATTENTION (A3)',
+    lines: [
+      ['// A2/A3 FlashAttention: L2G2L GM FIFO + FFTS+', -1],
+      ['// ① AIC 算 Q@Kᵀ；同时 AIV wait_flag_dev 整核冻结', 0],
+      ['pto.section.cube {', 0],
+      ['  pto.tmatmul ins(%l0a_q, %l0b_k) outs(%l0c_s)', 0],
+      ['  // ② 无 L0C→UB：FixPipe 强制写回 GM RingFIFO', 1],
+      ['  pto.tstore ins(%l0c_s) outs(%gm_fifo_s) // L2G2L', 1],
+      ['  // ③ FFTS+ mode2 (ID=0) 广播唤醒 AIV0 + AIV1', 2],
+      ['  // ffts_cross_core_sync<PIPE_FIX>(mode=2, id=0)', 2],
+      ['}', 2],
+      ['pto.section.vector {', 3],
+      ['  // ④ wait_flag_dev(0) 解冻后：拉 S→Softmax→写 GM', 3],
+      ['  pto.tload ins(%gm_fifo_s) outs(%ub_s)', 3],
+      ['  pto.set_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]', 3],
+      ['  pto.wait_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]', 3],
+      ['  pto.trowmax ins(%ub_s) outs(%rmax)', 3],
+      ['  pto.barrier <PIPE_V>', 3],
+      ['  pto.texp ins(%ub_s) outs(%ub_p) // + sub/sum/div', 3],
+      ['  pto.set_flag[<PIPE_V>, <PIPE_MTE3>, <EVENT_ID1>]', 3],
+      ['  pto.wait_flag[<PIPE_V>, <PIPE_MTE3>, <EVENT_ID1>]', 3],
+      ['  pto.tstore ins(%ub_p) outs(%gm_fifo_p) // 2× GM!', 3],
+      ['  // ⑤ FFTS+ (ID=1) 归约唤醒 AIC 重新拉 P 算 P@V', 4],
+      ['  // ffts_cross_core_sync<PIPE_MTE3>(mode=2, id=1)', 4],
+      ['}', 4],
+      ['pto.section.cube {', 4],
+      ['  pto.tload ins(%gm_fifo_p) outs(%l1_p) // 回读 GM', 4],
+      ['  pto.tmatmul ins(%l0a_p, %l0b_v) outs(%l0c_o)', 4],
+      ['}', 4]
+    ]
+  }
+};
+
+const A5_IRS = {
+  softmax: {
+    title: 'EQUIVALENT PTO IR · SOFTMAX (A5)',
+    lines: [
+      ['// A5 Softmax: 32-VReg 融合 + BufID + mem_bar', -1],
+      ['%ub_x = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x64>', -1],
+      ['%ub_y = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x64>', -1],
+      ['// ① MTE2 凭硬件 BufID B0 搬入 X→UB 并移交 V', 0],
+      ['pto.get_buf[<PIPE_MTE2>, 0]', 0],
+      ['pto.tload ins(%gm_x) outs(%ub_x)', 0],
+      ['pto.rls_buf[<PIPE_MTE2>, 0]', 0],
+      ['// ② Vector 取 B0，通过 vlds 载入 32×256B VReg', 1],
+      ['pto.get_buf[<PIPE_V>, 0]', 1],
+      ['pto.vecscope {', 1],
+      ['  %vx = pto.vlds %ptr_x : !pto.vreg<64xf32>', 1],
+      ['  // ③ 全链融合驻留 VReg↔SIMD（0 UB 写回·免 barrier）', 2],
+      ['  %vm  = pto.vmi.reduce_max %vx : !pto.vreg<64xf32>', 2],
+      ['  %vs  = pto.vsub %vx, %vm      : !pto.vreg<64xf32>', 2],
+      ['  %ve  = pto.vmi.exp %vs        : !pto.vreg<64xf32>', 2],
+      ['  %vsm = pto.vmi.reduce_sum %ve : !pto.vreg<64xf32>', 2],
+      ['  %vy  = pto.vdiv %ve, %vsm     : !pto.vreg<64xf32>', 2],
+      ['  // ④ 仅最终 Y 经 vsts 写回 UB + mem_bar 保序', 3],
+      ['  pto.vsts %vy, %ptr_y : !pto.vreg<64xf32>', 3],
+      ['  pto.mem_bar <VST_VLD>', 3],
+      ['}', 3],
+      ['pto.rls_buf[<PIPE_V>, 0]', 3],
+      ['// ⑤ MTE3 凭 B0 写出 Y→GM，rls_buf 自动 WAR', 4],
+      ['pto.get_buf[<PIPE_MTE3>, 0]', 4],
+      ['pto.tstore ins(%ub_y) outs(%gm_y)', 4],
+      ['pto.rls_buf[<PIPE_MTE3>, 0]', 4]
+    ]
+  },
+  tmatmul: {
+    title: 'EQUIVALENT PTO IR · TMATMUL.MX (A5)',
+    lines: [
+      ['// A5 TMatmul.mx: MXFP8/4 + BufID + Unit Flag', -1],
+      ['%l0a = pto.alloc_tile : !pto.tile_buf<left, f8E4M3FN, 64x128>', -1],
+      ['%sa  = pto.alloc_tile : !pto.tile_buf<scale_left, f8E8M0FNU, 64x4>', -1],
+      ['%l0b = pto.alloc_tile : !pto.tile_buf<right, f8E4M3FN, 128x64>', -1],
+      ['%sb  = pto.alloc_tile : !pto.tile_buf<scale_right, f8E8M0FNU, 4x64>', -1],
+      ['%l0c = pto.alloc_tile : !pto.tile_buf<acc, f32, 64x64>', -1],
+      ['// ① MTE2 统一经 L2→L1 搬入数据与 E8M0 (BufID B0)', 0],
+      ['pto.get_buf[<PIPE_MTE2>, 0]', 0],
+      ['pto.tload ins(%gm_a, %gm_sa) outs(%l1_a, %l1_sa)', 0],
+      ['pto.rls_buf[<PIPE_MTE2>, 0]', 0],
+      ['// ② MTE1 同步喂入 L0A/B + ScaleL/R(4KB) + BT(4KB)', 1],
+      ['pto.get_buf[<PIPE_MTE1>, 0]', 1],
+      ['pto.tmov ins(%l1_a, %l1_sa) outs(%l0a, %sa)', 1],
+      ['pto.tmov ins(%l1_b, %l1_sb) outs(%l0b, %sb)', 1],
+      ['pto.rls_buf[<PIPE_MTE1>, 1]', 1],
+      ['// ③ Cube MX 原生微缩放乘加→256KB L0C + Unit Flag', 2],
+      ['pto.get_buf[<PIPE_M>, 1]', 2],
+      ['pto.tmatmul.mx ins(%l0a, %sa, %l0b, %sb) outs(%l0c)', 2],
+      ['// Unit Flag M→FIX (SET)', 2],
+      ['// ④ FixPipe 融合 4KB FP Buffer 写出并清零 Unit Flag', 3],
+      ['pto.tstore ins(%l0c) outs(%gm_c)  // PIPE_FIX (CLR)', 3],
+      ['// ⑤ rls_buf(B1) 自动 WAR · 下轮 K-slice 无缝重叠', 4],
+      ['pto.rls_buf[<PIPE_M>, 1]', 4]
+    ]
+  },
+  attention: {
+    title: 'EQUIVALENT PTO IR · FLASHATTENTION (A5)',
+    lines: [
+      ['// A5 FlashAttention: 片上 L2L 直通 + SC 单流阻塞', -1],
+      ['// ① AIC 算 Q@Kᵀ；AIV 仅 V 阻塞，MTE2 并发预取✓', 0],
+      ['pto.section.cube {', 0],
+      ['  %slot_s = pto.talloc_to_aiv %c2v', 0],
+      ['  pto.tmatmul ins(%l0a_q, %l0b_k) outs(%l0c_s)', 0],
+      ['  // ② FixPipe L0C→UB 片上直通 (Dual SplitM/N)', 1],
+      ['  pto.tpush_to_aiv %c2v, %l0c_s   // ★ 0× GM!', 1],
+      ['}', 1],
+      ['pto.section.vector {', 2],
+      ['  // ③ SC set_intra_block(sem0)→wait_intra_core(V)', 2],
+      ['  %ub_s = pto.tpop_from_aic %c2v : !pto.tile_buf<vec,f32,32x64>', 2],
+      ['  // ④ vlds→32×256B VReg 融合 Softmax→vsts+mem_bar', 3],
+      ['  pto.vecscope {', 3],
+      ['    %vs = pto.vlds %ub_s : !pto.vreg<64xf32>', 3],
+      ['    %ve = pto.vmi.exp (pto.vsub %vs, %vm)', 3],
+      ['    %vp = pto.vdiv %ve, %vsum : !pto.vreg<64xf32>', 3],
+      ['    pto.vsts %vp, %ub_p : !pto.vreg<64xf32>', 3],
+      ['    pto.mem_bar <VST_VLD>', 3],
+      ['  }', 3],
+      ['  pto.tfree_from_aic %c2v', 3],
+      ['  // ⑤ UB→L1 片上回流(ND→NZ) + SC sem1 算 P@V', 4],
+      ['  %slot_p = pto.talloc_to_aic %v2c', 4],
+      ['  pto.tpush_to_aic %v2c, %ub_p    // ★ 0× GM!', 4],
+      ['}', 4],
+      ['pto.section.cube {', 4],
+      ['  %l1_p = pto.tpop_from_aiv %v2c  // SC sem1', 4],
+      ['  pto.tmatmul ins(%l0a_p, %l0b_v) outs(%l0c_o)', 4],
+      ['  pto.tfree_from_aiv %v2c', 4],
+      ['}', 4]
+    ]
+  }
+};
+
 // =========================================================================
 // SIM A1: Ascend A2 / A3 Real Operator & Sync Flow
 // =========================================================================
@@ -265,6 +519,7 @@ function drawAscendA3(ctx, t) {
   const p = (t % OP_CYCLE_SEC) / OP_CYCLE_SEC;
   const stepIdx = Math.min(4, Math.floor(p * 5));
   const u = (p * 5) - stepIdx;
+  syncSimIrStep('a3IrBody', stepIdx);
 
   const modeTitle = {
     softmax: 'SIM A1 · Ascend A2/A3 — Softmax 向量执行与 EventID / Barrier 同步',
@@ -634,6 +889,7 @@ function drawAscendA5(ctx, t) {
   const p = (t % OP_CYCLE_SEC) / OP_CYCLE_SEC;
   const stepIdx = Math.min(4, Math.floor(p * 5));
   const u = (p * 5) - stepIdx;
+  syncSimIrStep('a5IrBody', stepIdx);
 
   const modeTitle = {
     softmax: 'SIM A2 · Ascend A5 — Softmax（VReg 全链融合 + BufID / mem_bar）',
@@ -1424,12 +1680,27 @@ function drawAscendSync(ctx, t) {
 // =========================================================================
 document.addEventListener('DOMContentLoaded', () => {
   // SIM A1: Ascend A2/A3
+  const renderA3Ir = () => renderSimIrPanel({
+    bodyId: 'a3IrBody',
+    titleId: 'a3IrTitle',
+    irDef: A3_IRS[a3Mode],
+    canvasId: 'cAscendA3',
+    steps: A3_STEPS[a3Mode],
+    infoId: 'a3Info',
+    onSelectStep: () => { a3Sel = null; }
+  });
+  document.getElementById('a3IrCopy')?.addEventListener('click', function () {
+    copyText(simIrRawText['a3IrBody'] || '', this);
+  });
+
   if (initCanvas('cAscendA3', ARCH_W, A3_H, drawAscendA3)) {
+    renderA3Ir();
     visObs.observe(document.getElementById('cAscendA3'));
     bindSimControls('cAscendA3', {
       pauseId: 'pauseA3', speedGroup: true, modeAttr: 'data-a3-mode',
       onMode: val => {
         a3Mode = val; a3Sel = null;
+        renderA3Ir();
         const map = {
           softmax: '<strong>Ascend A2/A3 — Softmax 执行与同步流程</strong>：<code>MTE2</code> 搬入 <code>X→UB</code> 后发 <code>set_flag(MTE2→V, E0)</code> 唤醒 Vector；由于 A3 无 VReg，<code>trowmax / sub / texp / trowsum / div</code> 每一步都须读写 192KB UB 并插 <code>pipe_barrier(PIPE_V)</code>；算完发 <code>E1</code> 通知 <code>MTE3</code> 写出，最后由 <code>E2 (WAR)</code> 释放 UB 槽位供下轮复用。',
           tmatmul: '<strong>Ascend A2/A3 — TMatmul 执行与同步流程</strong>：<code>MTE2</code> 搬入 <code>A/B→L1</code> 发 <code>E0</code>，<code>MTE1</code> 搬入 <code>L0A/B+BT</code> 发 <code>E1</code>；<code>Cube</code> 累加至 <code>L0C (128KB)</code> 后置位 <strong>1-bit Unit Flag</strong> 通知 <code>FixPipe</code> 随路量化写出并清零放行；K-loop 由 <code>M→MTE1 (E2)</code> 做 WAR 复用。',
@@ -1451,12 +1722,27 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // SIM A2: Ascend A5
+  const renderA5Ir = () => renderSimIrPanel({
+    bodyId: 'a5IrBody',
+    titleId: 'a5IrTitle',
+    irDef: A5_IRS[a5Mode],
+    canvasId: 'cAscendA5',
+    steps: A5_STEPS[a5Mode],
+    infoId: 'a5Info',
+    onSelectStep: () => { a5Sel = null; }
+  });
+  document.getElementById('a5IrCopy')?.addEventListener('click', function () {
+    copyText(simIrRawText['a5IrBody'] || '', this);
+  });
+
   if (initCanvas('cAscendA5', ARCH_W, A5_H, drawAscendA5)) {
+    renderA5Ir();
     visObs.observe(document.getElementById('cAscendA5'));
     bindSimControls('cAscendA5', {
       pauseId: 'pauseA5', speedGroup: true, modeAttr: 'data-a5-mode',
       onMode: val => {
         a5Mode = val; a5Sel = null;
+        renderA5Ir();
         const map = {
           softmax: '<strong>Ascend A5 — Softmax 执行与同步流程</strong>：<code>MTE2</code> 持有硬件 <code>BufID B0</code> 搬入 <code>X→UB</code> 并释放给 Vector；<code>vlds</code> 载入 <strong>32×256B VReg</strong> 后，<code>rowmax / sub / exp / rowsum / div</code> 全程在 VReg↔SIMD 寄存器内完成（免中间 UB 读写与 <code>pipe_barrier</code>）；最后 <code>vsts</code> 写回 UB + <code>mem_bar(VST_VLD)</code>，<code>MTE3</code> 凭 <code>B0</code> 写出并自动归还 WAR 令牌。',
           tmatmul: '<strong>Ascend A5 — TMatmul.mx 执行与同步流程</strong>：<code>MTE2</code> 搬入 FP8/FP4 与 E8M0 缩放因子至 L1（<code>BufID B0</code>），<code>MTE1</code> 同步送入 <code>L0A/B + ScaleL/R (4KB) + BT (4KB)</code>（<code>BufID B1</code>）；<code>Cube MX</code> 累加至翻倍的 <strong>256KB L0C</strong> 并以 <strong>Unit Flag</strong> 握手 <code>FixPipe (+FP 4KB)</code>，32-Slot BufID 自动闭环 WAR。',
