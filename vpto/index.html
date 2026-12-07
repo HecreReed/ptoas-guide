@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VPTO Backend 指南 — VMI · VMIPAT · 32-VReg 调度与 50-Op 参考手册</title>
+  <meta name="description" content="PTOAS VPTO 原生后端完整交互式指南：覆盖 TileLib/SoftOps、VMI 逻辑向量、VMIPAT 布局求解、vecscope 与 32-VReg 调度/Remat、A2/A3 UB、Bridge、Mixed Fatobj 及 50 个逐 Op 实时动图。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161922'/%3E%3Crect x='9' y='9' width='14' height='14' rx='2.5' fill='none' stroke='%23a78bfa' stroke-width='2.2'/%3E%3Crect x='13' y='13' width='6' height='6' fill='%23a78bfa'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../styles.css" />
+</head>
+<body>
+  <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
+  <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+  <button type="button" class="mobile-toggle" id="mobileToggle">☰ VPTO 目录</button>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">VPTO Backend 指南</div>
+          <div class="brand-sub">VMI · VMIPAT · LLVM 19</div>
+        </div>
+      </div>
+
+      <!-- Unified 4-page Backend Switcher -->
+      <nav class="backend-switcher" aria-label="切换后端页面">
+        <a class="bs-link" href="../"><span class="bs-dot"></span>总览</a>
+        <a class="bs-link" href="../ascend/"><span class="bs-dot ascend"></span>Ascend</a>
+        <a class="bs-link active bs-vpto" href="./" aria-current="page"><span class="bs-dot vpto"></span>VPTO</a>
+        <a class="bs-link" data-linx-external href="https://linx-ptoas-guide.pages.dev/" target="_blank" rel="noopener noreferrer"><span class="bs-dot linx"></span>Linx 🔒</a>
+      </nav>
+
+      <button type="button" class="cmd-trigger" id="cmdTrigger">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <span>搜索章节或 50 个 Op…</span>
+        <kbd class="cmd-kbd">⌘K</kbd>
+      </button>
+
+      <div>
+        <div class="nav-section-lbl">VPTO 原生后端目录</div>
+        <ul class="nav-list">
+          <li><a class="nav-link active" href="#sec-pipe"><span class="nav-num">01</span><span>为什么需要 VPTO 与全管线</span></a></li>
+          <li><a class="nav-link" href="#sec-expand"><span class="nav-num">02</span><span>ExpandTileOp、TileLib 与 SoftOps</span></a></li>
+          <li><a class="nav-link" href="#sec-vmi"><span class="nav-num">03</span><span>VMI 逻辑向量与 VMIPAT 布局</span></a></li>
+          <li><a class="nav-link" href="#sec-sched"><span class="nav-num">04</span><span>vecscope、调度器与 Remat</span></a></li>
+          <li><a class="nav-link" href="#sec-bridge"><span class="nav-num">05</span><span>A3 UB、Bridge 与 Mixed Fatobj</span></a></li>
+          <li><a class="nav-link" href="#sec-ops"><span class="nav-num">06</span><span>50 个 VMI / VPTO / UB Op 详解</span></a></li>
+          <li><a class="nav-link" href="#sec-lab"><span class="nav-num">07</span><span>双向代码实验室与调试排障</span></a></li>
+        </ul>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="util-row">
+          <button type="button" class="util-btn" id="themeBtn">
+            <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <span id="themeLbl">深色</span>
+          </button>
+          <button type="button" class="util-btn" id="globalPauseBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            <span id="globalPauseLbl">暂停动图</span>
+          </button>
+        </div>
+        <div class="sidebar-meta">
+          <strong><span>Ascend VPTO</span><span class="meta-mono">LLVM 19 Native</span></strong>
+          <div>基于 <code>cann/pto-as</code> v0.80（含 VMIPAT）整理。如需常规 <code>pto-isa</code> C++ 路径，可切至 <a href="../ascend/">Ascend EmitC</a>。</div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- HERO -->
+      <header class="hero">
+        <div class="hero-inner">
+          <div class="hero-eyebrow" style="color:var(--violet);background:var(--violet-soft);border-color:var(--violet-bd);"><span class="dot"></span><span>PTOAS · VPTO NATIVE BACKEND · VMI / VMIPAT / LLVM 19</span></div>
+          <h1>VPTO 原生后端完整指南</h1>
+          <p class="lead">
+            <strong>VPTO（Vector/Virtual PTO）</strong> 是 PTOAS 跳过 EmitC C++ 中间层、直接拉通到 <strong>LLVM 19（<code>feature-vpto</code>）</strong> 的原生编译后端。通过 <strong>VMI 逻辑向量</strong>、<strong>VMIPAT 布局求解器</strong>、<strong>VecScopeMemBar</strong> 与 <strong>VPTOScheduler / Bounded Remat</strong>，直接在编译器内部驾驭昇腾 A5 的 32 × 256B 物理向量寄存器（并兼容 A2/A3 UB 与 Mixed Fatobj 混编）。
+          </p>
+          <div class="hero-actions">
+            <a class="cta-primary" href="#sec-ops">浏览 50 个 VMI/VPTO/UB Op 动图 →</a>
+            <a class="cta-secondary" href="#sec-vmi">先看 VMI → 256B 布局映射</a>
+            <button type="button" class="cta-secondary" id="heroSearchBtn">搜索 Op (⌘K)</button>
+          </div>
+        </div>
+        <div class="kpi-strip">
+          <div class="kpi-cell">
+            <div class="kpi-val">50 Ops</div>
+            <div class="kpi-label">22 VMI 逻辑向量 · 24 VPTO 物理/DMA/SIMT · 4 类 A2/A3 UB 核心原语</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-val">32 VReg · 7 Mask</div>
+            <div class="kpi-label">A5 硬件 256B 物理向量寄存器与 Predicate 掩码精确控压</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-val">4 Layouts</div>
+            <div class="kpi-label">contiguous · deinterleaved · block_deinterleaved · num_groups</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-val">Mixed Fatobj</div>
+            <div class="kpi-label">支持与 EmitC 子模块共存并通过 <code>ld.lld -r</code> 合并交付</div>
+          </div>
+        </div>
+      </header>
+
+      <!-- ================= 01: WHY VPTO & PIPELINE ================= -->
+      <section class="chapter" id="sec-pipe">
+        <div class="chapter-head">
+          <span class="chapter-idx">01</span>
+          <h2>为什么需要 VPTO 原生后端 &amp; 全链路编译管线</h2>
+        </div>
+        <p class="chapter-intro">
+          在 EmitC 路径中，每条 <code>pto.tadd / texp / tcvt</code> 都会被翻译成一个独立的 <code>pto-isa</code> C++ 函数调用，数据在相邻算子之间往往要反复落回 UB 再读出，且很难在算子边界上做全局布局优化与寄存器交错调度。VPTO 后端把这些优化前移到 MLIR 内部，最终由 LLVM 19 直接生成目标机器码。
+        </p>
+
+        <div class="beginner-box vpto-box">
+          <strong>用一句话分清 VPTO 内部的三层 IR：</strong>
+          ① <strong>PTO Tile IR</strong>（输入层，写二维 <code>tile_buf</code>）→
+          ② <strong>VMI（逻辑向量层）</strong>（写逻辑长度如 <code>128×f32</code> 和逻辑布局，不关心拆成几个寄存器）→
+          ③ <strong>VPTO（物理指令层）</strong>（A5 上严格对应 256B 物理 <code>!pto.vreg</code> 指令，A2/A3 上对应 <code>pto.ub.*</code> 指令）。
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3><span class="sim-tag">SIM V1</span>VPTO 原生编译管线全景（A5 VReg / A3 UB / Mixed Fatobj）</h3>
+          </div>
+          <p class="card-sub">切换三种目标路径观察 IR 演进过程；点击画布中任意 Pass 方框，可在下方查看该阶段的详细说明。</p>
+          <div class="hud-bar">
+            <div class="seg-group">
+              <button type="button" class="seg-btn active" data-vpipe-mode="a5">A5 VReg 原生路径</button>
+              <button type="button" class="seg-btn" data-vpipe-mode="a3">A2/A3 UB 原生路径</button>
+              <button type="button" class="seg-btn" data-vpipe-mode="mixed">Mixed Fatobj 混编</button>
+            </div>
+            <div class="hud-right">
+              <div class="seg-group">
+                <button type="button" class="seg-btn" data-speed-target="cVptoPipe" data-speed="0.5">0.5×</button>
+                <button type="button" class="seg-btn active" data-speed-target="cVptoPipe" data-speed="1">1×</button>
+                <button type="button" class="seg-btn" data-speed-target="cVptoPipe" data-speed="2">2×</button>
+              </div>
+              <button type="button" class="btn btn-sm" id="pausePipe">⏸ 暂停</button>
+            </div>
+          </div>
+          <div class="canvas-wrap"><canvas id="cVptoPipe" class="sim" width="900" height="436"></canvas></div>
+          <div class="info-panel" id="vPipeInfo">
+            <strong>Ascend A5 VPTO 原生管线</strong>：高层 Tile IR 经 <code>ExpandTileOp</code>（TileLib + SoftOps）展开为逻辑向量 <code>VMI</code>，由 <code>VMIPAT</code> 求解 256B VReg 布局并降级为物理 <code>VPTO</code>，再经 <code>VecScopeMemBar</code> + <code>VPTOScheduler/Remat</code> 接入 LLVM 19（<code>feature-vpto</code>）直接输出设备 <code>.o</code>。点击任意阶段查看细节。
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 02: EXPANDTILEOP, TILELIB & SOFTOPS ================= -->
+      <section class="chapter" id="sec-expand">
+        <div class="chapter-head">
+          <span class="chapter-idx">02</span>
+          <h2>ExpandTileOp：TileLib 循环展开与 SoftOps 数学逼近</h2>
+        </div>
+        <p class="chapter-intro">
+          VPTO 的第一步（<code>--pto-expand-tile-op</code>）负责把整块 2D <code>Tile</code> 算子（例如 <code>32×64</code> 的 <code>texp</code> 或 <code>trowsum</code>）拆解成可以装进物理向量寄存器的分步循环和 VMI 逻辑向量指令。
+        </p>
+
+        <div class="concept-grid">
+          <div class="concept-item">
+            <h4>TileLib：规整 Tile → VMI 向量循环</h4>
+            <p>TileLib 根据目标芯片（A5 或 A3）与 Tile 形状，生成遍历行/列的 <code>scf.for</code> 循环，并用 <code>vpto.tile_buf_addr</code> + <code>vmi.load / addf / group_reduce / store</code> 表达单步微核，使相邻多个 Tile Op 有机会融合在同一个循环里，免去中间 UB 写回。</p>
+          </div>
+          <div class="concept-item">
+            <h4>SoftOps：超越函数多项式展开与 <code>--vmi-fastmath</code></h4>
+            <p>对于硬件没有单条指令支持的数学函数（如 <code>exp / log / erf / tanh / rsqrt</code>），SoftOps 将其展开为基于 <code>vmi.bitcast</code> + FMA 多项式的纯 VMI 序列。<code>--vmi-fastmath</code> 默认开启为 <code>true</code>，在满足精度阈值的前提下允许融合乘加与快速倒数逼近。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 03: VMI & VMIPAT ================= -->
+      <section class="chapter" id="sec-vmi">
+        <div class="chapter-head">
+          <span class="chapter-idx">03</span>
+          <h2>VMI 逻辑向量层与 VMIPAT 布局求解器</h2>
+        </div>
+        <p class="chapter-intro">
+          A5 的物理向量寄存器固定宽 256 字节，内部由 <strong>8 个 32B VCG（Vector Core Group）</strong>组成。硬件宽化（<code>f16→f32</code>）天然产出奇偶分开的双寄存器，硬件窄化（<code>f32→bf16</code>）天然产出隔槽分布（<code>lane_stride=2</code>）。VMI 将“逻辑向量元素”与“物理存储布局”解耦，交给 <strong>VMIPAT</strong> 全局求解最小重排代价。
+        </p>
+
+        <div class="beginner-box vpto-box">
+          <strong>VMI 必须牢记的两条硬契约：</strong>
+          ① <strong>合法长度有限域</strong>：VMI 逻辑向量的元素个数严格限定在 <code>{1, 2, 4, 8, 64, 128, 256}</code>，不支持任意奇数长度；
+          ② <strong>内部 IR 隔离</strong>：<code>!pto.vmi.vreg</code> 与 <code>!pto.vmi.mask</code> <strong>禁止出现在公开函数（public func）的参数或返回值中</strong>，对外边界必须保持为指针或 Tile。
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3><span class="sim-tag">SIM V2</span>VMI 逻辑通道 → A5 256B 物理 VReg 四大布局映射器</h3>
+          </div>
+          <p class="card-sub">切换四种 VMI 布局属性，实时观察逻辑元素 <code>e[0..7]</code> 如何落到物理 VReg 的 256B 槽位与 8 个 32B VCG 组中。</p>
+          <div class="hud-bar">
+            <div class="seg-group">
+              <button type="button" class="seg-btn active" data-vmi-mode="contiguous">contiguous (连续)</button>
+              <button type="button" class="seg-btn" data-vmi-mode="deintlv">deinterleaved=2 (奇偶)</button>
+              <button type="button" class="seg-btn" data-vmi-mode="block_deintlv">block_deinterleaved=4</button>
+              <button type="button" class="seg-btn" data-vmi-mode="groups">num_groups=8, slots=1</button>
+            </div>
+            <div class="hud-right">
+              <div class="seg-group">
+                <button type="button" class="seg-btn" data-speed-target="cVmiLayout" data-speed="0.5">0.5×</button>
+                <button type="button" class="seg-btn active" data-speed-target="cVmiLayout" data-speed="1">1×</button>
+                <button type="button" class="seg-btn" data-speed-target="cVmiLayout" data-speed="2">2×</button>
+              </div>
+              <button type="button" class="btn btn-sm" id="pauseVmi">⏸ 暂停</button>
+            </div>
+          </div>
+          <div class="canvas-wrap"><canvas id="cVmiLayout" class="sim" width="900" height="436"></canvas></div>
+          <div class="info-panel" id="vmiInfo">
+            <strong>contiguous 紧密连续布局</strong>：最直观的线性排布，超过 256B 自动拆成多个物理 VReg（如 <code>128×f32 = 2 VReg</code>）。
+          </div>
+        </div>
+
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>VMI Layout 属性</th>
+                <th>物理排布含义</th>
+                <th>典型产生指令与 <code>ensure_layout</code> 行为</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>contiguous</code></td>
+                <td>顺序紧密排布，每 256B 占 1 个物理 VReg</td>
+                <td><code>vmi.load / store</code> 默认布局，读写 UB 零额外重排。</td>
+              </tr>
+              <tr>
+                <td><code>lane_stride = 2</code></td>
+                <td>每 2 个槽位仅 1 个有效（中间留空槽）</td>
+                <td><code>vmi.truncf</code>（f32→bf16/f16）自然产出；需存回 UB 时由 <a href="#op-vmi.ensure_layout"><code>ensure_layout</code></a> 降级为 <code>vpto.vpack</code> 压紧。</td>
+              </tr>
+              <tr>
+                <td><code>deinterleaved = F</code></td>
+                <td>按周期 <code>F</code>（如 2）奇偶拆分至不同物理 VReg</td>
+                <td><code>vmi.extf</code>（f16/bf16→f32）自然产出；只要消费者接受相同布局即可免去 <code>vdintlv</code>。</td>
+              </tr>
+              <tr>
+                <td><code>block_deinterleaved = F</code></td>
+                <td>以 32B VCG 块为粒度跨 VReg 解交织</td>
+                <td>适配多倍位宽转换与特定硬件宽通道指令。</td>
+              </tr>
+              <tr>
+                <td><code>num_groups = G, slots = K</code></td>
+                <td>分 <code>G</code> 个硬件 VCG 组，每组仅前 <code>K</code> 槽有效</td>
+                <td><code>vmi.group_reduce</code> 输出 <code>slots=1</code>，紧接 <code>vmi.group_broadcast</code> 零开销扩回满槽。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ================= 04: VECSCOPE, SCHEDULER & REMAT ================= -->
+      <section class="chapter" id="sec-sched">
+        <div class="chapter-head">
+          <span class="chapter-idx">04</span>
+          <h2>pto.vecscope、VPTOScheduler 交错与 32-VReg 压力控制</h2>
+        </div>
+        <p class="chapter-intro">
+          VMIPAT 将 VMI 降级为物理 256B VPTO 指令后，最关键的性能瓶颈变成两个：<strong>指令流水气泡</strong>与<strong>寄存器溢出（UB Spill）</strong>。A5 硬件提供 <strong>32 个 256B 向量寄存器（<code>!pto.vreg</code>）</strong>与 <strong>7 个掩码寄存器（<code>!pto.mask</code>）</strong>；<code>VPTOScheduler</code> 在 <code>pto.vecscope</code> 作用域内完成延迟隐藏与压力控制。
+        </p>
+
+        <div class="card">
+          <div class="card-head">
+            <h3><span class="sim-tag">SIM V3</span>VPTOScheduler 指令交错、32-VReg 压力与 Bounded Remat、VecScopeMemBar</h3>
+          </div>
+          <p class="card-sub">切换标签分别观察：独立子链交错如何消除 RAW 气泡、超 32 VReg 时 Bounded Remat 如何压低峰值（及失败回滚保护），以及 <code>vecscope</code> 出入口自动插栅栏。</p>
+          <div class="hud-bar">
+            <div class="seg-group">
+              <button type="button" class="seg-btn active" data-sched-mode="interleave">指令交错调度</button>
+              <button type="button" class="seg-btn" data-sched-mode="remat">32-VReg 压力与 Remat</button>
+              <button type="button" class="seg-btn" data-sched-mode="vecscope">vecscope 自动 MemBar</button>
+            </div>
+            <div class="hud-right">
+              <div class="seg-group">
+                <button type="button" class="seg-btn" data-speed-target="cVptoSched" data-speed="0.5">0.5×</button>
+                <button type="button" class="seg-btn active" data-speed-target="cVptoSched" data-speed="1">1×</button>
+                <button type="button" class="seg-btn" data-speed-target="cVptoSched" data-speed="2">2×</button>
+              </div>
+              <button type="button" class="btn btn-sm" id="pauseSched">⏸ 暂停</button>
+            </div>
+          </div>
+          <div class="canvas-wrap"><canvas id="cVptoSched" class="sim" width="900" height="436"></canvas></div>
+          <div class="info-panel" id="schedInfo">
+            <strong>VPTOScheduler 指令交错</strong>：在单个 <code>pto.vecscope</code> 内识别互不依赖的计算链 A 与 B，交错发射 <code>vlds/vadd/vsts</code> 隐藏访存与执行延迟。
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 05: A3 UB, BRIDGE & MIXED FATOBJ ================= -->
+      <section class="chapter" id="sec-bridge">
+        <div class="chapter-head">
+          <span class="chapter-idx">05</span>
+          <h2>A2/A3 UB 路径（VPTOUbOps）、Bridge 策略与 Mixed Fatobj</h2>
+        </div>
+        <p class="chapter-intro">
+          VPTO 后端并不是“只能在纯 A5 孤岛上跑”：针对 A2/A3 提供独立的 <code>VPTOUbOps</code>（28 个 <code>pto.ub.*</code> 指令），针对尚未原生化的外围能力提供 <code>--vpto-bridge-policy</code>，并允许在同一份 <code>.pto</code> 中通过 <strong>Mixed Fatobj</strong> 与 EmitC 子模块自由混编。
+        </p>
+
+        <div class="card">
+          <div class="card-head">
+            <h3><span class="sim-tag">SIM V4</span>Ascend A2/A3 (220x UB-to-UB) vs A5 (351x VReg+SIMT) &amp; Mixed Fatobj</h3>
+          </div>
+          <p class="card-sub">精准对比 VPTO 后端在 <strong>A2/A3（220x）</strong> 与 <strong>A5（351x）</strong> 上的存储容量、向量指令形态、核内/跨核同步差异（完整 AIC/AIV 硬件数据通路图见 <a href="../ascend/#sec-hw">Ascend 页 SIM A1 / A2</a>），以及 Bridge 与 Mixed Fatobj 链接流程。</p>
+          <div class="hud-bar">
+            <div class="seg-group">
+              <button type="button" class="seg-btn active" data-arch-mode="a3_vs_a5">A2/A3 (220x) vs A5 (351x)</button>
+              <button type="button" class="seg-btn" data-arch-mode="bridge_mixed">Bridge 与 Mixed Fatobj</button>
+            </div>
+            <div class="hud-right">
+              <div class="seg-group">
+                <button type="button" class="seg-btn" data-speed-target="cVptoArch" data-speed="0.5">0.5×</button>
+                <button type="button" class="seg-btn active" data-speed-target="cVptoArch" data-speed="1">1×</button>
+                <button type="button" class="seg-btn" data-speed-target="cVptoArch" data-speed="2">2×</button>
+              </div>
+              <button type="button" class="btn btn-sm" id="pauseArch">⏸ 暂停</button>
+            </div>
+          </div>
+          <div class="canvas-wrap"><canvas id="cVptoArch" class="sim" width="900" height="490"></canvas></div>
+          <div class="info-panel" id="archInfo">
+            <strong>Ascend A2/A3 (220x) vs A5 (351x) 执行与同步对照</strong>：A2/A3 在 <code>192KB UB</code> 上执行 <code>pto.ub.*</code> UB-to-UB 运算（8 EventID / <code>pipe_barrier(V)</code> / FFTS+ L2G2L）；A5 在 <code>256KB UB</code> 上通过 <code>vlds/vsts</code> 驱动 <strong>32×256B VReg + 7 Mask + SIMT</strong>，配合 <code>mem_bar(VST_VLD)</code>、32-Slot BufID 与片上 <code>L0C→UB</code> 直通。
+          </div>
+        </div>
+
+        <div class="callout warn">
+          <div class="callout-title">Mixed Fatobj 跨模块边界的硬性 ABI 约束</div>
+          <p style="margin:0;">
+            当同一 <code>.pto</code> 包含 <code>module @a attributes {pto.backend = "emitc"}</code> 和 <code>module @b attributes {pto.backend = "vpto"}</code> 时，两者互相调用的函数签名<strong>仅允许传递 GM 指针（<code>!pto.ptr&lt;T&gt;</code>）与标量整数/浮点</strong>，严禁跨模块传递 <code>!pto.tile_buf</code> 或 <code>!pto.vmi.*</code>。最终由 <code>ObjectEmission</code> 通过 <code>ld.lld -r</code> 合并为单一 fatobj。
+          </p>
+        </div>
+      </section>
+
+      <!-- ================= 06: 50 VPTO/VMI/UB/SIMT OPS HANDBOOK ================= -->
+      <section class="chapter" id="sec-ops">
+        <div class="chapter-head">
+          <span class="chapter-idx">06</span>
+          <h2>50 个 VMI / VPTO / A3 UB / SIMT Op 逐条详解与实时动图</h2>
+        </div>
+        <p class="chapter-intro">
+          涵盖 VMI 逻辑向量与掩码（22 个）、VPTO 物理 VReg / 作用域 / DMA / Cube / SIMT（24 个）与 A2/A3 UB 核心原语（4 组代表）。点击左侧任意条目即可查看专属动态数据流图解、约束规则与降级 IR，并支持 <code>#op-&lt;name&gt;</code> 直达链接。
+        </p>
+
+        <div class="card handbook-card">
+          <div class="handbook-top">
+            <div class="handbook-top-row">
+              <div class="seg-group" role="tablist" aria-label="VPTO 算子分层筛选">
+                <button type="button" class="seg-btn active" data-op-group="all">全部 (50)</button>
+                <button type="button" class="seg-btn" data-op-group="vmi">VMI 逻辑向量与掩码 (22)</button>
+                <button type="button" class="seg-btn" data-op-group="vpto">VPTO 物理 / DMA / SIMT (24)</button>
+                <button type="button" class="seg-btn" data-op-group="ub">A2/A3 UB 向量 (4)</button>
+              </div>
+              <div class="op-count" id="opCount">显示 <strong>50</strong> / 50 Ops</div>
+            </div>
+
+            <div class="op-tools">
+              <div class="search-wrap">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input type="text" id="opSearch" placeholder="按 Op 名、布局或硬件指令搜索（如 ensure_layout / vlds / vpack / vecscope / ub / shuffle）..." autocomplete="off" />
+                <button type="button" class="search-clear" id="opSearchClear" aria-label="清空搜索">×</button>
+              </div>
+              <select class="family-select" id="opFamily" aria-label="按算子族筛选">
+                <option value="all">全部分类</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="op-workbench">
+            <nav id="opGrid" aria-label="VPTO Op 目录列表"></nav>
+            <article class="op-doc" id="opDoc"></article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 07: LAB + CLI + PITFALLS ================= -->
+      <section class="chapter" id="sec-lab">
+        <div class="chapter-head">
+          <span class="chapter-idx">07</span>
+          <h2>VMI ⇄ VPTO 双向对照实验室、CLI 调试与排障清单</h2>
+        </div>
+        <p class="chapter-intro">
+          悬停或点击左侧与右侧任意代码行，直观追踪 VMIPAT 如何把一条 <code>vmi.truncf + ensure_layout</code> 拆解为 256B 物理 <code>vcvt + vpack</code>，以及 Mixed Fatobj 与 <code>vecscope</code> 调度如何配合。
+        </p>
+
+        <div class="card">
+          <div class="hud-bar">
+            <div class="seg-group">
+              <button type="button" class="seg-btn active" data-lab="vmi_to_vpto">VMI → VMIPAT → VPTO</button>
+              <button type="button" class="seg-btn" data-lab="vpto_vecscope">VecScope + MemBar + Scheduler</button>
+              <button type="button" class="seg-btn" data-lab="mixed_fatobj">Mixed Fatobj 混编</button>
+            </div>
+            <div class="hud-right">
+              <button type="button" class="btn btn-sm active" id="labWrapBtn">自动换行</button>
+            </div>
+          </div>
+
+          <div class="grid-2 lab-grid">
+            <div class="code-panel">
+              <div class="code-bar">
+                <div class="code-bar-left"><span class="code-dot"></span><span id="labLeftTitle">INPUT VMI / VPTO IR</span></div>
+                <div class="code-bar-actions"><button type="button" class="code-act-btn" id="labCopyLeft">复制左侧</button></div>
+              </div>
+              <div class="code-body" id="labLeftBody"></div>
+            </div>
+            <div class="code-panel">
+              <div class="code-bar">
+                <div class="code-bar-left"><span class="code-dot" style="background:#10b981;"></span><span id="labRightTitle">LOWERED OUTPUT</span></div>
+                <div class="code-bar-actions"><button type="button" class="code-act-btn" id="labCopyRight">复制右侧</button></div>
+              </div>
+              <div class="code-body" id="labRightBody"></div>
+            </div>
+          </div>
+          <div class="info-panel" id="labNote"></div>
+        </div>
+
+        <div class="code-panel">
+          <div class="code-bar">
+            <div class="code-bar-left"><span class="code-dot" style="background:#a78bfa;"></span><span>VPTO 后端编译、逐 PASS 检查与 MIXED FATOBJ 命令</span></div>
+            <div class="code-bar-actions"><button type="button" class="code-act-btn" data-copy-block="codeVptoCli">复制命令</button></div>
+          </div>
+          <div class="code-body" id="codeVptoCli"></div>
+        </div>
+
+        <div class="tbl-wrap" style="margin-top:18px;">
+          <table>
+            <thead>
+              <tr>
+                <th>VPTO 常见报错 / 性能现象</th>
+                <th>根本原因</th>
+                <th>标准排查与修复方法</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Verifier 报错：public 函数暴露 <code>!pto.vmi.*</code></strong></td>
+                <td>VMI 是编译器内部向量表示，不允许作为公开 ABI 边界类型</td>
+                <td>保持对外函数参数为 <code>!pto.ptr</code> 或 <code>!pto.tile_buf</code>，仅在函数体内使用 VMI。</td>
+              </tr>
+              <tr>
+                <td><strong>Verifier 报错：VMI 元素数非法</strong></td>
+                <td>逻辑长度不在 <code>{1, 2, 4, 8, 64, 128, 256}</code> 合法有限域内</td>
+                <td>将逻辑向量按合法域切分或补齐，并用 <code>!pto.vmi.mask</code> 屏蔽尾部多余通道。</td>
+              </tr>
+              <tr>
+                <td><strong>A5 性能不及预期或出现大量 UB Spill</strong></td>
+                <td>活跃 256B VReg 超过 32、Mask 超过 7，或循环内插入了多余 <code>ensure_layout</code></td>
+                <td>确认开启 <code>--vpto-scheduler=on --vpto-scheduler-remat=on</code>；用 <code>pto-test-opt</code> 检查布局求解结果。</td>
+              </tr>
+              <tr>
+                <td><strong>Mixed Fatobj 编译阶段 ABI 校验失败</strong></td>
+                <td><code>emitc</code> 与 <code>vpto</code> 子模块之间传递了片上 Tile 或 VMI 寄存器</td>
+                <td>跨子模块数据必须经 GM 指针传递，签名仅限 <code>!pto.ptr&lt;T&gt;</code> 与标量参数。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- COMMAND PALETTE -->
+  <div class="cmd-overlay" id="cmdOverlay" role="dialog" aria-modal="true" aria-label="VPTO 页面搜索">
+    <div class="cmd-dialog">
+      <div class="cmd-input-row">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="text" id="cmdInput" placeholder="搜索 VPTO 章节、50 个 VMI/VPTO/UB Op，或输入 ascend / linx 跳转其他后端..." autocomplete="off" />
+      </div>
+      <div class="cmd-results" id="cmdResults"></div>
+      <div class="cmd-foot">
+        <span><code>↑</code> <code>↓</code> 选择</span><span><code>Enter</code> 跳转</span><span><code>Esc</code> 关闭</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="../js/core.js"></script>
+  <script src="../js/ops-vpto.js"></script>
+  <script src="../js/viz-ascend-vpto.js"></script>
+  <script src="../js/labs.js"></script>
+  <script src="../js/page-common.js"></script>
+  <script src="../js/page-vpto.js"></script>
+</body>
+</html>

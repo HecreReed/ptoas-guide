@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ascend EmitC Backend 指南 — PTOAS 交互式架构与 118-Op 参考手册</title>
+  <meta name="description" content="PTOAS Ascend EmitC 后端完整交互式指南：覆盖昇腾 A2/A3/A5 存储层级、Tile 类型与 32B 对齐、PlanMemory、InsertSync/BufID、A5 MXFP8/TPipe/Comm 与 118 个逐 Op 实时动图。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161922'/%3E%3Crect x='9' y='9' width='14' height='14' rx='2.5' fill='none' stroke='%2360a5fa' stroke-width='2.2'/%3E%3Crect x='13' y='13' width='6' height='6' fill='%2360a5fa'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../styles.css" />
+</head>
+<body>
+  <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
+  <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+  <button type="button" class="mobile-toggle" id="mobileToggle">☰ Ascend 目录</button>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">Ascend EmitC 指南</div>
+          <div class="brand-sub">PTOAS · A2/A3/A5 · 118 Ops</div>
+        </div>
+      </div>
+
+      <!-- Unified 4-page Backend Switcher -->
+      <nav class="backend-switcher" aria-label="切换后端页面">
+        <a class="bs-link" href="../"><span class="bs-dot"></span>总览</a>
+        <a class="bs-link active" href="./" aria-current="page"><span class="bs-dot ascend"></span>Ascend</a>
+        <a class="bs-link" href="../vpto/"><span class="bs-dot vpto"></span>VPTO</a>
+        <a class="bs-link" data-linx-external href="https://linx-ptoas-guide.pages.dev/" target="_blank" rel="noopener noreferrer"><span class="bs-dot linx"></span>Linx 🔒</a>
+      </nav>
+
+      <button type="button" class="cmd-trigger" id="cmdTrigger">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <span>搜索章节或 118 个 Op…</span>
+        <kbd class="cmd-kbd">⌘K</kbd>
+      </button>
+
+      <div>
+        <div class="nav-section-lbl">Ascend EmitC 目录</div>
+        <ul class="nav-list">
+          <li><a class="nav-link active" href="#sec-hw"><span class="nav-num">01</span><span>A3 与 A5 硬件架构详解</span></a></li>
+          <li><a class="nav-link" href="#sec-types"><span class="nav-num">02</span><span>Tile 类型系统与 32B 对齐</span></a></li>
+          <li><a class="nav-link" href="#sec-mem"><span class="nav-num">03</span><span>PlanMemory 与双缓冲</span></a></li>
+          <li><a class="nav-link" href="#sec-sync"><span class="nav-num">04</span><span>流水线、Unit Flag 与 A3/A5 同步</span></a></li>
+          <li><a class="nav-link" href="#sec-a5-comm"><span class="nav-num">05</span><span>A5 MXFP8/4、Cube 与 Comm</span></a></li>
+          <li><a class="nav-link" href="#sec-ops"><span class="nav-num">06</span><span>118 个 Ascend Op 详解</span></a></li>
+          <li><a class="nav-link" href="#sec-lab"><span class="nav-num">07</span><span>IR ⇄ C++ 实验室与实战</span></a></li>
+        </ul>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="util-row">
+          <button type="button" class="util-btn" id="themeBtn">
+            <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <span id="themeLbl">深色</span>
+          </button>
+          <button type="button" class="util-btn" id="globalPauseBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            <span id="globalPauseLbl">暂停动图</span>
+          </button>
+        </div>
+        <div class="sidebar-meta">
+          <strong><span>Ascend EmitC</span><span class="meta-mono">pto-isa C++</span></strong>
+          <div>基于 <code>cann/pto-as</code> v0.80 整理。如需原生 LLVM 路径，可点击上方切换至 <a href="../vpto/">VPTO 后端</a>。</div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- HERO -->
+      <header class="hero">
+        <div class="hero-inner">
+          <div class="hero-eyebrow"><span class="dot"></span><span>PTOAS · ASCEND EMITC BACKEND · A2 / A3 / A5</span></div>
+          <h1>Ascend EmitC 后端完整指南</h1>
+          <p class="lead">
+            <strong>Ascend EmitC</strong> 是 PTOAS 最成熟、功能覆盖最全的默认后端。开发者在 <code>.pto</code>（或 Python <code>PTODSL</code>）中以二维 <code>Tile</code> 表达计算，PTOAS 自动完成 <strong>PlanMemory 片上地址复用</strong> 与 <strong>InsertSync 跨流水线同步插入</strong>，最终输出可读、可审计的 <code>pto-isa</code> C++ 源码交由 BiSheng 编译。
+          </p>
+          <div class="hero-actions">
+            <a class="cta-primary" href="#sec-ops">浏览 118 个 Ascend Op 动图 →</a>
+            <a class="cta-secondary" href="#sec-lab">IR ⇄ pto-isa C++ 双向对照</a>
+            <button type="button" class="cta-secondary" id="heroSearchBtn">搜索 Op (⌘K)</button>
+          </div>
+        </div>
+        <div class="kpi-strip">
+          <div class="kpi-cell">
+            <div class="kpi-val">118 Ops</div>
+            <div class="kpi-label">完整覆盖视图/DMA、向量、归约、量化、Cube、TPipe 与多卡 Comm</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-val">5 级存储</div>
+            <div class="kpi-label">GM · L1 (mat) · L0A/L0B · L0C (acc) · UB (vec) 清晰映射</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-val">6 条流水线</div>
+            <div class="kpi-label">MTE2 / MTE1 / V / M / MTE3 / FIX 自动 RAW+WAR 同步与 A5 BufID</div>
+          </div>
+          <div class="kpi-cell">
+            <div class="kpi-val">A2 · A3 · A5</div>
+            <div class="kpi-label">兼顾传统 A2/A3 与最新 A5（32 BufID · MXFP8/4 · TPipe · SIMT）</div>
+          </div>
+        </div>
+      </header>
+
+      <!-- ================= 01: HARDWARE (SEPARATE A2/A3 & A5) ================= -->
+      <section class="chapter" id="sec-hw">
+        <div class="chapter-head">
+          <span class="chapter-idx">01</span>
+          <h2>Ascend A2/A3 (220x) 与 A5 (351x) 硬件架构、数据通路与执行模型</h2>
+        </div>
+        <p class="chapter-intro">
+          编写 Ascend 算子前，必须建立与芯片代际严格对应的硬件地图。昇腾大算力芯片（A2/A3 与 A5）均采用 <strong>1 AIC（Cube 矩阵核）: 2 AIV（Vector 向量核）</strong>的分离部署架构，每个核拥有独立的 <strong>Scalar（标量调度单元 SU）</strong>、<code>ICache / DCache</code> 与多条异步硬件<strong>指令序列（Issue Queue）</strong>；但 <strong>A3（220x）</strong> 与 <strong>A5（351x）</strong> 在片上容量、向量执行模型、核间数据通路与同步硬件上存在本质代差，下面分别精确拆解。
+        </p>
+
+        <div class="beginner-box">
+          <strong>CANN 9.0 官方文档中四个 NPU 架构版本如何对应 A3 / A5？</strong>
+          <div style="margin-top:6px;">
+            • <strong>200x</strong>（如 <code>2002</code>，Ascend 310P / 610）：早期<strong>同核架构</strong>（Cube 与 Vector 共享同一个 Scalar，<code>L0C → UB</code> 需经 Vector 中转）。<br/>
+            • <strong>220x</strong>（如 <code>2201</code>，<strong>Atlas A2 / A3</strong>，对应 <code>PTO_NPU_ARCH_A2A3</code>）：<strong>AIC/AIV 1:2 分离架构</strong>，UB 192KB、L0C 128KB、无 VReg、<strong>无 <code>L0C→UB</code> / <code>UB→L1</code> 片上直通</strong>，跨核须借道 GM FIFO + FFTS+。<br/>
+            • <strong>300x</strong>（如 <code>3002/3003</code>，Ascend 310B / KirinX90 等）：3xx 系边缘与轻量化推理架构。<br/>
+            • <strong>351x</strong>（如 <code>3510</code>，<strong>Atlas A5 / Ascend 950PR·950DT</strong>，与 <code>3101</code> 同属 <code>PTO_NPU_ARCH_A5</code>）：新一代 <strong>AIC/AIV 1:2 分离架构</strong>，UB 升至 256KB、L0C 翻倍至 256KB、新增 <strong>32×256B VReg + 7 Mask + SIMT</strong>、<strong><code>L0C→UB</code> 与 <code>UB→L1</code> 片上直通</strong>、<strong>ScaleL/R (MXFP8/4)</strong>、<strong>32-Slot 硬件 BufID</strong> 与 <strong>SC 32 信号量（流水线级等待）</strong>。
+          </div>
+        </div>
+
+        <!-- SIM A1: Ascend A2/A3 (220x) Exact Hardware Architecture -->
+        <div class="card">
+          <div class="card-head">
+            <h3><span class="sim-tag">SIM A1</span>Ascend A2/A3（220x / dav-c220）硬件架构、数据通路与指令发射</h3>
+          </div>
+          <p class="card-sub">严格对照 CANN 9.0 <code>220x</code> 硬件规格绘制：包含 <code>Global Memory ↔ L2 Cache</code>、AIC 与 AIV 各自独立的 <code>DCache / ICache → Scalar → 指令序列</code>，以及精确标注的 <code>MTE2 / MTE1 / MTE3 / FixPipe</code> 搬运引擎。切换模式观察<strong>指令发射（虚线）</strong>与<strong>数据流（实线）</strong>并发推进；点击任意硬件单元查看精确容量、对齐与 PTO <code>loc</code>。</p>
+          <div class="hud-bar">
+            <div class="seg-group">
+              <button type="button" class="seg-btn active" data-a3-mode="vec">AIV 向量流 (UB-to-UB)</button>
+              <button type="button" class="seg-btn" data-a3-mode="cube">AIC 矩阵流 (Cube+FixPipe)</button>
+              <button type="button" class="seg-btn" data-a3-mode="cvmix">CV Mix 跨核 (L2G2L+FFTS+)</button>
+            </div>
+            <div class="hud-right">
+              <div class="seg-group">
+                <button type="button" class="seg-btn" data-speed-target="cAscendA3" data-speed="0.5">0.5×</button>
+                <button type="button" class="seg-btn active" data-speed-target="cAscendA3" data-speed="1">1×</button>
+                <button type="button" class="seg-btn" data-speed-target="cAscendA3" data-speed="2">2×</button>
+              </div>
+              <button type="button" class="btn btn-sm" id="pauseA3">⏸ 暂停</button>
+            </div>
+          </div>
+          <div class="canvas-wrap"><canvas id="cAscendA3" class="sim" width="920" height="548"></canvas></div>
+          <div class="info-panel" id="a3Info">
+            <strong>Ascend A2/A3 — AIV 向量执行流</strong>：AIV 侧 <code>Scalar (PIPE_S)</code> 先向 <code>MTE2 / Vector / MTE3</code> 指令序列异步发射指令；随后数据经 <code>GM ↔ L2 → MTE2 → UB (192KB)</code>，由 <strong>UB-to-UB Vector 单元</strong>直接读写 UB 完成计算（无 VReg），再经 <code>MTE3</code> 写回 <code>L2 / GM</code>。点击画布任意方框查看硬件规格。
+          </div>
+        </div>
+
+        <!-- SIM A2: Ascend A5 (351x) Exact Hardware Architecture -->
+        <div class="card">
+          <div class="card-head">
+            <h3><span class="sim-tag">SIM A2</span>Ascend A5（351x / dav-c310）硬件架构、新增片上直通与 VReg / SIMT</h3>
+          </div>
+          <p class="card-sub">精准标注 A5 相对 A3 的全部硬件演进：容量翻倍的 <code>L0C (256KB)</code> / <code>UB (256KB)</code> / <code>BT·FP (4KB)</code>、新增 <code>ScaleL/R (4KB)</code>、AIV <strong>32×256B VReg + 7 Mask</strong> 与 <strong>SIMT + DCache</strong>、<strong>AIC↔AIV 片上直通（<code>L0C→UB</code> &amp; <code>UB→L1</code>）</strong>、裁剪 <code>GM→L0A/B</code> 与 <code>L1→GM</code> 旧通路，以及 <strong>32-Slot BufID + SC 32 信号量</strong>。点击任意方框查看精确参数。</p>
+          <div class="hud-bar">
+            <div class="seg-group">
+              <button type="button" class="seg-btn active" data-a5-mode="vreg">A5 寄存器向量流 (VReg+SIMD)</button>
+              <button type="button" class="seg-btn" data-a5-mode="mx_l2l">MX Cube + L0C→UB 直通 (L2L)</button>
+              <button type="button" class="seg-btn" data-a5-mode="simt_v2c">SIMT 域 + UB→L1 回流</button>
+            </div>
+            <div class="hud-right">
+              <div class="seg-group">
+                <button type="button" class="seg-btn" data-speed-target="cAscendA5" data-speed="0.5">0.5×</button>
+                <button type="button" class="seg-btn active" data-speed-target="cAscendA5" data-speed="1">1×</button>
+                <button type="button" class="seg-btn" data-speed-target="cAscendA5" data-speed="2">2×</button>
+              </div>
+              <button type="button" class="btn btn-sm" id="pauseA5">⏸ 暂停</button>
+            </div>
+          </div>
+          <div class="canvas-wrap"><canvas id="cAscendA5" class="sim" width="920" height="580"></canvas></div>
+          <div class="info-panel" id="a5Info">
+            <strong>Ascend A5 — 寄存器化向量流（Load/Store 架构）</strong>：数据经 <code>MTE2</code> 进 <code>UB (256KB)</code> 后，通过 <code>vlds</code> 载入 <strong>32×256B 物理 VReg</strong>，多步向量计算直接在寄存器间链式完成（零中间 UB 读写），最后由 <code>vsts</code> 写回 UB 并经 <code>MTE3</code> 落盘。点击任意方框查看 A5 规格。
+          </div>
+        </div>
+
+        <!-- Exact Spec Table: A2/A3 vs A5 -->
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>硬件维度 / PTO <code>loc</code></th>
+                <th>Ascend A2 / A3（<code>220x</code> / <code>2201</code>）</th>
+                <th>Ascend A5（<code>351x</code> / <code>3510</code> &amp; <code>3101</code>）</th>
+                <th>对算子编写与 PTOAS 编译的影响</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>核拓扑与控制面</strong></td>
+                <td>1 AIC : 2 AIV；各核独立 Scalar (SU) + I/DCache + 指令序列</td>
+                <td>1 AIC : 2 AIV + <strong>SC (32 Semaphores)</strong>；各核独立 SU + 指令序列</td>
+                <td>AIC / AIV 各自独立取指发射，核间无隐式同步，必须显式同步。</td>
+              </tr>
+              <tr>
+                <td><strong>UB（<code>loc=vec</code>）</strong></td>
+                <td><strong>192 KB</strong>（16 Bank Group × 3 × 4KB，32B 对齐）</td>
+                <td><strong>256 KB</strong>（8 Bank Group × 2 × 16KB，32B 对齐；可复用 ≤128KB 为 <strong>SIMT DCache</strong>）</td>
+                <td>A5 单核 UB 增大 33% 且支持 SIMT 128B 缓存行，Bank 冲突步长需按新结构对齐。</td>
+              </tr>
+              <tr>
+                <td><strong>L1 / L0A / L0B</strong></td>
+                <td>L1 <strong>512 KB</strong>（<code>mat</code>）· L0A <strong>64 KB</strong>（<code>left</code>）· L0B <strong>64 KB</strong>（<code>right</code>）</td>
+                <td>L1 <strong>512 KB</strong> · L0A <strong>64 KB</strong> · L0B <strong>64 KB</strong> + <strong>ScaleLeft / ScaleRight 各 4 KB</strong></td>
+                <td>A5 新增 ScaleL/R 存放 OCP MXFP8/MXFP4 的 E8M0 微缩放指数。</td>
+              </tr>
+              <tr>
+                <td><strong>L0C / BT / FP</strong></td>
+                <td>L0C <strong>128 KB</strong>（<code>acc</code>）· BT <strong>1 KB</strong>（<code>bias</code>）· FP <strong>2 KB</strong>（<code>scaling</code>）</td>
+                <td>L0C <strong>256 KB (2×)</strong> · BT <strong>4 KB (4×)</strong> · FP <strong>4 KB (2×)</strong></td>
+                <td>A5 L0C 翻倍后可容纳更大 M×N 分块或更深双缓冲，显著提升 Cube 算力利用率。</td>
+              </tr>
+              <tr>
+                <td><strong>向量计算架构</strong></td>
+                <td><strong>UB-to-UB SIMD</strong>（256B/repeat，64-lane mask，<strong>无 VReg</strong>）</td>
+                <td><strong>Load/Store VReg</strong>（<strong>32×256B VReg + 7 Mask</strong>）+ <strong>SIMT 单元</strong>（Warp Scheduler）</td>
+                <td>A5 消除中间结果回写 UB，是 VPTO VMI/VMIPAT 与 <code>VPTOScheduler</code> 的硬件基石。</td>
+              </tr>
+              <tr>
+                <td><strong>数据通路演进</strong></td>
+                <td>有 <code>GM→L0A/L0B</code>、<code>L1→GM</code>；<strong>无</strong> <code>L0C→UB</code>、<strong>无</strong> <code>UB→L1</code></td>
+                <td><strong>新增</strong> <code>L0C→UB</code>（FixPipe Dual SplitM/N）与 <code>UB→L1</code>；<strong>裁剪</strong> <code>GM→L0A/B</code> 与 <code>L1→GM</code></td>
+                <td>A5 CV Mix 走 <strong>L2L 片上直通</strong>（零 GM 往返）；A3 须走 <strong>L2G2L</strong> 经 GM RingFIFO 中转。</td>
+              </tr>
+              <tr>
+                <td><strong>Cube 计算精度</strong></td>
+                <td>FP16 / BF16 / INT8 / FP32 → L0C (FP32 / INT32)</td>
+                <td>新增 <strong>FP8 (E4M3/E5M2/HiF8) · FP4 (E2M1/E1M2) · OCP MX (E8M0)</strong></td>
+                <td>A5 支持 <code>tquant.mx</code> + <code>tmatmul.mx</code> 原生微缩放低比特乘加。</td>
+              </tr>
+              <tr>
+                <td><strong>核内同步与屏障</strong></td>
+                <td>8 EventID/流对 + 全流水线 <code>pipe_barrier</code>（含 <code>PIPE_V/M</code>）；<strong>0 BufID</strong></td>
+                <td>8 EventID + <strong>32 全局硬件 BufID</strong>（<code>get_buf/rls_buf</code>）；单流屏障仅需 <code>MTE2/MTE3/ALL</code> + <code>mem_bar(VST_VLD)</code></td>
+                <td>A5 BufID 自动处理 WAR，免去循环前 Prime / 循环后 Drain 与 8-EventID 竞争。</td>
+              </tr>
+              <tr>
+                <td><strong>Cube M↔FIX 握手</strong></td>
+                <td>支持 <strong>Unit Flag</strong>（1-bit 状态机替代 M→FIX RAW + FIX→M WAR）</td>
+                <td>支持 <strong>Unit Flag</strong>（同时支持 <code>L0C→GM/L1/UB</code> 直通 FixPipe）</td>
+                <td><code>MAD(AccPhase::Final)</code> 与 <code>FixPipe(STPhase::Final)</code> 硬件握手，零 EventID 占用。</td>
+              </tr>
+              <tr>
+                <td><strong>AIC↔AIV 跨核同步</strong></td>
+                <td><strong>FFTS+ mode2</strong>（<code>set_cross_core</code> 广播 / <code>wait_flag_dev</code> <strong>SU 级整核阻塞</strong>）</td>
+                <td><strong>SC 32 信号量</strong>（<code>set_intra_block</code> 1:1 定向 0-15/16-31 / <code>wait_intra_core</code> <strong>流水线级阻塞</strong>）</td>
+                <td>A5 仅阻塞指定流水线（如仅停 MTE2，SU/V/MTE3 继续并发），跨核吞吐大幅领先。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ================= 02: TYPE SYSTEM & 32B ALIGNMENT ================= -->
+      <section class="chapter" id="sec-types">
+        <div class="chapter-head">
+          <span class="chapter-idx">02</span>
+          <h2>Tile 类型系统：四层视图对象与 32B 硬件对齐</h2>
+        </div>
+        <p class="chapter-intro">
+          阅读 <code>.pto</code> 代码时有两个核心类型设计需要理清：为什么显存访问分为 <code>ptr → tensor_view → partition_tensor_view → tile_buf</code> 四层，以及为什么 <code>tile_buf</code> 同时区分 <strong>Physical Shape</strong> 与 <strong>Valid Shape</strong>。
+        </p>
+
+        <div class="concept-grid">
+          <div class="concept-item">
+            <h4>① <code>!pto.ptr&lt;T&gt;</code> — 裸设备指针</h4>
+            <p>对应 C++ 里的 <code>__gm__ float*</code>，只记录显存起始地址和元素类型，不携带维度信息。不能直接作为 <code>tload</code> 源，需先包装成视图。</p>
+          </div>
+          <div class="concept-item">
+            <h4>② <code>!pto.tensor_view</code> — 全局张量视图（零拷贝）</h4>
+            <p>由 <code>make_tensor_view</code> 构造，为裸指针附加 <code>shape</code> 与 <code>strides</code> 元数据，让编译器知道二维/多维坐标如何换算成线性地址。不触发任何 DMA。</p>
+          </div>
+          <div class="concept-item">
+            <h4>③ <code>!pto.partition_tensor_view</code> — 分块窗口（零拷贝）</h4>
+            <p>由 <code>partition_view</code> 按 <code>offsets</code> 和 <code>sizes</code> 从大张量切出一个子窗口，供单核 SPMD 切分或外层 <code>scf.for</code> 循环步进读取，同样零拷贝。</p>
+          </div>
+          <div class="concept-item">
+            <h4>④ <code>!pto.tile_buf</code> — 真正的片上 SRAM 缓冲区</h4>
+            <p>由 <code>alloc_tile</code> 声明，占据真实 UB / L1 / L0 空间，记录 <code>loc</code>、<code>dtype</code>、物理行列、有效行列（<code>valid_row/col</code>）与布局（<code>BLayout / SLayout</code>）。</p>
+          </div>
+        </div>
+
+        <!-- SIM A3: Interactive 32B Alignment Calculator -->
+        <div class="card">
+          <div class="card-head">
+            <h3><span class="sim-tag">SIM A3</span>交互式 Physical vs Valid Shape 与 32B 对齐演示</h3>
+          </div>
+          <p class="card-sub">拖动滑块修改有效列数 <code>Valid Cols</code> 或切换数据类型，观察 Ascend 硬件如何按 32 字节（Bank 粒度）向上对齐出 <code>Physical Cols</code>，以及尾块为什么需要 <code>tfillpad</code>。</p>
+          <div class="align-bar">
+            <label>数据类型
+              <select id="alignDtype">
+                <option value="f32" selected>f32 (4 字节 · 8 元素/32B)</option>
+                <option value="f16">f16 / bf16 (2 字节 · 16 元素/32B)</option>
+                <option value="i8">i8 / fp8 (1 字节 · 32 元素/32B)</option>
+              </select>
+            </label>
+            <label>有效列数 Valid Cols：<strong id="alignColsLbl" style="font-family:var(--mono);color:var(--accent);min-width:24px;">10</strong>
+              <input type="range" id="alignCols" min="1" max="32" value="10" />
+            </label>
+            <button type="button" class="btn btn-sm active" id="alignPadToggle">tfillpad：已填充安全值 ✓</button>
+          </div>
+          <div class="canvas-wrap"><canvas id="cAlignTile" class="sim" width="900" height="330"></canvas></div>
+        </div>
+      </section>
+
+      <!-- ================= 03: PLANMEMORY & DOUBLE BUFFER ================= -->
+      <section class="chapter" id="sec-mem">
+        <div class="chapter-head">
+          <span class="chapter-idx">03</span>
+          <h2>PlanMemory 静态地址规划与双缓冲（Ping-Pong）</h2>
+        </div>
+        <p class="chapter-intro">
+          单个 AIV 核的 UB 只有约 192–256 KiB，且 AI Core 上没有传统操作系统意义的 <code>malloc/free</code>。PTOAS 的 <code>PlanMemory</code> Pass 在编译期静态分析所有 <code>alloc_tile</code> 的存活周期，采用 <strong>Largest-First-Fit</strong> 策略把互不重叠的 Tile 放到同一段 UB 偏移上复用，最后在 IR 中插入 <code>pto.tassign</code>，EmitC 输出为 <code>TASSIGN(tile, 0x...)</code>。
+        </p>
+
+        <div class="card">
+          <div class="card-head">
+            <h3><span class="sim-tag">SIM A4</span>PlanMemory 2D 时空地址复用 &amp; 双缓冲 Ping-Pong 流水</h3>
+          </div>
+          <p class="card-sub">切换标签对比：静态地址复用如何将 5 个 Tile 的 36 KiB 原始需求压低到 24 KiB，以及 <code>alloc_multi_tile</code> 如何让搬入、计算、写回三条流水线并发执行。</p>
+          <div class="hud-bar">
+            <div class="seg-group">
+              <button type="button" class="seg-btn active" data-mem-mode="memplan">PlanMemory 地址复用</button>
+              <button type="button" class="seg-btn" data-mem-mode="doublebuf">双缓冲 Ping-Pong 流水</button>
+            </div>
+            <div class="hud-right">
+              <div class="seg-group">
+                <button type="button" class="seg-btn" data-speed-target="cMemPlan" data-speed="0.5">0.5×</button>
+                <button type="button" class="seg-btn active" data-speed-target="cMemPlan" data-speed="1">1×</button>
+                <button type="button" class="seg-btn" data-speed-target="cMemPlan" data-speed="2">2×</button>
+              </div>
+              <button type="button" class="btn btn-sm" id="pauseMem">⏸ 暂停</button>
+            </div>
+          </div>
+          <div class="canvas-wrap"><canvas id="cMemPlan" class="sim" width="900" height="436"></canvas></div>
+          <div class="info-panel" id="memInfo">
+            <strong>PlanMemory 静态地址复用</strong>：编译期计算每个 <code>alloc_tile</code> 的活跃区间，使用 Largest-First-Fit 复写已释放的 UB 地址，生成确定性的 <code>TASSIGN(tile, offset)</code>。
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 04: INSERTSYNC, UNIT FLAG, A5 BUFID & CROSS-CORE ================= -->
+      <section class="chapter" id="sec-sync">
+        <div class="chapter-head">
+          <span class="chapter-idx">04</span>
+          <h2>异步流水线、Unit Flag、A5 BufID 与 A3 / A5 跨核同步精解</h2>
+        </div>
+        <p class="chapter-intro">
+          在昇腾 AI Core 中，<strong>Scalar 标量单元（<code>PIPE_S</code>）</strong>负责连续取指并向各硬件队列异步发射命令；<code>PIPE_MTE2</code>（GM→SRAM）、<code>PIPE_MTE1</code>（L1→L0）、<code>PIPE_V</code>（向量）、<code>PIPE_M</code>（Cube）、<code>PIPE_MTE3</code>（SRAM→GM）与 <code>PIPE_FIX</code>（FixPipe）彼此<strong>异步并行执行</strong>。若两条流水线访问同一块片上缓冲却缺少同步，便会出现 <strong>RAW（写后读）</strong> 或跨迭代 <strong>WAR（读后写）</strong> 数据冒险。
+        </p>
+
+        <div class="beginner-box">
+          <strong>PTOAS 同步架构如何同时适配 A3 与 A5？</strong>
+          ① <strong>核内常规同步</strong>：<code>InsertSync</code> Pass 自动分析所有 <code>tile_buf</code>（含 <code>subview</code> 别名）的字节范围重叠，在 A3 上自动配对插入 8-槽 <code>set_flag/wait_flag</code> 与同管道 <code>pipe_barrier</code>；在 A5 上可开启 <code>--enable-bufid-sync</code> 改用 <strong>32 全局硬件 BufID</strong>（<code>get_buf/rls_buf</code>），免去显式 WAR 事件与循环 Prime/Drain。<br/>
+          ② <strong>Cube M↔FIX 专用握手</strong>：A3/A5 均支持 1-bit 硬件 <strong>Unit Flag</strong>（<code>MAD AccPhase</code> ↔ <code>FixPipe STPhase</code>），单标记同时替代 RAW+WAR，零 EventID 消耗。<br/>
+          ③ <strong>AIC↔AIV 跨核协同</strong>：同一套 <code>TALLOC/TPUSH/TPOP/TFREE</code> 抽象在 A3 下落为 <strong>L2G2L（GM RingFIFO）+ FFTS+ mode2（SU 级阻塞）</strong>，在 A5 下落为 <strong>L2L（L0C→UB / UB→L1 片上直通）+ SC 32 信号量（流水线级阻塞）</strong>。
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3><span class="sim-tag">SIM A5</span>A3 EventID 流水线、Cube Unit Flag、A5 32-Slot BufID 与 A3 vs A5 跨核协同</h3>
+          </div>
+          <p class="card-sub">切换四个精密动画：直观看到 Scalar 如何超前发射指令、Unit Flag 1-bit 状态机如何同时消除 RAW+WAR、A5 BufID 如何消除 EventID 竞争，以及 A3 (L2G2L+FFTS+) 与 A5 (L2L+SC) 跨核同步的本质差异。</p>
+          <div class="hud-bar">
+            <div class="seg-group">
+              <button type="button" class="seg-btn active" data-sync-mode="flag">A3 流水线 &amp; EventID</button>
+              <button type="button" class="seg-btn" data-sync-mode="unitflag">Cube Unit Flag (M↔FIX)</button>
+              <button type="button" class="seg-btn" data-sync-mode="bufid">A5 32-Slot BufID</button>
+              <button type="button" class="seg-btn" data-sync-mode="crosscore">跨核：A3 FFTS+ vs A5 SC/L2L</button>
+            </div>
+            <div class="hud-right">
+              <div class="seg-group">
+                <button type="button" class="seg-btn" data-speed-target="cSync" data-speed="0.5">0.5×</button>
+                <button type="button" class="seg-btn active" data-speed-target="cSync" data-speed="1">1×</button>
+                <button type="button" class="seg-btn" data-speed-target="cSync" data-speed="2">2×</button>
+              </div>
+              <button type="button" class="btn btn-sm" id="pauseSync">⏸ 暂停</button>
+            </div>
+          </div>
+          <div class="canvas-wrap"><canvas id="cSync" class="sim" width="920" height="496"></canvas></div>
+          <div class="info-panel" id="syncInfo">
+            <strong>Ascend A3 异步流水线与 8-EventID（含 Scalar 超前发射）</strong>：<code>PIPE_S</code> 超前向各队列派发指令；<code>InsertSync</code> 在跨流边界插入 <code>set_flag/wait_flag (E0..E7)</code> 保护 RAW 与跨迭代 WAR，在同流 UB-to-UB 写后读处插入 <code>pipe_barrier(PIPE_V)</code>。
+          </div>
+        </div>
+
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>同步原语 / 场景</th>
+                <th>Ascend A2 / A3（<code>220x</code>）实现</th>
+                <th>Ascend A5（<code>351x</code>）实现</th>
+                <th>关键性能与编程差异</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>核内跨流 (EventID)</strong></td>
+                <td><code>set_flag / wait_flag</code>（每流对 <strong>8 个 EventID</strong>）</td>
+                <td>兼容 8 个 EventID，推荐切换至 <strong>32-Slot BufID</strong></td>
+                <td>EventID 需手工配对反向 WAR + 循环前 Prime / 循环后 Drain。</td>
+              </tr>
+              <tr>
+                <td><strong>核内跨流 (BufID)</strong></td>
+                <td><strong>不支持（0 槽位）</strong></td>
+                <td><code>get_buf / rls_buf</code>（<strong>32 全局物理槽位 0..31</strong>）</td>
+                <td>自动保序 WAR，无需 Prime/Drain 与 Loop Peeling，消除 8-Event 瓶颈。</td>
+              </tr>
+              <tr>
+                <td><strong>核内同流屏障</strong></td>
+                <td><code>pipe_barrier</code> 支持 S/V/M/MTE1/MTE2/MTE3/FIX/ALL</td>
+                <td>单流 <code>TSYNC</code> 仅需 <code>MTE2/MTE3/ALL</code>；VReg 边界用 <code>mem_bar(VST_VLD)</code></td>
+                <td>A5 向量寄存器计分板硬件自动保序，大幅减少同管道 <code>PIPE_V</code> 屏障。</td>
+              </tr>
+              <tr>
+                <td><strong>Cube M ↔ FIX 握手</strong></td>
+                <td><strong>Unit Flag</strong>（1-bit/核，<code>AccPhase::Partial/Final</code> ↔ <code>STPhase</code>）</td>
+                <td><strong>Unit Flag</strong>（同左，且原生支持 <code>L0C → UB</code> FixPipe）</td>
+                <td>一个硬件标记同时覆盖 RAW 与 WAR，0 EventID 消耗。</td>
+              </tr>
+              <tr>
+                <td><strong>AIC ↔ AIV 跨核协同</strong></td>
+                <td><code>L2G2L</code>（GM RingFIFO）+ <code>ffts_cross_core_sync(mode2)</code> / <code>wait_flag_dev</code></td>
+                <td><code>L2L</code>（<code>L0C→UB</code> / <code>UB→L1</code> 片上直通）+ <code>set_intra_block</code> / <code>wait_intra_core</code></td>
+                <td>A3 <code>wait_flag_dev</code> 阻塞整个 SU（全流水停顿）；A5 <code>wait_intra_core</code> 仅阻塞指定 Pipe，且 0-15→AIV0、16-31→AIV1 精准 1:1 定向。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ================= 05: A5 MXFP8/4, CUBE & COMM ================= -->
+      <section class="chapter" id="sec-a5-comm">
+        <div class="chapter-head">
+          <span class="chapter-idx">05</span>
+          <h2>A5 进阶能力：OCP MXFP8/MXFP4、CV Mix 与多卡通信原语</h2>
+        </div>
+        <p class="chapter-intro">
+          除了常规向量与矩阵算子，Ascend EmitC 后端完整覆盖了昇腾 A5 新一代低比特微缩放量化（OCP Microscaling）、AIC/AIV 混合核编程以及核内多卡通信 <code>pto::comm</code>。
+        </p>
+
+        <div class="concept-grid">
+          <div class="concept-item">
+            <h4>OCP MXFP8 / MXFP4 硬件微缩放量化</h4>
+            <p>传统量化需要把整个张量先反量化回 FP16 再做矩阵乘，占用大量 UB 带宽。A5 通过 <a href="#op-tquant.mx"><code>pto.tquant.mx</code></a> 为每 32 个连续元素生成 1 字节 <code>E8M0</code> 共享指数 + 低比特数据，直接送给 Cube 的 <a href="#op-tmatmul.mx"><code>pto.tmatmul.mx</code></a> 边乘边缩放。</p>
+          </div>
+          <div class="concept-item">
+            <h4>核内多卡通信（<code>pto.comm.*</code>）</h4>
+            <p>支持在不退回 Host 调度的前提下，由 AI Core 直接发起点对点写/读（<code>tput/tget</code>）、信号通知（<code>tnotify/twait</code>）、异步非阻塞传输（<code>tput_async/tget_async</code>）以及集合通信（<code>tbroadcast/treduce</code>），大幅降低 MoE All-to-All 与 Tensor Parallel 延迟。</p>
+          </div>
+        </div>
+
+        <div class="callout warn">
+          <div class="callout-title">接口演进提醒：URMA Gather/Scatter（pto-isa !2194）</div>
+          <p style="margin:0;">
+            针对将多段非连续本地 GM 聚合并异步写往远端的 <a href="#op-comm.tput_async_gather"><code>pto.comm.tput_async_gather</code></a>（及反向的 <code>tget_async_scatter</code>），上游 <code>pto-isa !2194</code> 已移除旧版逐参散列接口，统一重构为 <code>GatherSegment</code> 结构体数组 + <code>AsyncSession</code> / <code>UrmaCqePolicy</code> 异步会话模型。升级 <code>pto-isa</code> 时请同步核对 EmitC 生成签名。
+          </p>
+        </div>
+      </section>
+
+      <!-- ================= 06: 118 ASCEND OPS HANDBOOK ================= -->
+      <section class="chapter" id="sec-ops">
+        <div class="chapter-head">
+          <span class="chapter-idx">06</span>
+          <h2>118 个 Ascend Op 逐条详解与实时动图</h2>
+        </div>
+        <p class="chapter-intro">
+          覆盖 Ascend EmitC 后端全部 10 大算子族（118 个 Op）。点击左侧任意条目即可查看专属数据流动图、操作数说明、合法性规则、工程提示，并在完整 <code>.pto</code> 与生成 <code>pto-isa</code> C++ 之间切换对照；点击右上角可复制 <code>#op-&lt;name&gt;</code> 直达链接。
+        </p>
+
+        <div class="card handbook-card">
+          <div class="handbook-top">
+            <div class="handbook-top-row">
+              <div class="seg-group" role="tablist" aria-label="Ascend 算子分组">
+                <button type="button" class="seg-btn active" data-op-group="all">全部 (118)</button>
+                <button type="button" class="seg-btn" data-op-group="view_dma">视图 / DMA (19)</button>
+                <button type="button" class="seg-btn" data-op-group="vec">向量 / 归约 / 重排 (67)</button>
+                <button type="button" class="seg-btn" data-op-group="cube_quant">量化 / Cube (10)</button>
+                <button type="button" class="seg-btn" data-op-group="sync_pipe">核域 / 同步 / TPipe (13)</button>
+                <button type="button" class="seg-btn" data-op-group="comm">多卡 Comm (9)</button>
+              </div>
+              <div class="op-count" id="opCount">显示 <strong>118</strong> / 118 Ops</div>
+            </div>
+
+            <div class="op-tools">
+              <div class="search-wrap">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input type="text" id="opSearch" placeholder="按 Op 名、pto-isa API 或硬件流水线搜索（如 tmov / tmatmul / tquant / buf / tput）..." autocomplete="off" />
+                <button type="button" class="search-clear" id="opSearchClear" aria-label="清空搜索">×</button>
+              </div>
+              <select class="family-select" id="opFamily" aria-label="按算子族筛选">
+                <option value="all">全部分类</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="op-workbench">
+            <nav id="opGrid" aria-label="Ascend Op 目录列表"></nav>
+            <article class="op-doc" id="opDoc"></article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 07: LAB + PTODSL + PITFALLS ================= -->
+      <section class="chapter" id="sec-lab">
+        <div class="chapter-head">
+          <span class="chapter-idx">07</span>
+          <h2>Ascend IR ⇄ pto-isa C++ 双向实验室、PTODSL 与常见避坑</h2>
+        </div>
+        <p class="chapter-intro">
+          把光标悬停（或点击）在左侧 <code>.pto</code> 或右侧生成的 <code>pto-isa</code> C++ 任意一行，两侧相同编号的语句会同步高亮，帮助你快速建立“高层 Tile IR → PlanMemory/InsertSync → C++ 宏/模板”的直觉映射。
+        </p>
+
+        <div class="card">
+          <div class="hud-bar">
+            <div class="seg-group">
+              <button type="button" class="seg-btn active" data-lab="emitc_vec">Vector 加法 + 自动 Sync</button>
+              <button type="button" class="seg-btn" data-lab="emitc_cube_mx">A5 MXFP8 量化 + Cube</button>
+              <button type="button" class="seg-btn" data-lab="pipe_comm">CV Mix TPipe + 多卡 Comm</button>
+            </div>
+            <div class="hud-right">
+              <button type="button" class="btn btn-sm active" id="labWrapBtn">自动换行</button>
+            </div>
+          </div>
+
+          <div class="grid-2 lab-grid">
+            <div class="code-panel">
+              <div class="code-bar">
+                <div class="code-bar-left"><span class="code-dot"></span><span id="labLeftTitle">ASCEND TILE IR</span></div>
+                <div class="code-bar-actions"><button type="button" class="code-act-btn" id="labCopyLeft">复制左侧</button></div>
+              </div>
+              <div class="code-body" id="labLeftBody"></div>
+            </div>
+            <div class="code-panel">
+              <div class="code-bar">
+                <div class="code-bar-left"><span class="code-dot" style="background:#10b981;"></span><span id="labRightTitle">GENERATED PTO-ISA C++</span></div>
+                <div class="code-bar-actions"><button type="button" class="code-act-btn" id="labCopyRight">复制右侧</button></div>
+              </div>
+              <div class="code-body" id="labRightBody"></div>
+            </div>
+          </div>
+          <div class="info-panel" id="labNote"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="code-panel">
+            <div class="code-bar">
+              <div class="code-bar-left"><span class="code-dot" style="background:#f59e0b;"></span><span>PTODSL PYTHON 基础示例 (vec_add.py)</span></div>
+              <div class="code-bar-actions"><button type="button" class="code-act-btn" data-copy-block="codePtodsl">复制代码</button></div>
+            </div>
+            <div class="code-body" id="codePtodsl"></div>
+          </div>
+          <div class="code-panel">
+            <div class="code-bar">
+              <div class="code-bar-left"><span class="code-dot" style="background:#34d399;"></span><span>ASCEND EMITC 常用编译与调试命令</span></div>
+              <div class="code-bar-actions"><button type="button" class="code-act-btn" data-copy-block="codeCli">复制命令</button></div>
+            </div>
+            <div class="code-body" id="codeCli"></div>
+          </div>
+        </div>
+
+        <div class="tbl-wrap" style="margin-top:18px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Ascend EmitC 常见报错 / 踩坑</th>
+                <th>根本原因</th>
+                <th>排查与解决方法</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>UB OOM / PlanMemory 分配失败</strong></td>
+                <td>同时存活的 <code>loc=vec</code> Tile 总字节数超过单核 UB 容量（~192–256 KiB）</td>
+                <td>减小单次循环切块大小；检查是否有长生命周期变量拖住临时 Tile 无法释放复用。</td>
+              </tr>
+              <tr>
+                <td><strong>归约算子尾块结果偏大或出现 NaN</strong></td>
+                <td>非 32B 对齐尾块的无效 Padding 槽位残留脏数据</td>
+                <td>在 <code>trowsum / trowmax</code> 前调用 <a href="#op-tfillpad"><code>pto.tfillpad</code></a> 将无效区填 <code>0</code> 或 <code>-∞</code>。</td>
+              </tr>
+              <tr>
+                <td><strong>A3 上启用 BufID 报错</strong></td>
+                <td>Ascend A3 硬件 BufID 数为 0，仅 A5 拥有 32 个硬件 BufID</td>
+                <td><code>--pto-arch=a3</code> 保持默认 EventID 模式；仅在 <code>--pto-arch=a5</code> 使用 BufID 同步。</td>
+              </tr>
+              <tr>
+                <td><strong><code>syncall</code> 卡死 / 超时</strong></td>
+                <td>部分 AI Core 提前 <code>return</code> 未走到 <code>syncall</code></td>
+                <td>确保所有参与计算的核在控制流分支上均能配对到达 <code>pto.syncall</code>。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- COMMAND PALETTE -->
+  <div class="cmd-overlay" id="cmdOverlay" role="dialog" aria-modal="true" aria-label="Ascend 页面搜索">
+    <div class="cmd-dialog">
+      <div class="cmd-input-row">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="text" id="cmdInput" placeholder="搜索 Ascend 章节、118 个 Op，或输入 vpto / linx 跳转其他后端..." autocomplete="off" />
+      </div>
+      <div class="cmd-results" id="cmdResults"></div>
+      <div class="cmd-foot">
+        <span><code>↑</code> <code>↓</code> 选择</span><span><code>Enter</code> 跳转</span><span><code>Esc</code> 关闭</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="../js/core.js"></script>
+  <script src="../js/ops-ascend.js"></script>
+  <script src="../js/viz-ascend-vpto.js"></script>
+  <script src="../js/labs.js"></script>
+  <script src="../js/page-common.js"></script>
+  <script src="../js/page-ascend.js"></script>
+</body>
+</html>
