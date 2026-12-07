@@ -51,7 +51,7 @@ function drawPortalPipe(ctx, t) {
   const p = (t % 5.0) / 5.0;
   const stgs = cfg.stages;
 
-  txt(ctx, `SIM 01 · PTOAS ASCEND EMITC / VPTO / MIXED FATOBJ 编译管线 — ${pMode.toUpperCase()}`, 28, 30, textCol, 12.5, 'left', '800', true);
+  txt(ctx, `SIM 01 · ASCEND EMITC / VPTO / MIXED FATOBJ 编译管线 — ${pMode.toUpperCase()}`, 28, 30, textCol, 12.5, 'left', '800', true);
   txt(ctx, '点击任意阶段方框查看详细职责', PSIM_W - 28, 30, th.muted, 11.2, 'right', '600');
 
   if (pMode === 'mixed') {
@@ -125,7 +125,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   initPageChrome({
     chapters: [
-      { type: 'ch', title: '01 · 三大方向总目录', sub: '昇腾 (A3/A5/VPTO) · WSE (PTOAS Linx Backend / pyCircuit) · Agentic Chip Design', href: '#sec-directions' },
+      { type: 'ch', title: '01 · 三大方向总览', sub: '昇腾 (A3/A5/VPTO) · WSE (Linx Backend / pyCircuit) · Agentic Chip Design', href: '#sec-directions' },
       { type: 'ch', title: '02 · 昇腾编译管线全景', sub: 'EmitC / VPTO / Mixed Fatobj 交互式管线对比 (SIM 01)', href: '#sec-pipeline' },
       { type: 'ch', title: '03 · 昇腾路径对比与选型', sub: 'Ascend EmitC (A3/A5) 与 VPTO 架构差异速览', href: '#sec-compare' }
     ],
@@ -133,7 +133,7 @@ document.addEventListener('DOMContentLoaded', () => {
       { type: 'page', title: '昇腾 · Ascend A3（220x / EmitC）', sub: '192KB UB · 8 EventID · L2G2L FFTS+ · PlanMemory · InsertSync', href: './ascend/#sec-a3', pillCls: 'pill-ascend', pillText: '昇腾 A3' },
       { type: 'page', title: '昇腾 · Ascend A5（351x / EmitC）', sub: '256KB UB · 32×256B VReg · 32 BufID · MXFP8/4 · L2L · 118 Ops', href: './ascend/#sec-a5', pillCls: 'pill-ascend', pillText: '昇腾 A5' },
       { type: 'page', title: '昇腾 · Ascend VPTO 原生后端', sub: 'TileLib/SoftOps · VMI/VMIPAT · 32-VReg 调度/Remat · 50 Ops', href: './vpto/', pillCls: 'pill-vpto', pillText: '昇腾 VPTO' },
-      { type: 'page', external: true, title: 'WSE · PTOAS Linx Backend 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验（需仓库授权）', href: LINX_PRIVATE_SITE_URL, pillCls: 'pill-linx', pillText: 'WSE 私有站' },
+      { type: 'page', external: true, title: 'WSE · Linx Backend 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验（需仓库授权）', href: LINX_PRIVATE_SITE_URL, pillCls: 'pill-linx', pillText: 'WSE 私有站' },
       { type: 'page', external: true, title: 'WSE · pyCircuit 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验（与 Linx 同门禁）', href: PYCIRCUIT_PRIVATE_SITE_URL, pillCls: 'pill-pycircuit', pillText: 'WSE 私有站' },
       { type: 'page', title: 'Agentic Chip Design（暂时入口）', sub: 'AI Agent 驱动芯片设计专题 · 内容待补充', href: './agentic-chip-design/', pillCls: 'pill-agentic', pillText: 'Agentic' }
     ]

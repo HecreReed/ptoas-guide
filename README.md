@@ -1,6 +1,6 @@
-# AI 芯片与编译器架构文档总目录（`ptoas-guide`）
+# AI 芯片与编译器架构文档
 
-在线总目录：https://hecrereed.github.io/ptoas-guide/
+在线访问：https://hecrereed.github.io/ptoas-guide/
 
 本站围绕 **昇腾（Ascend）**、**WSE**、**Agentic Chip Design** 三大方向组织文档入口，所有页面左侧栏顶部均支持一键切换并跨页同步浅色/深色主题：
 
@@ -17,7 +17,7 @@
 
 本公开站不托管任何 WSE 相关文档内容，仅提供受权限保护的外链入口（链接配置在 `js/page-common.js`）：
 
-- **PTOAS Linx Backend（独立私密站 🔒）**：https://linx-ptoas-guide.pages.dev/
+- **Linx Backend（独立私密站 🔒）**：https://linx-ptoas-guide.pages.dev/
 - **pyCircuit（独立私密站 🔒）**：https://linx-ptoas-guide.pages.dev/pycircuit/
   - 两者同属私有仓库 `HecreReed/linx-ptoas-guide`，统一通过 Cloudflare Pages + GitHub OAuth 权限校验访问
 
