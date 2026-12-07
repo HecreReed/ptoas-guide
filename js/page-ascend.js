@@ -5,8 +5,8 @@
 const ASIM_W = 900;
 const ASIM_H = 436;
 const ARCH_W = 920;
-const A3_H = 548;
-const A5_H = 580;
+const A3_H = 592;
+const A5_H = 624;
 const SYNC_W = 920;
 const SYNC_H = 496;
 
@@ -149,13 +149,101 @@ function drawLegend(ctx, xRight, y, items) {
 }
 
 // =========================================================================
-// SIM A1: Ascend A2 / A3 Exact Hardware Architecture
+// SHARED OPERATOR STEPPER & SYNC VISUALIZATION HELPERS (SIM A1 / SIM A2)
 // =========================================================================
-let a3Mode = 'vec';
+const OP_CYCLE_SEC = 8.5;
+
+function drawSyncCallout(ctx, cx, cy, text, col, fill, w = 138, h = 20) {
+  const maxW = (ctx.canvas.width / DPR) - 8;
+  const x = Math.max(8, Math.min(maxW - w, cx - w / 2));
+  const y = Math.max(36, cy - h / 2);
+  rrect(ctx, x, y, w, h, 5.5, fill, col, 1.6);
+  txt(ctx, text, x + w / 2, y + h / 2 + 0.5, col, 8.8, 'center', '800', true);
+}
+
+function drawQueueBox(ctx, x, y, w, h, label, state, tag) {
+  const th = T();
+  let fill = th.panel2, stroke = th.panelBorder, tc = th.ink2, lw = 1.2;
+  if (state === 'run') { fill = th.greenFill; stroke = th.green; tc = th.greenText; lw = 1.7; }
+  else if (state === 'wait') { fill = th.amberFill; stroke = th.amber; tc = th.amberText; lw = 1.7; }
+  else if (state === 'stall') { fill = th.roseFill; stroke = th.rose; tc = th.roseText; lw = 1.8; }
+  else if (state === 'sync') { fill = th.violetFill; stroke = th.violet; tc = th.violetText; lw = 1.7; }
+  rrect(ctx, x, y, w, h, 6, fill, stroke, lw);
+  if (tag) {
+    txt(ctx, label, x + 8, y + h / 2 + 0.5, tc, 8.8, 'left', '700');
+    txt(ctx, tag, x + w - 7, y + h / 2 + 0.5, tc, 8.2, 'right', '800', true);
+  } else {
+    txt(ctx, label, x + w / 2, y + h / 2 + 0.5, tc, 9.3, 'center', '700');
+  }
+}
+
+function getStepRects(steps, y) {
+  const totalW = ARCH_W - 36;
+  const gap = 8;
+  const w = (totalW - gap * (steps.length - 1)) / steps.length;
+  return steps.map((s, i) => ({
+    id: `step_${i}`,
+    stepIdx: i,
+    x: 18 + i * (w + gap),
+    y,
+    w,
+    h: 40,
+    title: s.title,
+    sync: s.sync,
+    desc: s.desc
+  }));
+}
+
+function drawStepBar(ctx, y, steps, activeIdx, localU, accentCol, accentFill, accentText) {
+  const th = T();
+  const rects = getStepRects(steps, y);
+  rects.forEach((r, i) => {
+    const isAct = i === activeIdx;
+    const isDone = i < activeIdx;
+    const bg = isAct ? accentFill : (isDone ? th.panel2 : th.panel);
+    const bd = isAct ? accentCol : (isDone ? th.panelBorder : th.panelBorder);
+    rrect(ctx, r.x, r.y, r.w, r.h, 7, bg, bd, isAct ? 1.8 : 1.1);
+    txt(ctx, r.title, r.x + r.w / 2, r.y + 13.5, isAct ? accentText : (isDone ? th.ink2 : th.muted), 9.3, 'center', isAct ? '800' : '700');
+    txt(ctx, r.sync, r.x + r.w / 2, r.y + 28.5, isAct ? accentCol : th.muted, 8.2, 'center', '700', true);
+    if (isAct) {
+      const pw = Math.max(6, (r.w - 10) * Math.max(0, Math.min(1, localU)));
+      rrect(ctx, r.x + 5, r.y + r.h - 4.5, pw, 2.5, 1.2, accentCol, null, 0);
+    }
+  });
+}
+
+// =========================================================================
+// SIM A1: Ascend A2 / A3 Real Operator & Sync Flow
+// =========================================================================
+let a3Mode = 'softmax';
 let a3Sel = null;
 
+const A3_STEPS = {
+  softmax: [
+    { title: '① MTE2 tload X', sync: 'set_flag(MTE2→V, E0)', desc: '<strong>Softmax 步骤 ①（MTE2 搬入 + RAW 同步）</strong>：AIV <code>PIPE_S</code> 超前发射 <code>tload(X → UB)</code>，随后插入 <code>set_flag(MTE2→V, E0)</code>；<code>Vector</code> 队列在收到 <code>E0</code> 前挂起（<code>WAIT E0</code>），防止读到未就绪数据。' },
+    { title: '② trowmax + sub', sync: 'pipe_barrier(PIPE_V)', desc: '<strong>Softmax 步骤 ②（UB-to-UB 归约与减法）</strong>：A3 无 VReg，<code>trowmax</code> 与 <code>trowexpandsub</code> 均直接读写 192KB UB；相邻同管道算子间必须插入 <code>pipe_barrier(PIPE_V)</code> 确保 UB 写后读可见。' },
+    { title: '③ texp / sum / div', sync: 'pipe_barrier(V) ×2 + E1', desc: '<strong>Softmax 步骤 ③（多轮 UB 往返 + 写完信号）</strong>：<code>texp → pipe_barrier(V) → trowsum → pipe_barrier(V) → trowexpanddiv</code> 多次往返 UB；最后发 <code>set_flag(V→MTE3, E1)</code> 通知 <code>MTE3</code> 启动写出。' },
+    { title: '④ MTE3 tstore Y', sync: 'wait_flag(V→MTE3, E1)', desc: '<strong>Softmax 步骤 ④（MTE3 写回 GM）</strong>：<code>MTE3</code> 收到 <code>E1</code> 后解锁执行 <code>tstore(UB → GM)</code>，将 Softmax 结果 <code>Y</code> 经 L2 写回 Global Memory。' },
+    { title: '⑤ WAR 释放 UB', sync: 'set_flag(MTE3→MTE2, E2)', desc: '<strong>Softmax 步骤 ⑤（显式 WAR EventID）</strong>：A3 无硬件 BufID，<code>MTE3</code> 必须显式发反向 <code>set_flag(MTE3→MTE2, E2)</code> 归还 UB 槽位，下一轮 <code>MTE2 tload(X[k+1])</code> 才能安全覆盖（需循环前 Prime / 循环后 Drain）。' }
+  ],
+  tmatmul: [
+    { title: '① MTE2 搬入 L1', sync: 'set_flag(MTE2→MTE1, E0)', desc: '<strong>TMatmul 步骤 ①（GM/L2 → L1 512KB）</strong>：<code>MTE2</code> 搬入左矩阵 <code>A</code>、右矩阵 <code>B</code> 至 L1（ND→NZ），完成后发 <code>set_flag(MTE2→MTE1, E0)</code> 解除 <code>MTE1</code> 队列等待。' },
+    { title: '② MTE1→L0A/B+BT', sync: 'set_flag(MTE1→M, E1)', desc: '<strong>TMatmul 步骤 ②（L1 → L0A/L0B/BT）</strong>：<code>MTE1</code> 将分形块搬入 <code>L0A (64KB ZZ)</code>、<code>L0B (64KB ZN)</code> 与 <code>BT (1KB Bias)</code>，完成后发 <code>set_flag(MTE1→M, E1)</code> 唤醒 Cube。' },
+    { title: '③ Cube 矩阵乘加', sync: 'Unit Flag M→FIX (SET)', desc: '<strong>TMatmul 步骤 ③（PIPE_M 累加至 L0C）</strong>：<code>Cube 16×16×16</code> 执行 <code>tmatmul.acc</code> 累加至 <code>L0C (128KB FP32)</code>，结束后翻转硬件 <strong>1-bit Unit Flag (SET)</strong> 通知 FixPipe（替代双 EventID）。' },
+    { title: '④ FixPipe 写出', sync: 'Unit Flag FIX→M (CLR)', desc: '<strong>TMatmul 步骤 ④（FixPipe 随路融合写出）</strong>：<code>FixPipe</code> 消费 <code>Unit Flag</code> 并读取 <code>FP (2KB)</code> 随路量化/NZ→ND 写回 L2/GM，完成后清零 <strong>Unit Flag (CLR)</strong> 自动放行下一块累加。' },
+    { title: '⑤ K-loop WAR', sync: 'set_flag(M→MTE1, E2)', desc: '<strong>TMatmul 步骤 ⑤（K 维循环 WAR 复用）</strong>：<code>Cube</code> 消费完 <code>L0A/L0B</code> 后发 <code>set_flag(M→MTE1, E2)</code>，<code>MTE1</code> 立刻预取下一 K 切片与当前写出重叠。' }
+  ],
+  attention: [
+    { title: '① AIC 算 Q@Kᵀ', sync: '⚠ AIV SU 整核停顿', desc: '<strong>FlashAttention 步骤 ①（AIC 算 Q@Kᵀ · AIV 整核阻塞）</strong>：AIC 执行 <code>Q @ Kᵀ → L0C(S)</code>；同时 AIV 执行 <code>wait_flag_dev(0)</code> 等待跨核信号，<strong>整个 AIV Scalar SU 冻结</strong>（MTE2/V/MTE3 全停顿！）。' },
+    { title: '② FixPipe→GM FIFO', sync: 'L2G2L 绕道显存', desc: '<strong>FlashAttention 步骤 ②（L2G2L 强制绕道 GM）</strong>：由于 A3 <strong>无片上 L0C→UB 直通</strong>，AIC 必须经 FixPipe 将中间注意力分数 <code>S = QKᵀ</code> 写回 <code>GM RingFIFO</code>。' },
+    { title: '③ FFTS+ 广播唤醒', sync: 'ffts_cross_core mode2', desc: '<strong>FlashAttention 步骤 ③（FFTS+ C→V 硬件广播）</strong>：AIC 发 <code>ffts_cross_core_sync(mode2, ID=0)</code> 广播信号同时唤醒 <code>AIV0 + AIV1</code>，AIV SU 解冻恢复发射。' },
+    { title: '④ AIV Softmax→GM', sync: 'E0 + barrier(V) + MTE3', desc: '<strong>FlashAttention 步骤 ④（拉回 UB 算 Softmax 再写 GM）</strong>：AIV 用 <code>MTE2</code> 从 <code>GM FIFO</code> 拉入 <code>S→UB</code>，UB-to-UB 算 <code>P = Softmax(S)</code>（插 <code>pipe_barrier(V)</code>），再用 <code>MTE3</code> 把 <code>P</code> 写回 <code>GM FIFO</code>。' },
+    { title: '⑤ FFTS+ V→C & P@V', sync: '2× GM 往返完成', desc: '<strong>FlashAttention 步骤 ⑤（再次经 GM 回流算 P@V）</strong>：AIV 发 <code>FFTS+ (ID=1)</code> 归约唤醒 AIC，AIC <code>MTE2</code> 从 <code>GM FIFO</code> 重新拉取 <code>P → L1 → L0A</code> 执行 <code>P @ V</code>（整轮经历 <strong>2 次 GM 往返</strong>）。' }
+  ]
+};
+
 const A3_BOXES = [
-  { id: 'gm', x: 18, y: 50, w: 62, h: 452, desc: '<strong>Global Memory（HBM / DDR）</strong>：全芯片所有 AI Core 共享的外部高带宽显存。在 A2/A3 上，AIC 与 AIV 没有片上直通路径，跨核 CV Mix 通信也必须经 GM RingFIFO（<code>initialize_l2g2l_pipe</code>）中转。' },
+  { id: 'gm', x: 18, y: 50, w: 62, h: 452, desc: '<strong>Global Memory（HBM / DDR）</strong>：全芯片所有 AI Core 共享的外部高带宽显存。在 A2/A3 上，AIC 与 AIV 没有片上直通路径，FlashAttention 等跨核 CV Mix 算子必须经 GM RingFIFO（<code>L2G2L</code>）往返中转。' },
   { id: 'l2', x: 94, y: 50, w: 58, h: 452, desc: '<strong>L2 Cache（片上共享二级缓存）</strong>：位于 GM 与所有 AIC/AIV 核之间，缓存高频访问的权重、输入张量以及 L2G2L 跨核 RingFIFO 槽位，显著降低 HBM 带宽压力。' },
   { id: 'l1', x: 286, y: 88, w: 94, h: 96, desc: '<strong>L1 Buffer（512 KB · <code>loc=mat</code> · <code>__cbuf__</code>）</strong>：AIC 一级片上矩阵缓存，32B 对齐，推荐 FRACTAL_NZ 排布。MTE2 从 L2/GM 搬入（支持 ND→NZ），同时支持 FixPipe 将 L0C 写回 L1（<code>TMovCcToCb</code>）。' },
   { id: 'l0a', x: 462, y: 68, w: 104, h: 32, desc: '<strong>L0A Buffer（64 KB · <code>loc=left</code> · <code>__ca__</code>）</strong>：Cube 左矩阵输入缓存，512B 对齐，ZZ 分形。在 A2/A3 上既可经 <code>MTE1</code> 从 L1 搬入，也保留了 <code>MTE2</code> 从 L2/GM 直连通路。' },
@@ -165,7 +253,7 @@ const A3_BOXES = [
   { id: 'cube', x: 598, y: 72, w: 76, h: 110, desc: '<strong>Cube 计算阵列（<code>PIPE_M</code>）</strong>：16×16×16 脉动矩阵乘单元，支持 FP16 / BF16 / INT8 / FP32 乘加（A2/A3 不支持 FP8/FP4 与 OCP MX），单周期完成数千次 MAC 并累加到 L0C。' },
   { id: 'l0c', x: 706, y: 82, w: 108, h: 76, desc: '<strong>L0C Buffer（128 KB · <code>loc=acc</code> · <code>__cc__</code>）</strong>：64B 对齐，存放 FP32/INT32 高精度矩阵乘累加结果。经 <code>FixPipe</code> 融合量化/ReLU/NZ→ND 写回 L1 或 L2/GM；<strong>A2/A3 无 L0C→UB 直通</strong>。' },
   { id: 'aic_scalar', x: 402, y: 230, w: 86, h: 52, desc: '<strong>AIC Scalar 调度单元（<code>PIPE_S</code>）</strong>：从 ICache 取指、经 DCache 读写标量数据，独立负责循环控制、地址计算，并向 <code>Cube / FixPipe / MTE1 / MTE2</code> 四条硬件指令序列异步发射指令。' },
-  { id: 'ub', x: 286, y: 342, w: 276, h: 56, desc: '<strong>Unified Buffer（UB · 192 KB · <code>loc=vec</code> · <code>__ubuf__</code>）</strong>：AIV 向量核片上 SRAM，由 <strong>16 Bank Group × 3 Bank × 4KB</strong> 组成，32B 对齐。所有向量输入、中间值与输出都驻留在 UB 中。' },
+  { id: 'ub', x: 286, y: 342, w: 276, h: 56, desc: '<strong>Unified Buffer（UB · 192 KB · <code>loc=vec</code> · <code>__ubuf__</code>）</strong>：AIV 向量核片上 SRAM，由 <strong>16 Bank Group × 3 Bank × 4KB</strong> 组成，32B 对齐。Softmax 等向量算子的所有输入、中间结果与输出都必须驻留 UB。' },
   { id: 'vec', x: 628, y: 342, w: 256, h: 56, desc: '<strong>AIV Vector 单元（<code>PIPE_V</code> · UB-to-UB SIMD）</strong>：A2/A3 <strong>没有向量寄存器文件</strong>，每条向量指令（256B/repeat，64-lane mask）直接从 UB 读源操作数并将结果写回 UB，同管道写后读需 <code>pipe_barrier(PIPE_V)</code>。' },
   { id: 'aiv_scalar', x: 402, y: 424, w: 86, h: 52, desc: '<strong>AIV Scalar 调度单元（<code>PIPE_S</code>）</strong>：与 AIC 完全独立的标量核（1 AIC 配 2 个 AIV），向 <code>Vector / MTE2 / MTE3</code> 三条指令序列发射指令；跨核同步时 <code>wait_flag_dev</code> 会阻塞整个 SU。' },
   { id: 'ffts', x: 748, y: 454, w: 136, h: 28, desc: '<strong>FFTS+ 跨核同步（A2/A3 <code>mode2</code>）</strong>：AIC 用 <code>ffts_cross_core_sync</code> 一次广播同时唤醒 AIV0 + AIV1（需先设 <code>set_ffts_base_addr</code>）；AIV 执行 <code>wait_flag_dev</code> 时<strong>整核 SU 停顿</strong>（MTE2/V/MTE3 全暂停）。' }
@@ -174,30 +262,77 @@ const A3_BOXES = [
 function drawAscendA3(ctx, t) {
   const th = T();
   drawGridBg(ctx, ARCH_W, A3_H);
-  const p = (t % 5.2) / 5.2;
+  const p = (t % OP_CYCLE_SEC) / OP_CYCLE_SEC;
+  const stepIdx = Math.min(4, Math.floor(p * 5));
+  const u = (p * 5) - stepIdx;
 
-  txt(ctx, 'SIM A1 · Ascend A2 / A3 硬件架构 — 1 AIC : 2 AIV 分离部署', 18, 23, th.blueText, 12.2, 'left', '800', true);
+  const modeTitle = {
+    softmax: 'SIM A1 · Ascend A2/A3 — Softmax 向量执行与 EventID / Barrier 同步',
+    tmatmul: 'SIM A1 · Ascend A2/A3 — TMatmul 矩阵乘与 EventID / Unit Flag 同步',
+    attention: 'SIM A1 · Ascend A2/A3 — FlashAttention (L2G2L + FFTS+ 整核停顿)'
+  }[a3Mode];
+  txt(ctx, modeTitle, 18, 23, th.blueText, 11.8, 'left', '800', true);
   drawLegend(ctx, ARCH_W - 18, 23, [
     { kind: 'line', color: th.blue, label: '数据流' },
-    { kind: 'line', color: th.rose, dashed: true, label: '指令发射' },
-    { kind: 'box', color: th.amber, fill: th.amberFill, label: '搬运单元' },
-    { kind: 'box', color: th.blue, fill: th.blueFill, label: '存储' },
-    { kind: 'box', color: th.green, fill: th.greenFill, label: '计算' }
+    { kind: 'line', color: th.rose, dashed: true, label: '指令/阻塞' },
+    { kind: 'box', color: th.amber, fill: th.amberFill, label: '同步/搬运' },
+    { kind: 'box', color: th.green, fill: th.greenFill, label: '运行中' }
   ]);
 
-  const dimAIC = a3Mode === 'vec';
-  const dimAIV = a3Mode === 'cube';
+  const dimAIC = a3Mode === 'softmax';
+  const dimAIV = a3Mode === 'tmatmul';
+
+  // Derive live queue states per mode & step
+  const qAic = { cube: ['idle', ''], fix: ['idle', ''], mte1: ['idle', ''], mte2: ['idle', ''] };
+  const qAiv = { vec: ['idle', ''], mte2: ['idle', ''], mte3: ['idle', ''] };
+  let fftsActive = false;
+
+  if (a3Mode === 'softmax') {
+    if (stepIdx === 0) { qAiv.mte2 = ['run', 'RUN']; qAiv.vec = ['wait', 'WAIT E0']; }
+    else if (stepIdx === 1) { qAiv.vec = ['run', 'BAR(V)']; }
+    else if (stepIdx === 2) { qAiv.vec = ['run', 'RUN→E1']; qAiv.mte3 = ['wait', 'WAIT E1']; }
+    else if (stepIdx === 3) { qAiv.mte3 = ['run', 'RUN']; }
+    else { qAiv.mte3 = ['sync', 'SET E2']; qAiv.mte2 = ['wait', 'WAR E2✓']; }
+  } else if (a3Mode === 'tmatmul') {
+    if (stepIdx === 0) { qAic.mte2 = ['run', 'RUN']; qAic.mte1 = ['wait', 'WAIT E0']; }
+    else if (stepIdx === 1) { qAic.mte1 = ['run', 'RUN']; qAic.cube = ['wait', 'WAIT E1']; }
+    else if (stepIdx === 2) { qAic.cube = ['run', 'UFlag↑']; qAic.fix = ['wait', 'WAIT UF']; }
+    else if (stepIdx === 3) { qAic.fix = ['run', 'RUN→CLR']; }
+    else { qAic.cube = ['sync', 'SET E2']; qAic.mte1 = ['run', 'WAR E2✓']; }
+  } else {
+    // FlashAttention
+    if (stepIdx === 0) {
+      qAic.cube = ['run', 'Q@Kᵀ'];
+      qAiv.vec = ['stall', 'SU 冻结!']; qAiv.mte2 = ['stall', 'SU 冻结!']; qAiv.mte3 = ['stall', 'SU 冻结!'];
+    } else if (stepIdx === 1) {
+      qAic.fix = ['run', '→GM FIFO'];
+      qAiv.vec = ['stall', 'WAIT ID0']; qAiv.mte2 = ['stall', 'WAIT ID0']; qAiv.mte3 = ['stall', 'WAIT ID0'];
+    } else if (stepIdx === 2) {
+      fftsActive = true;
+      qAic.fix = ['sync', 'FFTS+→'];
+      qAiv.mte2 = ['wait', '唤醒 ✓'];
+    } else if (stepIdx === 3) {
+      qAic.mte2 = ['stall', 'WAIT ID1'];
+      qAiv.mte2 = ['run', 'S←GM']; qAiv.vec = ['run', 'Softmax']; qAiv.mte3 = ['run', 'P→GM'];
+    } else {
+      fftsActive = true;
+      qAic.mte2 = ['run', 'P←GM']; qAic.cube = ['run', 'P@V'];
+      qAiv.mte3 = ['sync', 'FFTS+↑'];
+    }
+  }
 
   // ---- GM & L2 Cache ----
   const selGM = a3Sel === 'gm';
   rrect(ctx, 18, 50, 62, 452, 10, selGM ? th.blueFill : th.panel, th.blue, selGM ? 2.4 : 1.6);
-  txt(ctx, 'Global', 49, 250, th.blueText, 11.2, 'center', '800');
-  txt(ctx, 'Memory', 49, 267, th.blueText, 11.2, 'center', '800');
-  txt(ctx, 'HBM', 49, 286, th.muted, 9.5, 'center', '700', true);
-  if (a3Mode === 'cvmix') {
-    rrect(ctx, 23, 306, 52, 42, 6, th.amberFill, th.amber, 1.5);
-    txt(ctx, 'L2G2L', 49, 321, th.amberText, 9.2, 'center', '800', true);
-    txt(ctx, 'FIFO', 49, 336, th.amberText, 9.2, 'center', '800', true);
+  txt(ctx, 'Global', 49, 240, th.blueText, 11.2, 'center', '800');
+  txt(ctx, 'Memory', 49, 257, th.blueText, 11.2, 'center', '800');
+  txt(ctx, 'HBM', 49, 276, th.muted, 9.5, 'center', '700', true);
+  if (a3Mode === 'attention') {
+    const fifoHot = stepIdx === 1 || stepIdx === 3 || stepIdx === 4;
+    rrect(ctx, 22, 296, 54, 48, 6, fifoHot ? th.roseFill : th.amberFill, fifoHot ? th.rose : th.amber, fifoHot ? 1.9 : 1.4);
+    txt(ctx, 'L2G2L', 49, 311, fifoHot ? th.roseText : th.amberText, 9.0, 'center', '800', true);
+    txt(ctx, 'GM FIFO', 49, 325, fifoHot ? th.roseText : th.amberText, 8.2, 'center', '800', true);
+    txt(ctx, stepIdx >= 3 ? 'S / P' : 'S=QKᵀ', 49, 337, th.muted, 7.6, 'center', '700', true);
   }
 
   const selL2 = a3Sel === 'l2';
@@ -205,7 +340,6 @@ function drawAscendA3(ctx, t) {
   txt(ctx, 'L2', 123, 256, th.blueText, 11.5, 'center', '800');
   txt(ctx, 'Cache', 123, 273, th.blueText, 11, 'center', '800');
 
-  // GM <-> L2 arrows
   drawArrow(ctx, 80, 148, 94, 148, th.blue, 1.6);
   drawArrow(ctx, 94, 162, 80, 162, th.blue, 1.6);
   drawArrow(ctx, 80, 366, 94, 366, th.blue, 1.6);
@@ -213,20 +347,16 @@ function drawAscendA3(ctx, t) {
 
   // ---- AIC CONTAINER ----
   ctx.save();
-  if (dimAIC) ctx.globalAlpha = 0.34;
+  if (dimAIC) ctx.globalAlpha = 0.28;
   rrect(ctx, 174, 50, 728, 256, 12, th.panel, th.panelBorder, 1.5);
   txt(ctx, 'AIC · Cube Core (×1)', 188, 63, th.violetText, 10.6, 'left', '800', true);
   txt(ctx, '无 FP8/FP4 · 8 EventID · 支持 Unit Flag', 888, 63, th.muted, 9.2, 'right', '700', true);
 
-  // AIC wires (data)
-  // L2 -> L0A direct MTE2 (A2/A3 retains this)
-  drawOrthoPath(ctx, [{ x: 152, y: 78 }, { x: 462, y: 78 }], th.blue, 1.5);
+  drawOrthoPath(ctx, [{ x: 152, y: 78 }, { x: 462, y: 78 }], th.blue, 1.4);
   drawUnitBadge(ctx, 232, 78, 'MTE2', th.amberText, th.amberFill, 42, 16);
-  // L2 -> L1 MTE2
   drawOrthoPath(ctx, [{ x: 152, y: 132 }, { x: 286, y: 132 }], th.blue, 1.8);
   drawUnitBadge(ctx, 232, 132, 'MTE2', th.amberText, th.amberFill, 42, 16);
 
-  // L1 -> L0A / L0B / BT (MTE1) & FP (FixPipe)
   drawOrthoPath(ctx, [{ x: 380, y: 94 }, { x: 462, y: 94 }], th.violet, 1.6);
   drawUnitBadge(ctx, 422, 94, 'MTE1', th.amberText, th.amberFill, 42, 15);
   drawOrthoPath(ctx, [{ x: 380, y: 121 }, { x: 462, y: 121 }], th.violet, 1.6);
@@ -236,13 +366,11 @@ function drawAscendA3(ctx, t) {
   drawOrthoPath(ctx, [{ x: 380, y: 182 }, { x: 462, y: 182 }], th.green, 1.5);
   drawUnitBadge(ctx, 422, 182, 'FixPipe', th.amberText, th.amberFill, 46, 15);
 
-  // L0A / L0B / BT -> Cube -> L0C
   drawArrow(ctx, 566, 86, 598, 86, th.violet, 1.7);
   drawArrow(ctx, 566, 121, 598, 121, th.violet, 1.7);
   drawArrow(ctx, 566, 153, 598, 153, th.violet, 1.5);
   drawArrow(ctx, 674, 120, 706, 120, th.green, 2.0);
 
-  // L0C -> FixPipe -> L1 & L2/GM (plus FP quant input)
   drawOrthoPath(ctx, [{ x: 760, y: 158 }, { x: 760, y: 204 }, { x: 152, y: 204 }], th.green, 1.8);
   drawOrthoPath(ctx, [{ x: 333, y: 204 }, { x: 333, y: 184 }], th.green, 1.6);
   drawOrthoPath(ctx, [{ x: 514, y: 194 }, { x: 514, y: 204 }], th.green, 1.4, false, false);
@@ -250,7 +378,6 @@ function drawAscendA3(ctx, t) {
   txt(ctx, 'L0C→L1', 358, 195, th.greenText, 8.5, 'left', '700', true);
   txt(ctx, 'L0C→L2/GM', 222, 195, th.greenText, 8.5, 'center', '700', true);
 
-  // AIC Storage & Compute boxes
   const box = (id, x, y, w, h, title, sub, col, fill, r = 8) => {
     const sel = a3Sel === id;
     rrect(ctx, x, y, w, h, r, sel ? fill : th.panel2, col, sel ? 2.4 : 1.5);
@@ -267,53 +394,44 @@ function drawAscendA3(ctx, t) {
   box('l0b', 462, 106, 104, 30, 'L0B (64KB)', 'loc=right · ZN', th.blue, th.blueFill, 6);
   box('bt', 462, 142, 104, 23, 'BT Buffer · 1KB', null, th.blue, th.blueFill, 5);
   box('fp', 462, 171, 104, 23, 'FP Buffer · 2KB', null, th.blue, th.blueFill, 5);
-  box('cube', 598, 72, 76, 110, 'Cube', 'PIPE_M\n16×16', th.green, th.greenFill);
-  // fix multi-line inside Cube
-  rrect(ctx, 598, 72, 76, 110, 8, a3Sel === 'cube' ? th.greenFill : th.panel2, th.green, a3Sel === 'cube' ? 2.4 : 1.6);
-  txt(ctx, 'Cube', 636, 106, th.greenText, 12, 'center', '800');
-  txt(ctx, '16×16×16', 636, 126, th.ink2, 9.2, 'center', '700', true);
-  txt(ctx, 'PIPE_M', 636, 144, th.muted, 8.8, 'center', '700', true);
+
+  const cubeHot = qAic.cube[0] === 'run';
+  rrect(ctx, 598, 72, 76, 110, 8, a3Sel === 'cube' || cubeHot ? th.greenFill : th.panel2, th.green, a3Sel === 'cube' || cubeHot ? 2.4 : 1.6);
+  txt(ctx, 'Cube', 636, 104, th.greenText, 12, 'center', '800');
+  txt(ctx, '16×16×16', 636, 124, th.ink2, 9.2, 'center', '700', true);
+  txt(ctx, 'PIPE_M', 636, 142, th.muted, 8.8, 'center', '700', true);
 
   rrect(ctx, 706, 82, 108, 76, 8, a3Sel === 'l0c' ? th.blueFill : th.panel2, th.blue, a3Sel === 'l0c' ? 2.4 : 1.6);
   txt(ctx, 'L0C Buffer', 760, 104, th.blueText, 10.6, 'center', '800');
   txt(ctx, '128 KB · acc', 760, 122, th.ink2, 9.2, 'center', '700', true);
   txt(ctx, 'FP32 / INT32', 760, 139, th.muted, 8.6, 'center', '600', true);
 
-  // AIC Control Plane: DCache/ICache -> Scalar -> Diamond -> 4 Queues
+  // AIC Control Plane
   drawOrthoPath(ctx, [{ x: 152, y: 238 }, { x: 286, y: 238 }], th.blue, 1.3);
   drawOrthoPath(ctx, [{ x: 152, y: 274 }, { x: 286, y: 274 }], th.rose, 1.3, true);
   rrect(ctx, 286, 224, 76, 28, 6, th.blueFill, th.blue, 1.2);
   txt(ctx, 'DCache', 324, 238, th.blueText, 9.6, 'center', '700', true);
   rrect(ctx, 286, 260, 76, 28, 6, th.blueFill, th.blue, 1.2);
   txt(ctx, 'ICache', 324, 274, th.blueText, 9.6, 'center', '700', true);
-
   drawArrow(ctx, 362, 240, 402, 246, th.blue, 1.4);
   drawArrow(ctx, 362, 272, 402, 266, th.rose, 1.4, true);
 
   rrect(ctx, 402, 230, 86, 52, 8, a3Sel === 'aic_scalar' ? th.greenFill : th.panel2, th.green, a3Sel === 'aic_scalar' ? 2.4 : 1.6);
   txt(ctx, 'Scalar', 445, 248, th.greenText, 11.2, 'center', '800');
   txt(ctx, 'SU · PIPE_S', 445, 266, th.muted, 8.8, 'center', '700', true);
-
   drawArrow(ctx, 488, 256, 502, 256, th.rose, 1.6, true);
   drawDiamond(ctx, 536, 256, 34, 21, th.amberFill, th.amber, '指令序列', th.amberText);
 
-  // Dashed dispatch from diamond to 4 queues
   drawOrthoPath(ctx, [{ x: 570, y: 256 }, { x: 584, y: 256 }, { x: 584, y: 238 }, { x: 598, y: 238 }], th.rose, 1.4, true);
   drawOrthoPath(ctx, [{ x: 584, y: 256 }, { x: 584, y: 274 }, { x: 598, y: 274 }], th.rose, 1.4, true);
 
-  const qBoxesAIC = [
-    { x: 598, y: 224, lbl: 'Cube 指令序列' },
-    { x: 748, y: 224, lbl: 'FixPipe 指令序列' },
-    { x: 598, y: 260, lbl: 'MTE1 指令序列' },
-    { x: 748, y: 260, lbl: 'MTE2 指令序列' }
-  ];
-  qBoxesAIC.forEach(q => {
-    rrect(ctx, q.x, q.y, 136, 28, 6, th.panel2, th.panelBorder, 1.2);
-    txt(ctx, q.lbl, q.x + 68, q.y + 14.5, th.ink2, 9.6, 'center', '700');
-  });
+  drawQueueBox(ctx, 598, 224, 136, 28, 'Cube 队列', qAic.cube[0], qAic.cube[1]);
+  drawQueueBox(ctx, 748, 224, 136, 28, 'FixPipe 队列', qAic.fix[0], qAic.fix[1]);
+  drawQueueBox(ctx, 598, 260, 136, 28, 'MTE1 队列', qAic.mte1[0], qAic.mte1[1]);
+  drawQueueBox(ctx, 748, 260, 136, 28, 'MTE2 队列', qAic.mte2[0], qAic.mte2[1]);
   ctx.restore();
 
-  // ---- AIC / AIV HARDWARE BOUNDARY (NO DIRECT PATH ON A2/A3!) ----
+  // ---- AIC / AIV HARDWARE BOUNDARY ----
   ctx.save();
   ctx.strokeStyle = th.rose;
   ctx.lineWidth = 1.4;
@@ -329,29 +447,27 @@ function drawAscendA3(ctx, t) {
 
   // ---- AIV CONTAINER ----
   ctx.save();
-  if (dimAIV) ctx.globalAlpha = 0.34;
-  rrect(ctx, 174, 328, 728, 174, 12, th.panel, th.panelBorder, 1.5);
-  txt(ctx, 'AIV · Vector Core (×2: AIV0 & AIV1)', 188, 340, th.tealText, 10.6, 'left', '800', true);
-  txt(ctx, 'UB-to-UB SIMD · 无 VReg · 0 BufID', 888, 340, th.muted, 9.2, 'right', '700', true);
+  if (dimAIV) ctx.globalAlpha = 0.28;
+  const aivFrozen = a3Mode === 'attention' && (stepIdx === 0 || stepIdx === 1);
+  rrect(ctx, 174, 328, 728, 174, 12, th.panel, aivFrozen ? th.rose : th.panelBorder, aivFrozen ? 2.0 : 1.5);
+  txt(ctx, 'AIV · Vector Core (×2: AIV0 & AIV1)', 188, 340, aivFrozen ? th.roseText : th.tealText, 10.6, 'left', '800', true);
+  txt(ctx, aivFrozen ? '⚠ wait_flag_dev 阻塞整个 Scalar SU（全部队列冻结）' : 'UB-to-UB SIMD · 无 VReg · 0 BufID', 888, 340, aivFrozen ? th.roseText : th.muted, 9.2, 'right', '700', true);
 
-  // L2 -> UB (MTE2) and UB -> L2 (MTE3)
   drawOrthoPath(ctx, [{ x: 152, y: 360 }, { x: 286, y: 360 }], th.blue, 1.8);
   drawUnitBadge(ctx, 224, 360, 'MTE2', th.amberText, th.amberFill, 42, 16);
   drawOrthoPath(ctx, [{ x: 286, y: 386 }, { x: 152, y: 386 }], th.green, 1.8);
   drawUnitBadge(ctx, 224, 386, 'MTE3', th.amberText, th.amberFill, 42, 16);
 
-  // UB box
   rrect(ctx, 286, 348, 276, 52, 8, a3Sel === 'ub' ? th.blueFill : th.panel2, th.blue, a3Sel === 'ub' ? 2.4 : 1.6);
   txt(ctx, 'Unified Buffer (UB) · 192 KB', 424, 365, th.blueText, 10.8, 'center', '800');
   txt(ctx, '16 Bank Group × 3 × 4KB · 32B 对齐 · loc=vec', 424, 384, th.muted, 8.8, 'center', '700', true);
 
-  // UB <-> Vector bidirectional
   drawArrow(ctx, 562, 363, 628, 363, th.teal, 1.8);
   drawArrow(ctx, 628, 383, 562, 383, th.teal, 1.8);
   txt(ctx, 'UB↔V', 595, 373, th.tealText, 8.6, 'center', '800', true);
 
-  // Vector Unit box
-  rrect(ctx, 628, 348, 256, 52, 8, a3Sel === 'vec' ? th.greenFill : th.panel2, th.green, a3Sel === 'vec' ? 2.4 : 1.6);
+  const vecHot = qAiv.vec[0] === 'run';
+  rrect(ctx, 628, 348, 256, 52, 8, a3Sel === 'vec' || vecHot ? th.greenFill : th.panel2, th.green, a3Sel === 'vec' || vecHot ? 2.4 : 1.6);
   txt(ctx, 'Vector Unit (PIPE_V)', 756, 365, th.greenText, 11, 'center', '800');
   txt(ctx, 'UB-to-UB SIMD · 256B/repeat · 64-lane', 756, 384, th.muted, 8.8, 'center', '700', true);
 
@@ -362,13 +478,12 @@ function drawAscendA3(ctx, t) {
   txt(ctx, 'DCache', 324, 432, th.blueText, 9.6, 'center', '700', true);
   rrect(ctx, 286, 454, 76, 28, 6, th.blueFill, th.blue, 1.2);
   txt(ctx, 'ICache', 324, 468, th.blueText, 9.6, 'center', '700', true);
-
   drawArrow(ctx, 362, 434, 402, 440, th.blue, 1.4);
   drawArrow(ctx, 362, 466, 402, 460, th.rose, 1.4, true);
 
-  rrect(ctx, 402, 424, 86, 52, 8, a3Sel === 'aiv_scalar' ? th.greenFill : th.panel2, th.green, a3Sel === 'aiv_scalar' ? 2.4 : 1.6);
-  txt(ctx, 'Scalar', 445, 442, th.greenText, 11.2, 'center', '800');
-  txt(ctx, 'SU · PIPE_S', 445, 460, th.muted, 8.8, 'center', '700', true);
+  rrect(ctx, 402, 424, 86, 52, 8, aivFrozen ? th.roseFill : (a3Sel === 'aiv_scalar' ? th.greenFill : th.panel2), aivFrozen ? th.rose : th.green, aivFrozen || a3Sel === 'aiv_scalar' ? 2.4 : 1.6);
+  txt(ctx, aivFrozen ? 'SU 阻塞!' : 'Scalar', 445, 442, aivFrozen ? th.roseText : th.greenText, 10.8, 'center', '800');
+  txt(ctx, aivFrozen ? 'wait_flag_dev' : 'SU · PIPE_S', 445, 460, aivFrozen ? th.roseText : th.muted, 8.4, 'center', '700', true);
 
   drawArrow(ctx, 488, 450, 502, 450, th.rose, 1.6, true);
   drawDiamond(ctx, 536, 450, 34, 21, th.amberFill, th.amber, '指令序列', th.amberText);
@@ -376,72 +491,127 @@ function drawAscendA3(ctx, t) {
   drawOrthoPath(ctx, [{ x: 570, y: 450 }, { x: 584, y: 450 }, { x: 584, y: 432 }, { x: 598, y: 432 }], th.rose, 1.4, true);
   drawOrthoPath(ctx, [{ x: 584, y: 450 }, { x: 584, y: 468 }, { x: 598, y: 468 }], th.rose, 1.4, true);
 
-  [
-    { x: 598, y: 418, lbl: 'Vector 指令序列' },
-    { x: 748, y: 418, lbl: 'MTE2 指令序列' },
-    { x: 598, y: 454, lbl: 'MTE3 指令序列' }
-  ].forEach(q => {
-    rrect(ctx, q.x, q.y, 136, 28, 6, th.panel2, th.panelBorder, 1.2);
-    txt(ctx, q.lbl, q.x + 68, q.y + 14.5, th.ink2, 9.6, 'center', '700');
-  });
+  drawQueueBox(ctx, 598, 418, 136, 28, 'Vector', qAiv.vec[0], qAiv.vec[1]);
+  drawQueueBox(ctx, 748, 418, 136, 28, 'MTE2', qAiv.mte2[0], qAiv.mte2[1]);
+  drawQueueBox(ctx, 598, 454, 136, 28, 'MTE3', qAiv.mte3[0], qAiv.mte3[1]);
 
-  // FFTS+ Sync Box
   const selFFTS = a3Sel === 'ffts';
-  rrect(ctx, 748, 454, 136, 28, 6, selFFTS || a3Mode === 'cvmix' ? th.amberFill : th.panel2, th.amber, selFFTS || a3Mode === 'cvmix' ? 2 : 1.3);
-  txt(ctx, 'FFTS+ 跨核同步', 816, 468.5, th.amberText, 9.5, 'center', '800');
+  rrect(ctx, 748, 454, 136, 28, 6, selFFTS || fftsActive ? th.amberFill : th.panel2, th.amber, selFFTS || fftsActive ? 2.2 : 1.3);
+  txt(ctx, fftsActive ? '★ FFTS+ 触发!' : 'FFTS+ 跨核同步', 816, 468.5, th.amberText, 9.3, 'center', '800');
   ctx.restore();
 
-  // ---- LIVE ANIMATIONS PER MODE ----
-  if (a3Mode === 'vec') {
-    // Scalar instruction issue pulse + Data flow
-    drawPathPacket(ctx, [{ x: 445, y: 450 }, { x: 536, y: 450 }, { x: 584, y: 432 }, { x: 666, y: 432 }], (p * 3) % 1, th.rose, 'Issue', { radius: 3.8 });
-    if (p < 0.34) {
-      drawPathPacket(ctx, [{ x: 49, y: 360 }, { x: 123, y: 360 }, { x: 286, y: 360 }], p / 0.34, th.blue, 'MTE2 TLOAD');
-    } else if (p < 0.68) {
-      drawPathPacket(ctx, [{ x: 562, y: 363 }, { x: 628, y: 363 }, { x: 740, y: 373 }, { x: 628, y: 383 }, { x: 562, y: 383 }], (p - 0.34) / 0.34, th.teal, 'PIPE_V (UB↔UB)');
+  // ---- LIVE OPERATOR PACKETS & SYNC CALLOUTS ----
+  if (a3Mode === 'softmax') {
+    drawPathPacket(ctx, [{ x: 445, y: 450 }, { x: 536, y: 450 }, { x: 584, y: 432 }, { x: 666, y: 432 }], (p * 5) % 1, th.rose, null, { radius: 3.4 });
+    if (stepIdx === 0) {
+      drawPathPacket(ctx, [{ x: 49, y: 360 }, { x: 123, y: 360 }, { x: 286, y: 360 }], u, th.blue, 'tload X → UB');
+      if (u > 0.6) drawSyncCallout(ctx, 424, 340, 'set_flag(MTE2→V, E0)', th.amberText, th.amberFill, 142, 19);
+    } else if (stepIdx === 1) {
+      drawPathPacket(ctx, [{ x: 562, y: 363 }, { x: 628, y: 363 }, { x: 750, y: 373 }, { x: 628, y: 383 }, { x: 562, y: 383 }], u, th.teal, 'trowmax / tsub');
+      drawSyncCallout(ctx, 595, 405, 'pipe_barrier(PIPE_V)', th.roseText, th.roseFill, 132, 19);
+    } else if (stepIdx === 2) {
+      drawPathPacket(ctx, [{ x: 562, y: 363 }, { x: 628, y: 363 }, { x: 750, y: 373 }, { x: 628, y: 383 }, { x: 562, y: 383 }], (u * 2) % 1, th.teal, u < 0.5 ? 'texp → UB' : 'trowsum/div → UB');
+      drawSyncCallout(ctx, 595, 405, u < 0.72 ? 'pipe_barrier(PIPE_V) ×2' : 'set_flag(V→MTE3, E1)', u < 0.72 ? th.roseText : th.amberText, u < 0.72 ? th.roseFill : th.amberFill, 146, 19);
+    } else if (stepIdx === 3) {
+      drawPathPacket(ctx, [{ x: 286, y: 386 }, { x: 123, y: 386 }, { x: 49, y: 386 }], u, th.green, 'tstore Y → GM', { labelBelow: true });
     } else {
-      drawPathPacket(ctx, [{ x: 286, y: 386 }, { x: 123, y: 386 }, { x: 49, y: 386 }], (p - 0.68) / 0.32, th.green, 'MTE3 TSTORE', { labelBelow: true });
+      const warPts = [{ x: 666, y: 468 }, { x: 740, y: 468 }, { x: 740, y: 432 }, { x: 748, y: 432 }];
+      drawOrthoPath(ctx, warPts, th.violet, 2.0, true);
+      drawPathPacket(ctx, [{ x: 224, y: 386 }, { x: 224, y: 360 }], u, th.violet, 'WAR: set_flag E2');
+      drawSyncCallout(ctx, 424, 340, 'WAR E2 ✓ 解锁下轮 tload X[k+1]', th.violetText, th.violetFill, 182, 19);
     }
-    drawStageNote(ctx, 'A2/A3 AIV 模式：Scalar 超前发射指令，Vector 直接读写 192KB UB（无 VReg），跨流用 8 EventID 同步', th.blueText);
-  } else if (a3Mode === 'cube') {
-    drawPathPacket(ctx, [{ x: 445, y: 256 }, { x: 536, y: 256 }, { x: 584, y: 238 }, { x: 666, y: 238 }], (p * 4) % 1, th.rose, 'Issue', { radius: 3.8 });
-    if (p < 0.24) {
-      drawPathPacket(ctx, [{ x: 49, y: 132 }, { x: 123, y: 132 }, { x: 286, y: 132 }], p / 0.24, th.blue, 'MTE2→L1');
-    } else if (p < 0.48) {
-      drawPathPacket(ctx, [{ x: 380, y: 94 }, { x: 462, y: 94 }], (p - 0.24) / 0.24, th.violet, 'MTE1→L0A');
-      drawPathPacket(ctx, [{ x: 380, y: 121 }, { x: 462, y: 121 }], (p - 0.24) / 0.24, th.violet, null, { radius: 4 });
-    } else if (p < 0.72) {
-      drawPathPacket(ctx, [{ x: 566, y: 105 }, { x: 636, y: 118 }, { x: 706, y: 120 }], (p - 0.48) / 0.24, th.green, 'PIPE_M→L0C');
+    drawStepBar(ctx, 510, A3_STEPS.softmax, stepIdx, u, th.blue, th.blueFill, th.blueText);
+    drawStageNote(ctx, 'A2/A3 Softmax：无 VReg 导致每步算子均读写 192KB UB + pipe_barrier(V)，跨流与复用依赖 8-EventID (E0/E1/E2)', th.blueText);
+  } else if (a3Mode === 'tmatmul') {
+    drawPathPacket(ctx, [{ x: 445, y: 256 }, { x: 536, y: 256 }, { x: 584, y: 238 }, { x: 666, y: 238 }], (p * 5) % 1, th.rose, null, { radius: 3.4 });
+    if (stepIdx === 0) {
+      drawPathPacket(ctx, [{ x: 49, y: 132 }, { x: 123, y: 132 }, { x: 286, y: 132 }], u, th.blue, 'tload A, B → L1');
+      if (u > 0.6) drawSyncCallout(ctx, 333, 76, 'set_flag(MTE2→MTE1, E0)', th.amberText, th.amberFill, 152, 19);
+    } else if (stepIdx === 1) {
+      drawPathPacket(ctx, [{ x: 380, y: 94 }, { x: 462, y: 94 }], u, th.violet, 'A → L0A (ZZ)');
+      drawPathPacket(ctx, [{ x: 380, y: 121 }, { x: 462, y: 121 }], u, th.violet, null, { radius: 3.8 });
+      drawPathPacket(ctx, [{ x: 380, y: 153 }, { x: 462, y: 153 }], u, th.violet, null, { radius: 3.4 });
+      if (u > 0.6) drawSyncCallout(ctx, 514, 57, 'set_flag(MTE1→M, E1)', th.amberText, th.amberFill, 144, 19);
+    } else if (stepIdx === 2) {
+      drawPathPacket(ctx, [{ x: 566, y: 105 }, { x: 636, y: 118 }, { x: 706, y: 120 }], u, th.green, 'tmatmul.acc → L0C');
+      if (u > 0.5) drawSyncCallout(ctx, 760, 68, '★ Unit Flag: M→FIX (SET)', th.amberText, th.amberFill, 156, 19);
+    } else if (stepIdx === 3) {
+      drawPathPacket(ctx, [{ x: 760, y: 158 }, { x: 760, y: 204 }, { x: 123, y: 204 }, { x: 49, y: 204 }], u, th.green, 'FixPipe(+FP) → GM');
+      if (u > 0.55) drawSyncCallout(ctx, 760, 68, '★ Unit Flag: FIX→M (CLR)', th.greenText, th.greenFill, 156, 19);
     } else {
-      drawPathPacket(ctx, [{ x: 760, y: 158 }, { x: 760, y: 204 }, { x: 123, y: 204 }, { x: 49, y: 204 }], (p - 0.72) / 0.28, th.green, 'FixPipe→GM');
+      drawPathPacket(ctx, [{ x: 598, y: 94 }, { x: 462, y: 94 }], u, th.violet, 'WAR: M→MTE1 (E2)');
+      drawPathPacket(ctx, [{ x: 380, y: 121 }, { x: 462, y: 121 }], u, th.blue, '下轮 K-tile 预取', { labelBelow: true });
     }
-    drawStageNote(ctx, 'A2/A3 AIC 模式：GM → L1(512KB) → L0A/B(64KB) + BT(1KB) → Cube → L0C(128KB) → FixPipe(+FP 2KB) → GM/L1', th.violetText);
+    drawStepBar(ctx, 510, A3_STEPS.tmatmul, stepIdx, u, th.violet, th.violetFill, th.violetText);
+    drawStageNote(ctx, 'A2/A3 TMatmul：MTE2→MTE1→M 用 EventID 串联，Cube↔FixPipe 用 1-bit Unit Flag 硬件握手免反向 WAR EventID', th.violetText);
   } else {
-    // CV Mix L2G2L + FFTS+!
-    if (p < 0.36) {
-      drawPathPacket(ctx, [{ x: 760, y: 158 }, { x: 760, y: 204 }, { x: 123, y: 204 }, { x: 49, y: 204 }, { x: 49, y: 326 }], p / 0.36, th.green, '1. FixPipe→GM FIFO');
-    } else if (p < 0.54) {
-      // FFTS+ signal from AIC to AIV FFTS+ box
-      const sigPts = [{ x: 780, y: 238 }, { x: 892, y: 238 }, { x: 892, y: 468 }, { x: 816, y: 468 }];
-      drawOrthoPath(ctx, sigPts, th.amber, 2.0, true);
-      drawPathPacket(ctx, sigPts, (p - 0.36) / 0.18, th.amber, '2. FFTS+ mode2');
-    } else if (p < 0.80) {
-      drawPathPacket(ctx, [{ x: 49, y: 326 }, { x: 49, y: 360 }, { x: 123, y: 360 }, { x: 286, y: 360 }], (p - 0.54) / 0.26, th.blue, '3. MTE2 GM→UB');
+    // FlashAttention on A3 (L2G2L + FFTS+ whole-core SU stall!)
+    if (stepIdx === 0) {
+      drawPathPacket(ctx, [{ x: 566, y: 105 }, { x: 636, y: 118 }, { x: 706, y: 120 }], u, th.green, '1. Cube: Q@Kᵀ → L0C');
+      drawSyncCallout(ctx, 595, 405, '⚠ AIV wait_flag_dev(0) 整核停顿', th.roseText, th.roseFill, 186, 19);
+    } else if (stepIdx === 1) {
+      drawPathPacket(ctx, [{ x: 760, y: 158 }, { x: 760, y: 204 }, { x: 123, y: 204 }, { x: 49, y: 204 }, { x: 49, y: 315 }], u, th.rose, '2. L2G2L: S→GM FIFO');
+    } else if (stepIdx === 2) {
+      const sigPts = [{ x: 816, y: 252 }, { x: 894, y: 252 }, { x: 894, y: 468 }, { x: 816, y: 468 }];
+      drawOrthoPath(ctx, sigPts, th.amber, 2.2, true);
+      drawPathPacket(ctx, sigPts, u, th.amber, '3. FFTS+ C→V (ID=0)');
+    } else if (stepIdx === 3) {
+      if (u < 0.35) {
+        drawPathPacket(ctx, [{ x: 49, y: 320 }, { x: 49, y: 360 }, { x: 123, y: 360 }, { x: 286, y: 360 }], u / 0.35, th.blue, '4a. MTE2: S←GM FIFO');
+      } else if (u < 0.70) {
+        drawPathPacket(ctx, [{ x: 562, y: 363 }, { x: 750, y: 373 }, { x: 562, y: 383 }], (u - 0.35) / 0.35, th.teal, '4b. Softmax(S)→P');
+        drawSyncCallout(ctx, 595, 405, 'pipe_barrier(PIPE_V)', th.roseText, th.roseFill, 132, 19);
+      } else {
+        drawPathPacket(ctx, [{ x: 286, y: 386 }, { x: 123, y: 386 }, { x: 49, y: 386 }, { x: 49, y: 325 }], (u - 0.70) / 0.30, th.rose, '4c. MTE3: P→GM FIFO', { labelBelow: true });
+      }
     } else {
-      drawPathPacket(ctx, [{ x: 562, y: 363 }, { x: 660, y: 373 }, { x: 562, y: 383 }], (p - 0.80) / 0.20, th.teal, '4. AIV Vector');
+      if (u < 0.36) {
+        const sigUp = [{ x: 816, y: 454 }, { x: 894, y: 454 }, { x: 894, y: 274 }, { x: 816, y: 274 }];
+        drawOrthoPath(ctx, sigUp, th.amber, 2.2, true);
+        drawPathPacket(ctx, sigUp, u / 0.36, th.amber, '5a. FFTS+ V→C (ID=1)');
+      } else if (u < 0.70) {
+        drawPathPacket(ctx, [{ x: 49, y: 315 }, { x: 49, y: 132 }, { x: 123, y: 132 }, { x: 286, y: 132 }], (u - 0.36) / 0.34, th.blue, '5b. MTE2: P←GM FIFO');
+      } else {
+        drawPathPacket(ctx, [{ x: 566, y: 105 }, { x: 636, y: 118 }, { x: 706, y: 120 }], (u - 0.70) / 0.30, th.green, '5c. Cube: P@V → L0C');
+      }
     }
-    drawStageNote(ctx, 'A2/A3 跨核真相（L2G2L）：无 L0C→UB 直通，AIC 必须经 FixPipe 写回 GM RingFIFO，发 FFTS+ 唤醒 AIV 再用 MTE2 拉入 UB', th.amberText);
+    drawStepBar(ctx, 510, A3_STEPS.attention, stepIdx, u, th.amber, th.amberFill, th.amberText);
+    drawStageNote(ctx, 'A2/A3 FlashAttention 瓶颈：无片上直通导致 S、P 均须绕道 GM FIFO（2× HBM 往返），且 FFTS+ 等待冻结整个 AIV SU', th.roseText);
   }
 }
 
 // =========================================================================
-// SIM A2: Ascend A5 Exact Hardware Architecture
+// SIM A2: Ascend A5 Real Operator & Sync Flow (Same 3 Operators!)
 // =========================================================================
-let a5Mode = 'vreg';
+let a5Mode = 'softmax';
 let a5Sel = null;
 
+const A5_STEPS = {
+  softmax: [
+    { title: '① MTE2 tload X', sync: 'get/rls_buf(B0)', desc: '<strong>A5 Softmax 步骤 ①（32-Slot 硬件 BufID）</strong>：<code>MTE2</code> 持有硬件令牌 <code>BufID B0</code> 将 <code>X</code> 搬入 256KB UB 并释放给 Vector，无需手工管理 8-EventID 与 Prime/Drain。' },
+    { title: '② vlds UB→VReg', sync: 'get_buf(V, B0)', desc: '<strong>A5 Softmax 步骤 ②（Load/Store 载入 VReg）</strong>：AIV 通过 <code>vlds</code> 将 UB 中的 Tile 一次性载入 <strong>32×256B 物理 VReg</strong>（<code>V0..V7</code>），脱离 UB 带宽瓶颈。' },
+    { title: '③ VReg 全链融合', sync: '0 次中间 UB 往返 ★', desc: '<strong>A5 Softmax 步骤 ③（寄存器内融合计算）</strong>：<code>rowmax → sub → exp → rowsum → div</code> 全部在 <code>VReg ↔ SIMD ALU</code> 内链式完成，<strong>零中间 UB 写回</strong>，也不再需要 <code>pipe_barrier(PIPE_V)</code>！' },
+    { title: '④ vsts + mem_bar', sync: 'mem_bar(VST_VLD)', desc: '<strong>A5 Softmax 步骤 ④（写回 UB + 轻量保序）</strong>：仅最终结果 <code>Y</code> 经 <code>vsts</code> 写回 UB，并插入 <code>mem_bar(VST_VLD)</code> 保证存储可见性，随后 <code>rls_buf(V, B0)</code> 交给 MTE3。' },
+    { title: '⑤ MTE3 tstore Y', sync: 'rls_buf(B0) 自动WAR', desc: '<strong>A5 Softmax 步骤 ⑤（BufID 自动 WAR 复用）</strong>：<code>MTE3</code> 凭 <code>B0</code> 将 <code>Y</code> 写出至 GM，调用 <code>rls_buf(MTE3, B0)</code> 后硬件自动解除 WAR 依赖，下轮 <code>tload</code> 立即接管。' }
+  ],
+  tmatmul: [
+    { title: '① MTE2→L1 搬入', sync: 'get/rls_buf(B0)', desc: '<strong>A5 TMatmul.mx 步骤 ①（统一经 L2→L1）</strong>：A5 裁剪 <code>GM→L0A/B</code> 旧通路，<code>MTE2</code> 将 FP8/FP4 矩阵与 E8M0 微缩放因子经 <code>L2 → L1 (512KB)</code> 搬入，用 <code>BufID B0</code> 移交 <code>MTE1</code>。' },
+    { title: '② MTE1→L0+Scale', sync: 'rls_buf(MTE1, B1)', desc: '<strong>A5 TMatmul.mx 步骤 ②（喂入 L0A/B + ScaleL/R + BT）</strong>：<code>MTE1</code> 同步搬运 <code>L0A + ScaleL (4KB)</code>、<code>L0B + ScaleR (4KB)</code> 与扩容 4× 的 <code>BT (4KB)</code>，以 <code>BufID B1</code> 唤醒 Cube MX。' },
+    { title: '③ Cube MX 乘加', sync: 'Unit Flag M→FIX (SET)', desc: '<strong>A5 TMatmul.mx 步骤 ③（原生 MXFP8/4 → 256KB L0C）</strong>：<code>Cube MX</code> 原生执行 OCP E8M0 微缩放低比特乘加，累加到翻倍至 <strong>256KB 的 L0C</strong>，完成后置位 <strong>Unit Flag (SET)</strong>。' },
+    { title: '④ FixPipe 写出', sync: 'Unit Flag FIX→M (CLR)', desc: '<strong>A5 TMatmul.mx 步骤 ④（扩容 FP 4KB 随路量化）</strong>：<code>FixPipe</code> 消费 <code>Unit Flag</code> 并融合 <code>FP (4KB ↑2×)</code> 写出结果，完成后清零 <strong>Unit Flag (CLR)</strong>。' },
+    { title: '⑤ BufID 流水重叠', sync: 'rls_buf(B1) 自动WAR', desc: '<strong>A5 TMatmul.mx 步骤 ⑤（零 Prime/Drain 流水重叠）</strong>：32-Slot <code>BufID</code> 自动回收 <code>B1</code> 处理 WAR，下一轮 K-slice 搬运与当前写出无缝并发。' }
+  ],
+  attention: [
+    { title: '① AIC 算 Q@Kᵀ', sync: '★ 仅 V 阻塞·MTE2 并发', desc: '<strong>A5 FlashAttention 步骤 ①（SC 流水线级阻塞 ★）</strong>：AIC 算 <code>Q@Kᵀ → L0C (256KB)</code>；AIV 执行 <code>wait_intra_core(V, sem0)</code> <strong>仅阻塞 Vector 队列</strong>，Scalar SU 与 <code>MTE2</code> 继续并发预取！' },
+    { title: '② L0C→UB 直通', sync: '★ L2L 零 GM 往返', desc: '<strong>A5 FlashAttention 步骤 ②（片上 FixPipe L0C→UB 直通）</strong>：<code>TMovCcToUb</code> 经片上绿色通道将 <code>S = QKᵀ</code> 直接拆分（Dual SplitM/N + NZ→ND）写入 <code>AIV0/AIV1 UB</code>，<strong>完全绕开 GM</strong>！' },
+    { title: '③ SC 信号量唤醒', sync: 'set_intra_block(sem0)', desc: '<strong>A5 FlashAttention 步骤 ③（SC 32 信号量精准触发）</strong>：<code>SC</code> 置位 <code>sem0</code>（0–15 对应 AIV0，16–31 对应 AIV1），毫秒级解锁 AIV <code>Vector</code> 流水线。' },
+    { title: '④ VReg 融合 Softmax', sync: 'vlds→VReg→vsts+mem_bar', desc: '<strong>A5 FlashAttention 步骤 ④（VReg 寄存器内 Online Softmax）</strong>：<code>vlds</code> 将片上直达的 <code>S</code> 载入 <strong>32×256B VReg</strong>，整段 Softmax 零 UB 写回，最终 <code>vsts P → UB</code> + <code>mem_bar(VST_VLD)</code>。' },
+    { title: '⑤ UB→L1 回流 & P@V', sync: '★ ND→NZ + SC sem1', desc: '<strong>A5 FlashAttention 步骤 ⑤（片上 UB→L1 反向直通）</strong>：<code>copy_ubuf_to_cbuf</code> 沿琥珀色片上通道将 <code>P</code>（自动 ND→NZ）直传回 AIC L1，触发 <code>SC sem1</code> 立刻执行 <code>P @ V</code>（全程 <strong>0 次 GM 往返</strong>）！' }
+  ]
+};
+
 const A5_BOXES = [
-  { id: 'gm', x: 18, y: 50, w: 60, h: 486, desc: '<strong>Global Memory（HBM）</strong>：A5 上因新增片上 <code>L0C→UB</code> 与 <code>UB→L1</code> 直通，CV Mix 算子可绕过 GM 完成核间交换（L2L），大幅节省 HBM 带宽与延迟。' },
+  { id: 'gm', x: 18, y: 50, w: 60, h: 486, desc: '<strong>Global Memory（HBM）</strong>：A5 上因新增片上 <code>L0C→UB</code> 与 <code>UB→L1</code> 直通，FlashAttention 等 CV Mix 算子可完全绕过 GM 完成核间交换（L2L），大幅节省 HBM 带宽与延迟。' },
   { id: 'l2', x: 92, y: 50, w: 56, h: 486, desc: '<strong>L2 Cache</strong>：在 A5 上，<code>GM → L0A/L0B</code> 与 <code>L1 → GM</code> 直连已裁剪，Cube 侧访存统一经 <code>L2 → MTE2 → L1</code> 进出。' },
   { id: 'l1', x: 280, y: 86, w: 88, h: 96, desc: '<strong>L1 Buffer（512 KB · <code>loc=mat</code>）</strong>：32B 对齐，FRACTAL_NZ。A5 上<strong>新增 <code>UB → L1</code> 片上直通</strong>（<code>copy_ubuf_to_cbuf</code>）直接接收 AIV0+AIV1 回拼的 NZ 矩阵；同时移除 L1 边界寄存器（不再支持 <code>SetLoadDataBoundary</code>）。' },
   { id: 'l0a', x: 444, y: 71, w: 136, h: 29, desc: '<strong>L0A (64 KB) + ★ ScaleLeft (4 KB)</strong>：A5 新增 4 KB <code>ScaleLeft</code>（<code>loc=scale_left</code>），存放 OCP MXFP8/MXFP4 的 E8M0 微缩放因子，经 <code>MTE1</code>（<code>TExtractToAmx</code>）与 L0A 同步供给 Cube MX。' },
@@ -452,7 +622,7 @@ const A5_BOXES = [
   { id: 'l0c', x: 712, y: 76, w: 108, h: 82, desc: '<strong>L0C Buffer（★ 256 KB · 2× A3 · <code>loc=acc</code>）</strong>：容量翻倍至 256 KB！经 <code>FixPipe</code> 不仅可写回 L1/GM，更可走 <strong>★ 片上 <code>L0C→UB</code> 直通（<code>TMovCcToUb</code>）</strong>，硬件自动完成 Dual SplitM/N 1→2 拆分 + 随路量化 + NZ→ND！' },
   { id: 'sc', x: 458, y: 318, w: 410, h: 24, desc: '<strong>★ SC (System Controller · 32 Semaphores)</strong>：A5 集群级同步控制器（<code>0..15</code> 对应 AIV0，<code>16..31</code> 对应 AIV1）。配合 <code>set_intra_block / wait_intra_core</code> 实现<strong>流水线级阻塞</strong>（仅暂停指定 Pipe，SU 与其他 Pipe 继续并发！）。' },
   { id: 'ub', x: 280, y: 366, w: 172, h: 72, desc: '<strong>Unified Buffer（★ 256 KB · <code>loc=vec</code>）</strong>：容量升至 256 KB，改为 <strong>8 Bank Group × 2 × 16KB</strong>；更可动态复用 <strong>≤128 KB 作为 SIMT DCache（128B Cacheline）</strong>。也是片上 L2L 直通（<code>L0C→UB</code> / <code>UB→L1</code>）的端到端缓存。' },
-  { id: 'vreg', x: 498, y: 366, w: 156, h: 72, desc: '<strong>★ 32×256B VReg + 7 Mask（A5 重大架构革新）</strong>：向量核从 UB-to-UB 跃升为 <strong>Load/Store 寄存器架构</strong>！<code>vlds</code> 从 UB 加载至 <code>V0..V31</code>（每寄存器 8×32B VCG），多步融合运算全在寄存器间完成，彻底避免中间结果写回 UB，边界由 <code>mem_bar(VST_VLD)</code> 保序。' },
+  { id: 'vreg', x: 498, y: 366, w: 156, h: 72, desc: '<strong>★ 32×256B VReg + 7 Mask（A5 重大架构革新）</strong>：向量核从 UB-to-UB 跃升为 <strong>Load/Store 寄存器架构</strong>！<code>vlds</code> 从 UB 加载至 <code>V0..V31</code>（每寄存器 8×32B VCG），Softmax 等多步融合运算全在寄存器间完成，彻底避免中间结果写回 UB，边界由 <code>mem_bar(VST_VLD)</code> 保序。' },
   { id: 'simd', x: 690, y: 366, w: 196, h: 34, desc: '<strong>SIMD Vector ALU（VReg ↔ VReg）</strong>：直接在 256B 物理 VReg 上执行算术、规约（<code>vcgadd</code>）、重排（<code>vpack/vdintlv</code>）与 OCP MX 量化（<code>tquant.mx</code>）。' },
   { id: 'simt', x: 690, y: 406, w: 196, h: 32, desc: '<strong>★ SIMT Unit（Warp Scheduler + Threads）</strong>：A5 新增单指令多线程执行域（<code>section.simt</code> / <code>vpto.simt_launch</code>），配合 UB 复用的 128KB DCache 与 <code>shuffle_bfly</code> 高效处理离散索引与复杂控制流（MoE / TopK / Sparse）。' },
   { id: 'bufid', x: 500, y: 492, w: 186, h: 28, desc: '<strong>★ 32-Slot 全局硬件 BufID（<code>get_buf / rls_buf</code>）</strong>：A5 新增 32 个硬件 Buffer 令牌，自动处理 WAR 依赖、无需循环前 Prime 与循环后 Drain，彻底消除 A3 上 8-EventID 的争抢与伪串行。' }
@@ -461,24 +631,79 @@ const A5_BOXES = [
 function drawAscendA5(ctx, t) {
   const th = T();
   drawGridBg(ctx, ARCH_W, A5_H);
-  const p = (t % 5.4) / 5.4;
+  const p = (t % OP_CYCLE_SEC) / OP_CYCLE_SEC;
+  const stepIdx = Math.min(4, Math.floor(p * 5));
+  const u = (p * 5) - stepIdx;
 
-  txt(ctx, 'SIM A2 · Ascend A5 硬件架构', 18, 23, th.violetText, 12.2, 'left', '800', true);
+  const modeTitle = {
+    softmax: 'SIM A2 · Ascend A5 — Softmax（VReg 全链融合 + BufID / mem_bar）',
+    tmatmul: 'SIM A2 · Ascend A5 — TMatmul.mx（MXFP8/4 + 32-BufID + Unit Flag）',
+    attention: 'SIM A2 · Ascend A5 — FlashAttention（片上 L2L 直通 + SC 单流阻塞）'
+  }[a5Mode];
+  txt(ctx, modeTitle, 18, 23, th.violetText, 11.8, 'left', '800', true);
   drawLegend(ctx, ARCH_W - 18, 23, [
-    { kind: 'line', color: th.teal, label: 'A5 新增直通' },
-    { kind: 'line', color: th.rose, dashed: true, label: '指令发射' },
-    { kind: 'box', color: th.violet, fill: th.violetFill, label: 'A5 新增/升级' },
-    { kind: 'box', color: th.blue, fill: th.blueFill, label: '存储' },
-    { kind: 'box', color: th.green, fill: th.greenFill, label: '计算' }
+    { kind: 'line', color: th.teal, label: 'A5 片上直通' },
+    { kind: 'box', color: th.violet, fill: th.violetFill, label: 'A5 新增/BufID' },
+    { kind: 'box', color: th.amber, fill: th.amberFill, label: '等待/同步' },
+    { kind: 'box', color: th.green, fill: th.greenFill, label: '运行/并发' }
   ]);
 
-  const dimAIC = a5Mode === 'vreg';
+  const dimAIC = a5Mode === 'softmax';
+  const dimAIV = a5Mode === 'tmatmul';
+
+  // Live queue & sync states for A5
+  const qAic = { cube: ['idle', ''], fix: ['idle', ''], mte1: ['idle', ''], mte2: ['idle', ''] };
+  const qAiv = { vec: ['idle', ''], mte: ['idle', ''], buf: ['idle', ''], sc: ['idle', ''] };
+  let scHot = false, bufHot = false;
+
+  if (a5Mode === 'softmax') {
+    if (stepIdx === 0) { qAiv.mte = ['run', 'MTE2 tload']; qAiv.vec = ['wait', 'WAIT B0']; qAiv.buf = ['sync', 'B0: MTE2→V']; bufHot = true; }
+    else if (stepIdx === 1) { qAiv.vec = ['run', 'vlds→VReg']; qAiv.buf = ['sync', 'B0 持有中']; bufHot = true; }
+    else if (stepIdx === 2) { qAiv.vec = ['run', 'VReg 融合']; qAiv.buf = ['sync', '0 UB往返']; }
+    else if (stepIdx === 3) { qAiv.vec = ['run', 'vsts+bar']; qAiv.mte = ['wait', 'WAIT B0']; qAiv.buf = ['sync', 'B0: V→MTE3']; bufHot = true; }
+    else { qAiv.mte = ['run', 'MTE3→GM']; qAiv.buf = ['run', 'rls B0 WAR✓']; bufHot = true; }
+  } else if (a5Mode === 'tmatmul') {
+    if (stepIdx === 0) { qAic.mte2 = ['run', 'RUN (B0)']; qAic.mte1 = ['wait', 'WAIT B0']; bufHot = true; }
+    else if (stepIdx === 1) { qAic.mte1 = ['run', 'L0+Scale']; qAic.cube = ['wait', 'WAIT B1']; bufHot = true; }
+    else if (stepIdx === 2) { qAic.cube = ['run', 'MX UFlag↑']; qAic.fix = ['wait', 'WAIT UF']; }
+    else if (stepIdx === 3) { qAic.fix = ['run', 'RUN→CLR']; }
+    else { qAic.cube = ['sync', 'rls B1']; qAic.mte1 = ['run', 'K+1 并发✓']; bufHot = true; }
+  } else {
+    // FlashAttention on A5 (Per-pipe SC wait + L2L!)
+    if (stepIdx === 0) {
+      qAic.cube = ['run', 'Q@Kᵀ'];
+      qAiv.vec = ['wait', 'WAIT sem0'];
+      qAiv.mte = ['run', 'MTE2 并发✓'];
+      qAiv.sc = ['sync', '仅 V 阻塞!']; scHot = true;
+    } else if (stepIdx === 1) {
+      qAic.fix = ['run', 'L0C→UB ★'];
+      qAiv.vec = ['wait', 'WAIT sem0'];
+      qAiv.mte = ['run', 'MTE2 并发✓'];
+    } else if (stepIdx === 2) {
+      qAic.fix = ['sync', 'set sem0'];
+      qAiv.vec = ['run', 'sem0 解锁✓'];
+      qAiv.sc = ['run', 'sem0 触发!']; scHot = true;
+    } else if (stepIdx === 3) {
+      qAic.mte1 = ['wait', 'WAIT sem1'];
+      qAiv.vec = ['run', 'VReg Softmax'];
+      qAiv.buf = ['sync', '0 UB往返'];
+    } else {
+      qAic.mte1 = ['run', 'P←L1']; qAic.cube = ['run', 'P@V ★'];
+      qAiv.mte = ['run', 'UB→L1 ★'];
+      qAiv.sc = ['run', 'sem1 触发!']; scHot = true;
+    }
+  }
 
   // ---- GM & L2 ----
   rrect(ctx, 18, 50, 60, 486, 10, a5Sel === 'gm' ? th.blueFill : th.panel, th.blue, a5Sel === 'gm' ? 2.4 : 1.6);
   txt(ctx, 'Global', 48, 276, th.blueText, 11, 'center', '800');
   txt(ctx, 'Memory', 48, 293, th.blueText, 11, 'center', '800');
   txt(ctx, 'HBM', 48, 312, th.muted, 9.2, 'center', '700', true);
+  if (a5Mode === 'attention') {
+    rrect(ctx, 22, 330, 52, 42, 6, th.greenFill, th.green, 1.4);
+    txt(ctx, '0× 往返', 48, 345, th.greenText, 8.6, 'center', '800');
+    txt(ctx, 'L2L 绕开', 48, 360, th.greenText, 8.0, 'center', '700');
+  }
 
   rrect(ctx, 92, 50, 56, 486, 10, a5Sel === 'l2' ? th.blueFill : th.panel, th.blue, a5Sel === 'l2' ? 2.4 : 1.5);
   txt(ctx, 'L2', 120, 282, th.blueText, 11.2, 'center', '800');
@@ -491,12 +716,11 @@ function drawAscendA5(ctx, t) {
 
   // ---- AIC CONTAINER (y=50..294) ----
   ctx.save();
-  if (dimAIC) ctx.globalAlpha = 0.34;
+  if (dimAIC) ctx.globalAlpha = 0.28;
   rrect(ctx, 170, 50, 732, 244, 12, th.panel, th.violet, 1.5);
   txt(ctx, 'AIC · Cube Core (×1)', 184, 60.5, th.violetText, 10.2, 'left', '800', true);
-  txt(ctx, 'A5 升级：L0C 256KB · ScaleL/R · MXFP8/4', 888, 60.5, th.muted, 9.0, 'right', '700', true);
+  txt(ctx, 'A5 升级：L0C 256KB · ScaleL/R · MXFP8/4 · 32 BufID', 888, 60.5, th.muted, 9.0, 'right', '700', true);
 
-  // Pruned GM->L0A/B indicator (A5 change)
   ctx.save();
   ctx.strokeStyle = th.muted;
   ctx.globalAlpha = 0.55;
@@ -510,11 +734,9 @@ function drawAscendA5(ctx, t) {
   rrect(ctx, 180, 70, 126, 15, 4, th.panel2, th.panelBorder, 1);
   txt(ctx, '✕ GM→L0A/B 已裁剪', 243, 78, th.muted, 8.2, 'center', '700');
 
-  // L2 -> L1 (MTE2)
   drawOrthoPath(ctx, [{ x: 148, y: 128 }, { x: 280, y: 128 }], th.blue, 1.8);
   drawUnitBadge(ctx, 218, 128, 'MTE2', th.amberText, th.amberFill, 42, 16);
 
-  // L1 -> L0A/ScaleL, L0B/ScaleR, BT (MTE1) & FP (FixPipe)
   drawOrthoPath(ctx, [{ x: 368, y: 92 }, { x: 444, y: 92 }], th.violet, 1.6);
   drawUnitBadge(ctx, 406, 92, 'MTE1', th.amberText, th.amberFill, 38, 15);
   drawOrthoPath(ctx, [{ x: 368, y: 119 }, { x: 444, y: 119 }], th.violet, 1.6);
@@ -524,20 +746,17 @@ function drawAscendA5(ctx, t) {
   drawOrthoPath(ctx, [{ x: 368, y: 175 }, { x: 444, y: 175 }], th.green, 1.5);
   drawUnitBadge(ctx, 406, 175, 'FixPipe', th.amberText, th.amberFill, 42, 15);
 
-  // L0/Scale/BT -> Cube -> L0C
   drawArrow(ctx, 580, 85, 604, 85, th.violet, 1.7);
   drawArrow(ctx, 580, 119, 604, 119, th.violet, 1.7);
   drawArrow(ctx, 580, 149, 604, 149, th.violet, 1.5);
   drawArrow(ctx, 686, 118, 712, 118, th.green, 2.0);
 
-  // L0C -> FixPipe -> L1 & L2/GM (y=198)
   drawOrthoPath(ctx, [{ x: 766, y: 158 }, { x: 766, y: 198 }, { x: 148, y: 198 }], th.green, 1.6);
   drawOrthoPath(ctx, [{ x: 348, y: 198 }, { x: 348, y: 182 }], th.green, 1.5);
   drawOrthoPath(ctx, [{ x: 512, y: 186 }, { x: 512, y: 198 }], th.green, 1.3, false, false);
   drawUnitBadge(ctx, 646, 198, 'FixPipe', th.amberText, th.amberFill, 48, 15);
   txt(ctx, 'L0C→L2/GM', 216, 190, th.greenText, 8.2, 'center', '700', true);
 
-  // AIC Boxes
   rrect(ctx, 280, 88, 88, 94, 8, a5Sel === 'l1' ? th.blueFill : th.panel2, th.blue, a5Sel === 'l1' ? 2.4 : 1.5);
   txt(ctx, 'L1 Buffer', 324, 123, th.blueText, 10.4, 'center', '800');
   txt(ctx, '512 KB · mat', 324, 141, th.muted, 8.6, 'center', '700', true);
@@ -545,17 +764,15 @@ function drawAscendA5(ctx, t) {
 
   rrect(ctx, 444, 71, 136, 29, 6, a5Sel === 'l0a' ? th.violetFill : th.panel2, th.violet, a5Sel === 'l0a' ? 2.4 : 1.5);
   txt(ctx, 'L0A 64KB + ScaleL 4KB★', 512, 86, th.violetText, 8.6, 'center', '800', true);
-
   rrect(ctx, 444, 105, 136, 29, 6, a5Sel === 'l0b' ? th.violetFill : th.panel2, th.violet, a5Sel === 'l0b' ? 2.4 : 1.5);
   txt(ctx, 'L0B 64KB + ScaleR 4KB★', 512, 120, th.violetText, 8.6, 'center', '800', true);
-
   rrect(ctx, 444, 139, 136, 21, 5, a5Sel === 'bt' ? th.violetFill : th.panel2, th.violet, a5Sel === 'bt' ? 2.2 : 1.3);
   txt(ctx, 'BT Buffer · 4KB (↑4×)', 512, 150, th.violetText, 8.6, 'center', '800', true);
-
   rrect(ctx, 444, 165, 136, 21, 5, a5Sel === 'fp' ? th.violetFill : th.panel2, th.violet, a5Sel === 'fp' ? 2.2 : 1.3);
   txt(ctx, 'FP Buffer · 4KB (↑2×)', 512, 176, th.violetText, 8.6, 'center', '800', true);
 
-  rrect(ctx, 604, 74, 82, 108, 8, a5Sel === 'cube' ? th.greenFill : th.panel2, th.green, a5Sel === 'cube' ? 2.4 : 1.7);
+  const a5CubeHot = qAic.cube[0] === 'run';
+  rrect(ctx, 604, 74, 82, 108, 8, a5Sel === 'cube' || a5CubeHot ? th.greenFill : th.panel2, th.green, a5Sel === 'cube' || a5CubeHot ? 2.4 : 1.7);
   txt(ctx, 'Cube MX', 645, 104, th.greenText, 11.2, 'center', '800');
   txt(ctx, 'FP8 / FP4', 645, 123, th.violetText, 9.2, 'center', '800', true);
   txt(ctx, 'OCP E8M0★', 645, 140, th.ink2, 8.6, 'center', '700', true);
@@ -566,97 +783,87 @@ function drawAscendA5(ctx, t) {
   txt(ctx, '256 KB (↑2×)', 766, 118, th.ink, 9.4, 'center', '800', true);
   txt(ctx, 'loc=acc · FP32', 766, 136, th.muted, 8.5, 'center', '700', true);
 
-  // AIC Control Plane (ZERO overlap with x=318 UB->L1 corridor & x=868 L0C->UB corridor!)
   drawOrthoPath(ctx, [{ x: 148, y: 234 }, { x: 196, y: 234 }], th.blue, 1.3);
   drawOrthoPath(ctx, [{ x: 148, y: 268 }, { x: 196, y: 268 }], th.rose, 1.3, true);
   rrect(ctx, 196, 220, 72, 26, 6, th.blueFill, th.blue, 1.2);
   txt(ctx, 'DCache', 232, 233.5, th.blueText, 9.2, 'center', '700', true);
   rrect(ctx, 196, 254, 72, 26, 6, th.blueFill, th.blue, 1.2);
   txt(ctx, 'ICache', 232, 267.5, th.blueText, 9.2, 'center', '700', true);
-
   drawOrthoPath(ctx, [{ x: 268, y: 248 }, { x: 364, y: 248 }], th.blue, 1.3, false);
   rrect(ctx, 364, 224, 80, 52, 8, th.panel2, th.green, 1.5);
   txt(ctx, 'Scalar', 404, 242, th.greenText, 10.8, 'center', '800');
   txt(ctx, 'SU · PIPE_S', 404, 260, th.muted, 8.5, 'center', '700', true);
-
   drawArrow(ctx, 444, 250, 458, 250, th.rose, 1.5, true);
   drawDiamond(ctx, 490, 250, 32, 20, th.amberFill, th.amber, '指令序列', th.amberText);
 
   drawOrthoPath(ctx, [{ x: 522, y: 250 }, { x: 536, y: 250 }, { x: 536, y: 234 }, { x: 550, y: 234 }], th.rose, 1.4, true);
   drawOrthoPath(ctx, [{ x: 536, y: 250 }, { x: 536, y: 268 }, { x: 550, y: 268 }], th.rose, 1.4, true);
 
-  [
-    { x: 550, y: 220, lbl: 'Cube 指令序列' },
-    { x: 694, y: 220, lbl: 'FixPipe 指令序列' },
-    { x: 550, y: 254, lbl: 'MTE1 指令序列' },
-    { x: 694, y: 254, lbl: 'MTE2 指令序列' }
-  ].forEach(q => {
-    rrect(ctx, q.x, q.y, 134, 26, 6, th.panel2, th.panelBorder, 1.2);
-    txt(ctx, q.lbl, q.x + 67, q.y + 13.5, th.ink2, 9.3, 'center', '700');
-  });
+  drawQueueBox(ctx, 550, 220, 134, 26, 'Cube', qAic.cube[0], qAic.cube[1]);
+  drawQueueBox(ctx, 694, 220, 134, 26, 'FixPipe', qAic.fix[0], qAic.fix[1]);
+  drawQueueBox(ctx, 550, 254, 134, 26, 'MTE1', qAic.mte1[0], qAic.mte1[1]);
+  drawQueueBox(ctx, 694, 254, 134, 26, 'MTE2', qAic.mte2[0], qAic.mte2[1]);
   ctx.restore();
 
-  // ---- A5 ON-CHIP DIRECT BRIDGE (y=294..350) — ZERO WIRE CROSSINGS! ----
-  // 1) L0C -> UB Direct FixPipe Bus (teal)
+  // ---- A5 ON-CHIP DIRECT BRIDGE (y=294..350) ----
   const l0cToUbPts = [{ x: 820, y: 118 }, { x: 868, y: 118 }, { x: 868, y: 304 }, { x: 420, y: 304 }, { x: 420, y: 366 }];
-  drawOrthoPath(ctx, l0cToUbPts, th.teal, a5Mode === 'mx_l2l' ? 2.6 : 2.0);
+  drawOrthoPath(ctx, l0cToUbPts, th.teal, a5Mode === 'attention' && stepIdx === 1 ? 2.8 : 1.9);
   drawUnitBadge(ctx, 662, 304, '★ A5 NEW: FixPipe L0C→UB 直通 (Dual SplitM/N · NZ→ND)', th.tealText, th.tealFill, 326, 18);
 
-  // 2) UB -> L1 Direct Bus (amber) at x=316 — passes clean between DCache(196..268) and Scalar(364..444)!
   const ubToL1Pts = [{ x: 316, y: 366 }, { x: 316, y: 182 }];
-  drawOrthoPath(ctx, ubToL1Pts, th.amber, a5Mode === 'simt_v2c' ? 2.6 : 2.0);
+  drawOrthoPath(ctx, ubToL1Pts, th.amber, a5Mode === 'attention' && stepIdx === 4 ? 2.8 : 1.9);
   drawUnitBadge(ctx, 316, 322, '★ UB→L1 (ND→NZ)', th.amberText, th.amberFill, 114, 18);
 
-  // 3) SC System Controller (32 Semaphores) neatly seated below L0C->UB rail
   const selSC = a5Sel === 'sc';
-  rrect(ctx, 458, 318, 410, 24, 6, selSC ? th.violetFill : th.panel, th.violet, selSC ? 2.2 : 1.4);
-  txt(ctx, '★ SC (32 Semaphores): 0–15→AIV0 · 16–31→AIV1 · Per-Pipe Wait', 663, 330.5, th.violetText, 9.4, 'center', '800', true);
+  rrect(ctx, 458, 318, 410, 24, 6, selSC || scHot ? th.violetFill : th.panel, th.violet, selSC || scHot ? 2.2 : 1.4);
+  txt(ctx, scHot ? '★ SC 32 Semaphores — 单流阻塞（SU 与 MTE2 不停顿！）' : '★ SC (32 Semaphores): 0–15→AIV0 · 16–31→AIV1 · Per-Pipe Wait', 663, 330.5, th.violetText, 9.3, 'center', '800', true);
 
   // ---- AIV CONTAINER (y=352..536) ----
+  ctx.save();
+  if (dimAIV) ctx.globalAlpha = 0.28;
   rrect(ctx, 170, 352, 732, 184, 12, th.panel, th.teal, 1.5);
   txt(ctx, 'AIV · Vector Core (×2: AIV0 & AIV1)', 184, 362.5, th.tealText, 10.2, 'left', '800', true);
-  txt(ctx, 'A5 升级：UB 256KB · 32-VReg + 7 Mask · SIMT', 888, 362.5, th.muted, 9.0, 'right', '700', true);
+  let a5AivRightTxt = 'A5 升级：UB 256KB · 32-VReg + 7 Mask · 32 BufID · SIMT';
+  let a5AivRightCol = th.muted;
+  if (a5Mode === 'softmax' && stepIdx === 0 && u > 0.55) { a5AivRightTxt = '★ rls_buf(MTE2, B0) → 移交 Vector'; a5AivRightCol = th.violetText; }
+  else if (a5Mode === 'softmax' && stepIdx === 2) { a5AivRightTxt = '★ VReg 全链融合：0 次中间 UB 读写 · 无需 pipe_barrier(V)'; a5AivRightCol = th.greenText; }
+  else if (a5Mode === 'softmax' && stepIdx === 4 && u > 0.55) { a5AivRightTxt = '★ rls_buf(MTE3, B0) ✓ 自动释放 WAR 令牌'; a5AivRightCol = th.greenText; }
+  else if (a5Mode === 'attention' && (stepIdx === 0 || stepIdx === 1)) { a5AivRightTxt = '★ SC 仅阻塞 Vector · SU 与 MTE2 并发预取 ✓'; a5AivRightCol = th.greenText; }
+  txt(ctx, a5AivRightTxt, 888, 362.5, a5AivRightCol, 9.0, 'right', '800', true);
 
-  // L2 -> UB (MTE2) and UB -> L2 (MTE3)
   drawOrthoPath(ctx, [{ x: 148, y: 386 }, { x: 280, y: 386 }], th.blue, 1.8);
   drawUnitBadge(ctx, 218, 386, 'MTE2', th.amberText, th.amberFill, 42, 16);
   drawOrthoPath(ctx, [{ x: 280, y: 416 }, { x: 148, y: 416 }], th.green, 1.8);
   drawUnitBadge(ctx, 218, 416, 'MTE3', th.amberText, th.amberFill, 42, 16);
 
-  // UB (256KB + SIMT DCache)
   rrect(ctx, 280, 372, 172, 68, 8, a5Sel === 'ub' ? th.blueFill : th.panel2, th.blue, a5Sel === 'ub' ? 2.4 : 1.6);
   txt(ctx, 'Unified Buffer · 256 KB↑', 366, 388, th.blueText, 10.2, 'center', '800');
   txt(ctx, '8BG×2×16KB · 32B对齐', 366, 405, th.muted, 8.4, 'center', '700', true);
-  rrect(ctx, 294, 415, 144, 18, 4, a5Mode === 'simt_v2c' ? th.violetFill : th.tealFill, th.teal, 1.1);
+  rrect(ctx, 294, 415, 144, 18, 4, th.tealFill, th.teal, 1.1);
   txt(ctx, '可复用 ≤128KB SIMT DCache', 366, 424.5, th.tealText, 8.2, 'center', '800');
 
-  // UB <-> VReg (vlds / vsts)
   drawArrow(ctx, 452, 392, 498, 392, th.violet, 1.8);
   drawArrow(ctx, 498, 416, 452, 416, th.violet, 1.8);
   txt(ctx, 'vlds', 475, 382, th.violetText, 8.6, 'center', '800', true);
   txt(ctx, 'vsts', 475, 427, th.violetText, 8.6, 'center', '800', true);
 
-  // ★ NEW 32x256B VReg + 7 Mask
-  rrect(ctx, 498, 372, 156, 68, 8, a5Sel === 'vreg' || a5Mode === 'vreg' ? th.violetFill : th.panel2, th.violet, a5Sel === 'vreg' ? 2.4 : 1.8);
+  const vregHot = (a5Mode === 'softmax' && (stepIdx === 1 || stepIdx === 2)) || (a5Mode === 'attention' && stepIdx === 3);
+  rrect(ctx, 498, 372, 156, 68, 8, a5Sel === 'vreg' || vregHot ? th.violetFill : th.panel2, th.violet, a5Sel === 'vreg' || vregHot ? 2.4 : 1.8);
   txt(ctx, '★ VReg + Mask File', 576, 389, th.violetText, 10.2, 'center', '800');
   txt(ctx, '32 × 256B (!pto.vreg)', 576, 407, th.ink, 9.0, 'center', '700', true);
   txt(ctx, '7 × Mask (!pto.mask)', 576, 424, th.muted, 8.6, 'center', '700', true);
 
-  // VReg <-> SIMD ALU
   drawArrow(ctx, 654, 382, 690, 382, th.green, 1.8);
   drawArrow(ctx, 690, 396, 654, 396, th.green, 1.8);
 
-  // SIMD ALU
-  rrect(ctx, 690, 372, 196, 32, 7, a5Sel === 'simd' ? th.greenFill : th.panel2, th.green, a5Sel === 'simd' ? 2.4 : 1.6);
+  const simdHot = (a5Mode === 'softmax' && stepIdx === 2) || (a5Mode === 'attention' && stepIdx === 3);
+  rrect(ctx, 690, 372, 196, 32, 7, a5Sel === 'simd' || simdHot ? th.greenFill : th.panel2, th.green, a5Sel === 'simd' || simdHot ? 2.4 : 1.6);
   txt(ctx, 'SIMD ALU (VReg↔VReg · MX)', 788, 388.5, th.greenText, 9.6, 'center', '800');
 
-  // ★ SIMT Unit
-  rrect(ctx, 690, 409, 196, 31, 7, a5Sel === 'simt' || a5Mode === 'simt_v2c' ? th.violetFill : th.panel2, th.violet, a5Sel === 'simt' ? 2.4 : 1.6);
+  rrect(ctx, 690, 409, 196, 31, 7, a5Sel === 'simt' ? th.violetFill : th.panel2, th.violet, a5Sel === 'simt' ? 2.4 : 1.6);
   txt(ctx, '★ SIMT Unit (Warp + Threads)', 788, 425, th.violetText, 9.4, 'center', '800');
-  // Dashed SIMT <-> UB DCache link (routed cleanly below VReg at y=444)
-  drawOrthoPath(ctx, [{ x: 690, y: 428 }, { x: 672, y: 428 }, { x: 672, y: 446 }, { x: 366, y: 446 }, { x: 366, y: 440 }], th.teal, 1.3, true);
+  drawOrthoPath(ctx, [{ x: 690, y: 428 }, { x: 672, y: 428 }, { x: 672, y: 446 }, { x: 366, y: 446 }, { x: 366, y: 440 }], th.teal, 1.2, true);
 
-  // AIV Control Plane (y=456..526)
   drawOrthoPath(ctx, [{ x: 148, y: 470 }, { x: 196, y: 470 }], th.blue, 1.3);
   drawOrthoPath(ctx, [{ x: 148, y: 504 }, { x: 196, y: 504 }], th.rose, 1.3, true);
   rrect(ctx, 196, 458, 72, 26, 6, th.blueFill, th.blue, 1.2);
@@ -667,55 +874,87 @@ function drawAscendA5(ctx, t) {
   drawArrow(ctx, 268, 488, 312, 488, th.blue, 1.4);
   rrect(ctx, 312, 462, 82, 52, 8, th.panel2, th.green, 1.5);
   txt(ctx, 'Scalar', 353, 480, th.greenText, 10.8, 'center', '800');
-  txt(ctx, 'SU · PIPE_S', 353, 498, th.muted, 8.5, 'center', '700', true);
-
+  txt(ctx, 'SU · 并发 ✓', 353, 498, th.greenText, 8.3, 'center', '700', true);
   drawArrow(ctx, 394, 488, 412, 488, th.rose, 1.5, true);
   drawDiamond(ctx, 444, 488, 32, 20, th.amberFill, th.amber, '指令序列', th.amberText);
 
   drawOrthoPath(ctx, [{ x: 476, y: 488 }, { x: 488, y: 488 }, { x: 488, y: 471 }, { x: 500, y: 471 }], th.rose, 1.4, true);
   drawOrthoPath(ctx, [{ x: 488, y: 488 }, { x: 488, y: 506 }, { x: 500, y: 506 }], th.rose, 1.4, true);
 
-  [
-    { x: 500, y: 458, w: 186, lbl: 'Vector / SIMT 指令序列', col: th.panelBorder, fill: th.panel2, tc: th.ink2 },
-    { x: 698, y: 458, w: 188, lbl: 'MTE2 / MTE3 / UB→L1 队列', col: th.panelBorder, fill: th.panel2, tc: th.ink2 },
-    { x: 500, y: 492, w: 186, lbl: '★ 32-Slot BufID (0..31)', col: th.violet, fill: a5Sel === 'bufid' ? th.violetFill : th.panel2, tc: th.violetText },
-    { x: 698, y: 492, w: 188, lbl: '★ Per-Pipe Wait (SC 32)', col: th.teal, fill: th.panel2, tc: th.tealText }
-  ].forEach(q => {
-    rrect(ctx, q.x, q.y, q.w, 28, 6, q.fill, q.col, 1.3);
-    txt(ctx, q.lbl, q.x + q.w / 2, q.y + 14.5, q.tc, 9.2, 'center', '800');
-  });
+  drawQueueBox(ctx, 500, 458, 186, 28, 'Vector / SIMT', qAiv.vec[0], qAiv.vec[1]);
+  drawQueueBox(ctx, 698, 458, 188, 28, 'MTE2/3 / UB→L1', qAiv.mte[0], qAiv.mte[1]);
+  drawQueueBox(ctx, 500, 492, 186, 28, '★ BufID (0..31)', a5Sel === 'bufid' || bufHot ? (qAiv.buf[0] === 'idle' ? 'sync' : qAiv.buf[0]) : 'idle', qAiv.buf[1] || '32-Slot');
+  drawQueueBox(ctx, 698, 492, 188, 28, '★ Per-Pipe SC', qAiv.sc[0], qAiv.sc[1] || '32 Sem');
+  ctx.restore();
 
-  // ---- LIVE ANIMATIONS FOR A5 MODES ----
-  if (a5Mode === 'vreg') {
-    drawPathPacket(ctx, [{ x: 353, y: 488 }, { x: 444, y: 488 }, { x: 488, y: 471 }, { x: 592, y: 471 }], (p * 3) % 1, th.rose, 'Issue', { radius: 3.6 });
-    if (p < 0.25) {
-      drawPathPacket(ctx, [{ x: 48, y: 386 }, { x: 120, y: 386 }, { x: 280, y: 386 }], p / 0.25, th.blue, 'MTE2→UB');
-    } else if (p < 0.45) {
-      drawPathPacket(ctx, [{ x: 452, y: 392 }, { x: 498, y: 392 }, { x: 576, y: 392 }], (p - 0.25) / 0.20, th.violet, 'vlds→VReg');
-    } else if (p < 0.72) {
-      drawPathPacket(ctx, [{ x: 654, y: 382 }, { x: 788, y: 386 }, { x: 654, y: 396 }, { x: 576, y: 406 }], (p - 0.45) / 0.27, th.green, 'VReg 融合(零UB往返)');
+  // ---- LIVE OPERATOR PACKETS & SYNC CALLOUTS FOR A5 ----
+  if (a5Mode === 'softmax') {
+    drawPathPacket(ctx, [{ x: 353, y: 488 }, { x: 444, y: 488 }, { x: 488, y: 471 }, { x: 592, y: 471 }], (p * 5) % 1, th.rose, null, { radius: 3.4 });
+    if (stepIdx === 0) {
+      drawPathPacket(ctx, [{ x: 48, y: 386 }, { x: 120, y: 386 }, { x: 280, y: 386 }], u, th.blue, 'tload X → UB');
+    } else if (stepIdx === 1) {
+      drawPathPacket(ctx, [{ x: 452, y: 392 }, { x: 498, y: 392 }, { x: 576, y: 392 }], u, th.violet, 'vlds X → V0..V7');
+    } else if (stepIdx === 2) {
+      drawPathPacket(ctx, [{ x: 654, y: 382 }, { x: 788, y: 386 }, { x: 654, y: 396 }, { x: 576, y: 406 }], (u * 2) % 1, th.green, u < 0.5 ? 'rowmax/sub/exp' : 'rowsum/div (VReg)');
+    } else if (stepIdx === 3) {
+      drawPathPacket(ctx, [{ x: 498, y: 416 }, { x: 452, y: 416 }, { x: 366, y: 416 }], u, th.violet, 'vsts Y → UB');
+      if (u > 0.45) drawSyncCallout(ctx, 576, 446, 'mem_bar(VST_VLD) + rls B0', th.amberText, th.amberFill, 166, 18);
     } else {
-      drawPathPacket(ctx, [{ x: 498, y: 416 }, { x: 452, y: 416 }, { x: 280, y: 416 }, { x: 48, y: 416 }], (p - 0.72) / 0.28, th.green, 'vsts + MTE3', { labelBelow: true });
+      drawPathPacket(ctx, [{ x: 280, y: 416 }, { x: 120, y: 416 }, { x: 48, y: 416 }], u, th.green, 'tstore Y → GM', { labelBelow: true });
     }
-    drawStageNote(ctx, 'A5 向量革新：数据经 vlds 载入 32×256B VReg 后，链式算子全驻留寄存器（免中间 UB 读写），用 32-BufID + mem_bar 保序', th.violetText);
-  } else if (a5Mode === 'mx_l2l') {
-    if (p < 0.28) {
-      drawPathPacket(ctx, [{ x: 368, y: 90 }, { x: 444, y: 90 }, { x: 580, y: 82 }, { x: 645, y: 112 }], p / 0.28, th.violet, 'L0A+ScaleL(E8M0)');
-    } else if (p < 0.50) {
-      drawPathPacket(ctx, [{ x: 645, y: 118 }, { x: 712, y: 118 }, { x: 766, y: 118 }], (p - 0.28) / 0.22, th.green, 'Cube MX→L0C(256KB)');
-    } else if (p < 0.84) {
-      drawPathPacket(ctx, l0cToUbPts, (p - 0.50) / 0.34, th.teal, 'L0C→UB 直通');
+    drawStepBar(ctx, 544, A5_STEPS.softmax, stepIdx, u, th.violet, th.violetFill, th.violetText);
+    drawStageNote(ctx, 'A5 Softmax 革新：VReg 全链融合消除中间 UB 往返与 pipe_barrier(V)，32-Slot BufID 自动闭环 WAR + mem_bar 保序', th.violetText);
+  } else if (a5Mode === 'tmatmul') {
+    drawPathPacket(ctx, [{ x: 404, y: 250 }, { x: 490, y: 250 }, { x: 536, y: 234 }, { x: 616, y: 234 }], (p * 5) % 1, th.rose, null, { radius: 3.4 });
+    if (stepIdx === 0) {
+      drawPathPacket(ctx, [{ x: 48, y: 128 }, { x: 120, y: 128 }, { x: 280, y: 128 }], u, th.blue, 'FP8/4 + E8M0 → L1');
+      if (u > 0.55) drawSyncCallout(ctx, 324, 72, 'rls_buf(MTE2, B0) → MTE1', th.violetText, th.violetFill, 156, 19);
+    } else if (stepIdx === 1) {
+      drawPathPacket(ctx, [{ x: 368, y: 92 }, { x: 444, y: 92 }], u, th.violet, 'L0A+ScaleL');
+      drawPathPacket(ctx, [{ x: 368, y: 119 }, { x: 444, y: 119 }], u, th.violet, null, { radius: 3.8 });
+      drawPathPacket(ctx, [{ x: 368, y: 149 }, { x: 444, y: 149 }], u, th.violet, null, { radius: 3.4 });
+      if (u > 0.55) drawSyncCallout(ctx, 512, 57, 'rls_buf(MTE1, B1) → M', th.violetText, th.violetFill, 148, 19);
+    } else if (stepIdx === 2) {
+      drawPathPacket(ctx, [{ x: 580, y: 102 }, { x: 645, y: 118 }, { x: 712, y: 118 }], u, th.green, 'tmatmul.mx → L0C(256K)');
+      if (u > 0.5) drawSyncCallout(ctx, 766, 63, '★ Unit Flag: M→FIX (SET)', th.amberText, th.amberFill, 156, 19);
+    } else if (stepIdx === 3) {
+      drawPathPacket(ctx, [{ x: 766, y: 158 }, { x: 766, y: 198 }, { x: 120, y: 198 }, { x: 48, y: 198 }], u, th.green, 'FixPipe(+FP 4KB) → GM');
+      if (u > 0.55) drawSyncCallout(ctx, 766, 63, '★ Unit Flag: FIX→M (CLR)', th.greenText, th.greenFill, 156, 19);
     } else {
-      drawPathPacket(ctx, [{ x: 420, y: 392 }, { x: 576, y: 392 }, { x: 740, y: 388 }], (p - 0.84) / 0.16, th.violet, 'AIV0/1 消费');
+      drawPathPacket(ctx, [{ x: 368, y: 92 }, { x: 444, y: 92 }], u, th.teal, 'BufID B1 自动 WAR · K+1');
+      drawSyncCallout(ctx, 512, 57, '★ 32-Slot BufID 免 Prime/Drain', th.tealText, th.tealFill, 174, 19);
     }
-    drawStageNote(ctx, 'A5 片上 L2L 直通：Cube MX 算完后 FixPipe 直接把 L0C (NZ→ND + Dual SplitM/N) 写进 AIV0/AIV1 UB，零 GM 往返！', th.tealText);
+    drawStepBar(ctx, 544, A5_STEPS.tmatmul, stepIdx, u, th.violet, th.violetFill, th.violetText);
+    drawStageNote(ctx, 'A5 TMatmul.mx：ScaleL/R(4KB) + 256KB L0C 支持原生 MXFP8/4，32-Slot BufID + Unit Flag 实现零开销 K-loop 流水', th.violetText);
   } else {
-    if (p < 0.48) {
-      drawPathPacket(ctx, [{ x: 366, y: 424 }, { x: 366, y: 446 }, { x: 672, y: 446 }, { x: 672, y: 428 }, { x: 788, y: 425 }], p / 0.48, th.violet, 'SIMT DCache (128B)');
+    // FlashAttention on A5 (L2L + SC Per-Pipe Wait!)
+    if (stepIdx === 0) {
+      drawPathPacket(ctx, [{ x: 580, y: 102 }, { x: 645, y: 118 }, { x: 712, y: 118 }], u, th.green, '1. Cube: Q@Kᵀ → L0C');
+      drawPathPacket(ctx, [{ x: 48, y: 386 }, { x: 120, y: 386 }, { x: 280, y: 386 }], u, th.blue, 'MTE2 并发预取✓', { labelBelow: true });
+    } else if (stepIdx === 1) {
+      drawPathPacket(ctx, l0cToUbPts, u, th.teal, '2. L0C→UB 直通 (S=QKᵀ)');
+      drawPathPacket(ctx, [{ x: 48, y: 386 }, { x: 120, y: 386 }, { x: 280, y: 386 }], (u * 1.4) % 1, th.blue, null, { radius: 3.8 });
+    } else if (stepIdx === 2) {
+      drawSyncCallout(ctx, 663, 330, '★ SC: set_intra_block(sem0) → 解锁 Vector ✓', th.greenText, th.greenFill, 260, 22);
+      drawPathPacket(ctx, [{ x: 663, y: 342 }, { x: 663, y: 458 }, { x: 593, y: 458 }], u, th.violet, 'sem0 ✓');
+    } else if (stepIdx === 3) {
+      if (u < 0.28) {
+        drawPathPacket(ctx, [{ x: 452, y: 392 }, { x: 498, y: 392 }, { x: 576, y: 392 }], u / 0.28, th.violet, '4a. vlds S→VReg');
+      } else if (u < 0.74) {
+        drawPathPacket(ctx, [{ x: 654, y: 382 }, { x: 788, y: 386 }, { x: 654, y: 396 }, { x: 576, y: 406 }], (u - 0.28) / 0.46, th.green, '4b. VReg Online Softmax');
+      } else {
+        drawPathPacket(ctx, [{ x: 498, y: 416 }, { x: 452, y: 416 }, { x: 366, y: 416 }], (u - 0.74) / 0.26, th.violet, '4c. vsts P→UB');
+        drawSyncCallout(ctx, 475, 444, 'mem_bar(VST_VLD)', th.amberText, th.amberFill, 128, 19);
+      }
     } else {
-      drawPathPacket(ctx, ubToL1Pts, (p - 0.48) / 0.52, th.amber, 'UB→L1 (ND→NZ 直通)');
+      if (u < 0.52) {
+        drawPathPacket(ctx, ubToL1Pts, u / 0.52, th.amber, '5a. UB→L1 直通 (P)');
+      } else {
+        drawPathPacket(ctx, [{ x: 368, y: 92 }, { x: 580, y: 92 }, { x: 645, y: 118 }, { x: 712, y: 118 }], (u - 0.52) / 0.48, th.green, '5b. SC sem1 + Cube P@V');
+      }
     }
-    drawStageNote(ctx, 'A5 SIMT + 反向回流：UB 可复用 128KB 为 SIMT DCache 跑不规则/MoE 算子，且结果可经 UB→L1 直通直接送回 AIC Cube', th.amberText);
+    drawStepBar(ctx, 544, A5_STEPS.attention, stepIdx, u, th.teal, th.tealFill, th.tealText);
+    drawStageNote(ctx, 'A5 FlashAttention 跃升：L0C→UB 与 UB→L1 双向片上直通实现 0× GM 往返，SC 信号量仅阻塞单流让 MTE2 持续并发！', th.tealText);
   }
 }
 
@@ -1192,15 +1431,21 @@ document.addEventListener('DOMContentLoaded', () => {
       onMode: val => {
         a3Mode = val; a3Sel = null;
         const map = {
-          vec: '<strong>Ascend A2/A3 — AIV 向量执行流</strong>：AIV 侧 <code>Scalar (PIPE_S)</code> 先向 <code>MTE2 / Vector / MTE3</code> 指令序列异步发射指令；随后数据经 <code>GM ↔ L2 → MTE2 → UB (192KB)</code>，由 <strong>UB-to-UB Vector 单元</strong>直接读写 UB 完成计算（无 VReg），再经 <code>MTE3</code> 写回 <code>L2 / GM</code>。',
-          cube: '<strong>Ascend A2/A3 — AIC 矩阵乘执行流</strong>：数据经 <code>MTE2</code> 进 <code>L1 (512KB)</code>（A2/A3 也保留 <code>GM→L0A/B</code>），由 <code>MTE1</code> 搬入 <code>L0A/L0B (64KB)</code> 与 <code>BT (1KB)</code>，经 Cube 累加至 <code>L0C (128KB)</code>，最后由 <code>FixPipe</code> 融合 <code>FP (2KB)</code> 量化写回 L1 或 L2/GM。',
-          cvmix: '<strong>Ascend A2/A3 — CV Mix 跨核（L2G2L + FFTS+）</strong>：由于 A2/A3 <strong>没有片上 L0C→UB 直通</strong>，AIC 必须经 FixPipe 将结果写入 GM RingFIFO，发 <code>ffts_cross_core_sync (mode2)</code> 广播唤醒 AIV0/1，AIV 再通过 <code>MTE2</code> 从 L2/GM 拉入 UB。'
+          softmax: '<strong>Ascend A2/A3 — Softmax 执行与同步流程</strong>：<code>MTE2</code> 搬入 <code>X→UB</code> 后发 <code>set_flag(MTE2→V, E0)</code> 唤醒 Vector；由于 A3 无 VReg，<code>trowmax / sub / texp / trowsum / div</code> 每一步都须读写 192KB UB 并插 <code>pipe_barrier(PIPE_V)</code>；算完发 <code>E1</code> 通知 <code>MTE3</code> 写出，最后由 <code>E2 (WAR)</code> 释放 UB 槽位供下轮复用。',
+          tmatmul: '<strong>Ascend A2/A3 — TMatmul 执行与同步流程</strong>：<code>MTE2</code> 搬入 <code>A/B→L1</code> 发 <code>E0</code>，<code>MTE1</code> 搬入 <code>L0A/B+BT</code> 发 <code>E1</code>；<code>Cube</code> 累加至 <code>L0C (128KB)</code> 后置位 <strong>1-bit Unit Flag</strong> 通知 <code>FixPipe</code> 随路量化写出并清零放行；K-loop 由 <code>M→MTE1 (E2)</code> 做 WAR 复用。',
+          attention: '<strong>Ascend A2/A3 — FlashAttention 跨核执行与同步</strong>：AIC 算完 <code>Q@Kᵀ</code> 后因无片上直通，必须经 FixPipe 写入 <strong>GM RingFIFO (L2G2L)</strong>，发 <code>FFTS+ mode2</code> 唤醒一直<strong>整核停顿（SU 冻结）</strong>的 AIV；AIV 拉回 UB 算 Softmax 再写回 GM，发 <code>FFTS+</code> 唤醒 AIC 拉回 <code>P</code> 算 <code>P@V</code>（共 <strong>2× GM 往返</strong>）。'
         };
         document.getElementById('a3Info').innerHTML = map[val];
       }
     });
-    attachCanvasHitTest('cAscendA3', ARCH_W, A3_H, () => A3_BOXES, b => {
-      a3Sel = b.id;
+    attachCanvasHitTest('cAscendA3', ARCH_W, A3_H, () => [...A3_BOXES, ...getStepRects(A3_STEPS[a3Mode], 510)], b => {
+      if (typeof b.stepIdx === 'number') {
+        const c = canvases['cAscendA3'];
+        if (c) c.t = (b.stepIdx + 0.15) * (OP_CYCLE_SEC / 5);
+        a3Sel = null;
+      } else {
+        a3Sel = b.id;
+      }
       document.getElementById('a3Info').innerHTML = b.desc;
     });
   }
@@ -1213,15 +1458,21 @@ document.addEventListener('DOMContentLoaded', () => {
       onMode: val => {
         a5Mode = val; a5Sel = null;
         const map = {
-          vreg: '<strong>Ascend A5 — 寄存器化向量流（Load/Store 架构）</strong>：数据经 <code>MTE2</code> 进 <code>UB (256KB)</code> 后，通过 <code>vlds</code> 载入 <strong>32×256B 物理 VReg</strong>，多步向量计算直接在寄存器间链式完成（零中间 UB 读写），最后由 <code>vsts</code> 写回 UB 并经 <code>MTE3</code> 落盘。',
-          mx_l2l: '<strong>Ascend A5 — MXFP8/4 Cube + L0C→UB 片上直通（L2L）</strong>：L1 经 MTE1 同时喂给 <code>L0A/B</code> 与 <code>ScaleL/R (4KB, E8M0)</code>，Cube MX 累加至 <code>L0C (256KB)</code> 后，经 <code>FixPipe</code>（<code>TMovCcToUb</code> Dual SplitM/N）直接片上写入 AIV0/AIV1 UB，彻底省去 GM 往返！',
-          simt_v2c: '<strong>Ascend A5 — SIMT 线程域 + UB→L1 反向片上直通</strong>：AIV 可复用 ≤128KB UB 作为 128B Cacheline 的 <strong>SIMT DCache</strong> 驱动 Warp Scheduler 处理离散/控制流算子，并经 <code>UB→L1</code> 直通（<code>copy_ubuf_to_cbuf</code>, ND→NZ）将向量结果直接回送给 AIC Cube。'
+          softmax: '<strong>Ascend A5 — Softmax 执行与同步流程</strong>：<code>MTE2</code> 持有硬件 <code>BufID B0</code> 搬入 <code>X→UB</code> 并释放给 Vector；<code>vlds</code> 载入 <strong>32×256B VReg</strong> 后，<code>rowmax / sub / exp / rowsum / div</code> 全程在 VReg↔SIMD 寄存器内完成（免中间 UB 读写与 <code>pipe_barrier</code>）；最后 <code>vsts</code> 写回 UB + <code>mem_bar(VST_VLD)</code>，<code>MTE3</code> 凭 <code>B0</code> 写出并自动归还 WAR 令牌。',
+          tmatmul: '<strong>Ascend A5 — TMatmul.mx 执行与同步流程</strong>：<code>MTE2</code> 搬入 FP8/FP4 与 E8M0 缩放因子至 L1（<code>BufID B0</code>），<code>MTE1</code> 同步送入 <code>L0A/B + ScaleL/R (4KB) + BT (4KB)</code>（<code>BufID B1</code>）；<code>Cube MX</code> 累加至翻倍的 <strong>256KB L0C</strong> 并以 <strong>Unit Flag</strong> 握手 <code>FixPipe (+FP 4KB)</code>，32-Slot BufID 自动闭环 WAR。',
+          attention: '<strong>Ascend A5 — FlashAttention 片上 L2L + SC 单流阻塞</strong>：AIC 算 <code>Q@Kᵀ</code> 时，AIV 仅 <code>Vector</code> 在 <code>SC sem0</code> 处阻塞而 <strong><code>MTE2</code> 并发预取</strong>；随后 FixPipe 经 <strong><code>L0C→UB</code> 片上直通</strong>送达 <code>S</code>，<code>SC sem0</code> 解锁 VReg 融合 Softmax，再经 <strong><code>UB→L1</code> 片上回流</strong>送回 <code>P</code> 算 <code>P@V</code>（全程 <strong>0× GM 往返</strong>）。'
         };
         document.getElementById('a5Info').innerHTML = map[val];
       }
     });
-    attachCanvasHitTest('cAscendA5', ARCH_W, A5_H, () => A5_BOXES, b => {
-      a5Sel = b.id;
+    attachCanvasHitTest('cAscendA5', ARCH_W, A5_H, () => [...A5_BOXES, ...getStepRects(A5_STEPS[a5Mode], 544)], b => {
+      if (typeof b.stepIdx === 'number') {
+        const c = canvases['cAscendA5'];
+        if (c) c.t = (b.stepIdx + 0.15) * (OP_CYCLE_SEC / 5);
+        a5Sel = null;
+      } else {
+        a5Sel = b.id;
+      }
       document.getElementById('a5Info').innerHTML = b.desc;
     });
   }

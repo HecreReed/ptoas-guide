@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../styles.css?v=20261207c" />
+  <link rel="stylesheet" href="../styles.css?v=20261207d" />
 </head>
 <body>
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -163,17 +163,17 @@
           编写 Ascend 算子前，必须建立与芯片代际严格对应的硬件地图。昇腾大算力芯片（A2/A3 与 A5）均采用 <strong>1 AIC（Cube 矩阵核）: 2 AIV（Vector 向量核）</strong>的分离部署架构，每个核拥有独立的 <strong>Scalar（标量调度单元 SU）</strong>、<code>ICache / DCache</code> 与多条异步硬件<strong>指令序列（Issue Queue）</strong>；但 <strong>A3</strong> 与 <strong>A5</strong> 在片上容量、向量执行模型、核间数据通路与同步硬件上存在本质代差，下面分别精确拆解。
         </p>
 
-        <!-- SIM A1: Ascend A2/A3 Hardware Architecture -->
+        <!-- SIM A1: Ascend A2/A3 Real Operator & Sync Flow -->
         <div class="card" id="sec-a3">
           <div class="card-head">
-            <h3><span class="sim-tag">SIM A1</span>Ascend A2/A3 硬件架构、数据通路与指令发射</h3>
+            <h3><span class="sim-tag">SIM A1</span>Ascend A2/A3 硬件架构与真实算子执行 / 同步流程</h3>
           </div>
-          <p class="card-sub">包含 <code>Global Memory ↔ L2 Cache</code>、AIC 与 AIV 各自独立的 <code>DCache / ICache → Scalar → 指令序列</code>，以及精确标注的 <code>MTE2 / MTE1 / MTE3 / FixPipe</code> 搬运引擎。切换模式观察<strong>指令发射（虚线）</strong>与<strong>数据流（实线）</strong>并发推进；点击任意硬件单元查看精确容量、对齐与 PTO <code>loc</code>。</p>
+          <p class="card-sub">以 <strong>Softmax</strong>、<strong>TMatmul</strong>、<strong>FlashAttention</strong> 三个典型算子动态演示 A2/A3 的数据搬运、<strong>Scalar 指令发射（虚线）</strong>与<strong>硬件同步机制</strong>（<code>EventID</code>、<code>pipe_barrier(V)</code>、<code>Unit Flag</code>、<code>L2G2L + FFTS+ 整核停顿</code>）；点击画布内任意硬件单元或底部步骤条可查看详细规格与同步说明。</p>
           <div class="hud-bar">
             <div class="seg-group">
-              <button type="button" class="seg-btn active" data-a3-mode="vec">AIV 向量流 (UB-to-UB)</button>
-              <button type="button" class="seg-btn" data-a3-mode="cube">AIC 矩阵流 (Cube+FixPipe)</button>
-              <button type="button" class="seg-btn" data-a3-mode="cvmix">CV Mix 跨核 (L2G2L+FFTS+)</button>
+              <button type="button" class="seg-btn active" data-a3-mode="softmax">Softmax（AIV + EventID/Barrier）</button>
+              <button type="button" class="seg-btn" data-a3-mode="tmatmul">TMatmul（AIC + Unit Flag）</button>
+              <button type="button" class="seg-btn" data-a3-mode="attention">FlashAttention（L2G2L + FFTS+）</button>
             </div>
             <div class="hud-right">
               <div class="seg-group">
@@ -184,23 +184,23 @@
               <button type="button" class="btn btn-sm" id="pauseA3">⏸ 暂停</button>
             </div>
           </div>
-          <div class="canvas-wrap"><canvas id="cAscendA3" class="sim" width="920" height="548"></canvas></div>
+          <div class="canvas-wrap"><canvas id="cAscendA3" class="sim" width="920" height="592"></canvas></div>
           <div class="info-panel" id="a3Info">
-            <strong>Ascend A2/A3 — AIV 向量执行流</strong>：AIV 侧 <code>Scalar (PIPE_S)</code> 先向 <code>MTE2 / Vector / MTE3</code> 指令序列异步发射指令；随后数据经 <code>GM ↔ L2 → MTE2 → UB (192KB)</code>，由 <strong>UB-to-UB Vector 单元</strong>直接读写 UB 完成计算（无 VReg），再经 <code>MTE3</code> 写回 <code>L2 / GM</code>。点击画布任意方框查看硬件规格。
+            <strong>Ascend A2/A3 — Softmax 执行与同步流程</strong>：<code>MTE2</code> 搬入 <code>X→UB</code> 后发 <code>set_flag(MTE2→V, E0)</code> 唤醒 Vector；由于 A3 无 VReg，<code>trowmax / sub / texp / trowsum / div</code> 每一步都须读写 192KB UB 并插 <code>pipe_barrier(PIPE_V)</code>；算完发 <code>E1</code> 通知 <code>MTE3</code> 写出，最后由 <code>E2 (WAR)</code> 释放 UB 槽位供下轮复用。
           </div>
         </div>
 
-        <!-- SIM A2: Ascend A5 Hardware Architecture -->
+        <!-- SIM A2: Ascend A5 Real Operator & Sync Flow -->
         <div class="card" id="sec-a5">
           <div class="card-head">
-            <h3><span class="sim-tag">SIM A2</span>Ascend A5 硬件架构、新增片上直通与 VReg / SIMT</h3>
+            <h3><span class="sim-tag">SIM A2</span>Ascend A5 硬件架构与真实算子执行 / 同步流程（同算子对照）</h3>
           </div>
-          <p class="card-sub">精准标注 A5 相对 A3 的全部硬件演进：容量翻倍的 <code>L0C (256KB)</code> / <code>UB (256KB)</code> / <code>BT·FP (4KB)</code>、新增 <code>ScaleL/R (4KB)</code>、AIV <strong>32×256B VReg + 7 Mask</strong> 与 <strong>SIMT + DCache</strong>、<strong>AIC↔AIV 片上直通（<code>L0C→UB</code> &amp; <code>UB→L1</code>）</strong>、裁剪 <code>GM→L0A/B</code> 与 <code>L1→GM</code> 旧通路，以及 <strong>32-Slot BufID + SC 32 信号量</strong>。点击任意方框查看精确参数。</p>
+          <p class="card-sub">使用同样的 <strong>Softmax</strong>、<strong>TMatmul.mx</strong>、<strong>FlashAttention</strong> 对照 A5 全部硬件革新：<strong>32×256B VReg 寄存器融合</strong>（零中间 UB 读写）、<strong>32-Slot BufID</strong>（免 WAR 手工配对）、<strong>ScaleL/R (MXFP8/4) + 256KB L0C</strong>、<strong>片上 L2L 直通（<code>L0C→UB</code> / <code>UB→L1</code>）</strong>与 <strong>SC 信号量单流阻塞</strong>；点击硬件单元或底部步骤条查看细节。</p>
           <div class="hud-bar">
             <div class="seg-group">
-              <button type="button" class="seg-btn active" data-a5-mode="vreg">A5 寄存器向量流 (VReg+SIMD)</button>
-              <button type="button" class="seg-btn" data-a5-mode="mx_l2l">MX Cube + L0C→UB 直通 (L2L)</button>
-              <button type="button" class="seg-btn" data-a5-mode="simt_v2c">SIMT 域 + UB→L1 回流</button>
+              <button type="button" class="seg-btn active" data-a5-mode="softmax">Softmax（VReg 融合 + BufID）</button>
+              <button type="button" class="seg-btn" data-a5-mode="tmatmul">TMatmul.mx（MXFP8/4 + BufID）</button>
+              <button type="button" class="seg-btn" data-a5-mode="attention">FlashAttention（L2L 直通 + SC）</button>
             </div>
             <div class="hud-right">
               <div class="seg-group">
@@ -211,9 +211,9 @@
               <button type="button" class="btn btn-sm" id="pauseA5">⏸ 暂停</button>
             </div>
           </div>
-          <div class="canvas-wrap"><canvas id="cAscendA5" class="sim" width="920" height="580"></canvas></div>
+          <div class="canvas-wrap"><canvas id="cAscendA5" class="sim" width="920" height="624"></canvas></div>
           <div class="info-panel" id="a5Info">
-            <strong>Ascend A5 — 寄存器化向量流（Load/Store 架构）</strong>：数据经 <code>MTE2</code> 进 <code>UB (256KB)</code> 后，通过 <code>vlds</code> 载入 <strong>32×256B 物理 VReg</strong>，多步向量计算直接在寄存器间链式完成（零中间 UB 读写），最后由 <code>vsts</code> 写回 UB 并经 <code>MTE3</code> 落盘。点击任意方框查看 A5 规格。
+            <strong>Ascend A5 — Softmax 执行与同步流程</strong>：<code>MTE2</code> 持有硬件 <code>BufID B0</code> 搬入 <code>X→UB</code> 并释放给 Vector；<code>vlds</code> 载入 <strong>32×256B VReg</strong> 后，<code>rowmax / sub / exp / rowsum / div</code> 全程在 VReg↔SIMD 寄存器内完成（免中间 UB 读写与 <code>pipe_barrier</code>）；最后 <code>vsts</code> 写回 UB + <code>mem_bar(VST_VLD)</code>，<code>MTE3</code> 凭 <code>B0</code> 写出并自动归还 WAR 令牌。
           </div>
         </div>
 
@@ -653,11 +653,11 @@
     </div>
   </div>
 
-  <script src="../js/core.js?v=20261207c"></script>
-  <script src="../js/ops-ascend.js?v=20261207c"></script>
-  <script src="../js/viz-ascend-vpto.js?v=20261207c"></script>
-  <script src="../js/labs.js?v=20261207c"></script>
-  <script src="../js/page-common.js?v=20261207c"></script>
-  <script src="../js/page-ascend.js?v=20261207c"></script>
+  <script src="../js/core.js?v=20261207d"></script>
+  <script src="../js/ops-ascend.js?v=20261207d"></script>
+  <script src="../js/viz-ascend-vpto.js?v=20261207d"></script>
+  <script src="../js/labs.js?v=20261207d"></script>
+  <script src="../js/page-common.js?v=20261207d"></script>
+  <script src="../js/page-ascend.js?v=20261207d"></script>
 </body>
 </html>
