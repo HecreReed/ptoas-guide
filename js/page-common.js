@@ -537,9 +537,20 @@ function initPageChrome(cfg) {
     let cur = chapters[0] ? chapters[0].id : '';
     const off = window.scrollY + 130;
     for (const sec of chapters) if (sec.offsetTop <= off) cur = sec.id;
-    navLinks.forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + cur));
+    let subCur = '';
+    if (cur === 'sec-hw') {
+      const a3El = document.getElementById('sec-a3');
+      const a5El = document.getElementById('sec-a5');
+      if (a5El && a5El.getBoundingClientRect().top <= 140) subCur = 'sec-a5';
+      else if (a3El && a3El.getBoundingClientRect().top <= 140) subCur = 'sec-a3';
+    }
+    navLinks.forEach(a => {
+      const href = a.getAttribute('href');
+      a.classList.toggle('active', href === '#' + cur || (Boolean(subCur) && href === '#' + subCur));
+    });
   };
   window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('hashchange', onScroll);
   onScroll();
 
   // Static code blocks
