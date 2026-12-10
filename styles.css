@@ -3306,3 +3306,204 @@ a.term-ref.term-ref-code:hover code {
 }
 [data-theme="dark"] .op-arch-banner.is-unsupported .op-arch-tag { color: #fda4af; }
 .op-arch-diff { flex: 1 1 280px; }
+
+/* Ascend Fractal NZ Interactive Case Study Subpage (.fnz-*) */
+.fnz-dim-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+@media (max-width: 780px) {
+  .fnz-dim-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.fnz-dim-chip {
+  background: var(--surface-2);
+  border: 1.5px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 10px;
+  text-align: center;
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+  cursor: pointer;
+}
+.fnz-dim-chip:hover {
+  border-color: var(--accent-bd);
+  background: var(--surface-hover);
+}
+.fnz-dim-chip.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2.5px var(--accent-soft);
+  transform: translateY(-1px);
+}
+.fnz-dim-chip.is-warn {
+  border-color: var(--rose);
+  background: var(--rose-soft);
+  box-shadow: 0 0 0 2.5px var(--rose-soft);
+}
+.fnz-dim-k {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink);
+}
+.fnz-dim-chip.is-active .fnz-dim-k { color: var(--accent); }
+.fnz-dim-chip.is-warn .fnz-dim-k { color: var(--rose); }
+.fnz-dim-lbl {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  margin-top: 2px;
+  font-weight: 600;
+}
+.fnz-dim-s {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.fnz-formula-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 9px 14px;
+  margin-top: 10px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.fnz-formula-bar strong { color: var(--accent); font-weight: 700; }
+.fnz-probe-pill {
+  font-family: var(--mono);
+  font-size: 11.4px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-bd);
+}
+.fnz-c0-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 11px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.fnz-c0-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fnz-c0-lbl {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.fnz-verdict-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+@media (max-width: 820px) {
+  .fnz-verdict-row { grid-template-columns: 1fr; }
+}
+.fnz-metric-box {
+  padding: 10px 13px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.fnz-metric-lbl {
+  font-size: 11.2px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.fnz-metric-val {
+  font-family: var(--mono);
+  font-size: 13.5px;
+  font-weight: 750;
+  color: var(--ink);
+  margin-top: 2px;
+}
+.fnz-metric-val.ok { color: var(--emerald); }
+.fnz-metric-val.err { color: var(--rose); }
+.fnz-metric-val.warn { color: var(--amber); }
+.fnz-code-tabs {
+  margin-bottom: 12px;
+}
+.fnz-callout-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 20px;
+  margin: 18px 0 0;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--accent-soft), var(--teal-soft));
+  border: 1.5px solid var(--accent-bd);
+  text-decoration: none;
+  color: var(--ink);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+.fnz-callout-link:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
+  border-color: var(--accent);
+  text-decoration: none;
+}
+.fnz-callout-main { flex: 1 1 320px; }
+.fnz-callout-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--teal);
+  margin-bottom: 4px;
+}
+.fnz-callout-title {
+  font-size: 15.5px;
+  font-weight: 750;
+  color: var(--ink);
+  margin-bottom: 3px;
+}
+.fnz-callout-desc {
+  font-size: 13.2px;
+  color: var(--ink-2);
+  line-height: 1.6;
+}
+.fnz-callout-cta {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--accent-bd);
+  padding: 7px 13px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.nav-link.is-current-page.teal-cur {
+  background: var(--teal-soft);
+  color: var(--teal);
+}
+.nav-link.is-current-page.teal-cur::before {
+  background: var(--teal);
+}
+.nav-link.is-current-page.teal-cur .nav-num {
+  color: var(--teal);
+}
+

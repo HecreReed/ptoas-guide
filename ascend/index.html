@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../styles.css?v=20261208a" />
+  <link rel="stylesheet" href="../styles.css?v=20261210a" />
 </head>
 <body data-root="../">
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -74,6 +74,7 @@
             </details>
             <ul class="nav-list">
               <li><a class="nav-link" href="../vpto/"><span class="nav-num" style="color:var(--violet);">→</span><span>Ascend VPTO（50 Ops）</span></a></li>
+              <li><a class="nav-link" href="./fractal-nz/"><span class="nav-num" style="color:var(--teal);">→</span><span>分形 NZ 与实战案例</span></a></li>
             </ul>
           </div>
         </details>
@@ -143,6 +144,7 @@
           </p>
           <div class="hero-actions">
             <a class="cta-primary" href="#sec-ops">浏览 118 个 Ascend Op 动图 →</a>
+            <a class="cta-secondary" href="./fractal-nz/">分形 NZ / ZZ 与实战案例 →</a>
             <a class="cta-secondary" href="#sec-lab">IR ⇄ pto-isa C++ 双向对照</a>
             <button type="button" class="cta-secondary" id="heroSearchBtn">搜索 Op (⌘K)</button>
           </div>
@@ -386,6 +388,15 @@
           </div>
           <div class="canvas-wrap"><canvas id="cAlignTile" class="sim" width="900" height="330"></canvas></div>
         </div>
+
+        <a class="fnz-callout-link" href="./fractal-nz/">
+          <div class="fnz-callout-main">
+            <div class="fnz-callout-kicker">NEWCOMER CASE STUDY · 4 组交互式动图</div>
+            <div class="fnz-callout-title">延伸精读：昇腾分形布局（NZ / ZZ）、C0=8/16 与 <code>stride[1]</code> 踩内存实战案例</div>
+            <div class="fnz-callout-desc">彻底拆解 2D 矩阵如何折成 5D <code>[E, N1, M1, 16, C0]</code>、<code>NZ</code> 与 <code>ZZ</code> 步长方向为何相反、FP32 Channel Split 与 INT32 限制，以及 PTOAS #1813 / !611 多核切行踩内存全链路复盘。</div>
+          </div>
+          <span class="fnz-callout-cta">进入分形实战专题 →</span>
+        </a>
       </section>
 
       <!-- ================= 03: PLANMEMORY & DOUBLE BUFFER ================= -->
@@ -714,6 +725,6 @@
   <script src="../js/viz-ascend-vpto.js?v=20261208a"></script>
   <script src="../js/labs.js?v=20261208a"></script>
   <script src="../js/page-common.js?v=20261208a"></script>
-  <script src="../js/page-ascend.js?v=20261208a"></script>
+  <script src="../js/page-ascend.js?v=20261210a"></script>
 </body>
 </html>
