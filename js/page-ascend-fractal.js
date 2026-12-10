@@ -634,7 +634,7 @@ const F3_SPECS = {
       dstTitle: 'GM NZ (C0 = 8) — 被拒绝 ❌',
       dstKind: 'reject',
       dstRowBytes: '必须改用 C0 = 16',
-      info: '<strong>❌ 经典误区（INT32 试图用 <code>C0 = 8</code>）：</strong>很多新人以为只要是 4 字节类型就都能按 <code>32/4 = 8</code> 走 Channel Split。实际上昇腾 FixPipe 硬件<strong>只有 FP32 支持 Channel Split，INT32 根本没有这条硬件通路</strong>，PTOAS verifier 必须明确拒绝！'
+      info: '<strong>❌ 常见误区（INT32 试图用 <code>C0 = 8</code>）：</strong>并非所有 4 字节类型都能按 <code>32/4 = 8</code> 走 Channel Split。昇腾 FixPipe 硬件<strong>只有 FP32 支持 Channel Split，INT32 没有这条硬件通路</strong>，因此 PTOAS verifier 必须明确拒绝！'
     },
     f32_f16: {
       btn: 'f32 → f16/bf16 (C0=16)',
@@ -1368,7 +1368,7 @@ document.addEventListener('DOMContentLoaded', () => {
       { type: 'ch', title: '02 · NZ vs ZZ 与 stride 方向', sub: '外 N 内 Z vs 外 Z 内 Z、stride[1]/stride[2] 方向对照 (SIM F2)', href: '#sec-nz-zz' },
       { type: 'ch', title: '03 · C0=8/16 与 Channel Split', sub: '32B 普通 DMA vs L0C 16×16 分形、FP32 拆列与 INT32 限制 (SIM F3)', href: '#sec-c0' },
       { type: 'ch', title: '04 · 多核切行 stride[1] 踩内存案例', sub: 'PTOAS #1813 / !611 案发现场：改前 vs EmitC vs A5 VPTO (SIM F4)', href: '#sec-case' },
-      { type: 'ch', title: '05 · 源码对照与新人避坑清单', sub: 'PTO IR · pto-isa Bug Diff · TStore.cpp 防线 · a5/tstore.py 修复', href: '#sec-code' }
+      { type: 'ch', title: '05 · 源码对照与自查清单', sub: 'PTO IR · pto-isa Bug Diff · TStore.cpp 防线 · a5/tstore.py 修复', href: '#sec-code' }
     ],
     crossPages: [
       { type: 'page', title: '返回：Ascend EmitC 完整指南', sub: 'A2/A3/A5 架构动图 · PlanMemory · InsertSync · 118 Ops', href: '../', pillCls: 'pill-ascend', pillText: '昇腾 A3/A5' },

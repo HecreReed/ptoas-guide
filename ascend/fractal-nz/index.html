@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>昇腾分形布局（NZ / ZZ）与 stride[1] 实战案例 — PTOAS 交互式教程</title>
-  <meta name="description" content="给昇腾 NPU 与 PTOAS 新人的交互式分形精解：通过 4 组高精度实时动图彻底搞懂 2D→5D NZ 折叠、NZ vs ZZ 与 stride[1]/stride[2] 方向、C0=8 Channel Split vs C0=16 规则，以及多核切行导致 stride[1] 踩内存的真实 Bug（PTOAS #1813 / !611）全链路复盘。" />
+  <meta name="description" content="昇腾 NPU 与 PTOAS 分形布局交互式精解：通过 4 组高精度实时动图拆解 2D→5D NZ 折叠、NZ vs ZZ 与 stride[1]/stride[2] 方向、C0=8 Channel Split vs C0=16 规则，以及多核切行导致 stride[1] 踩内存的真实案例（PTOAS #1813 / !611）全链路复盘。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161922'/%3E%3Crect x='9' y='9' width='14' height='14' rx='2.5' fill='none' stroke='%232dd4bf' stroke-width='2.2'/%3E%3Crect x='13' y='13' width='6' height='6' fill='%2360a5fa'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -69,7 +69,7 @@
                 <li><a class="nav-link" href="#sec-nz-zz"><span class="nav-num">02</span><span>NZ vs ZZ 与 stride 方向</span></a></li>
                 <li><a class="nav-link" href="#sec-c0"><span class="nav-num">03</span><span>C0=8/16 与 Channel Split</span></a></li>
                 <li><a class="nav-link" href="#sec-case"><span class="nav-num">04</span><span>多核切行 stride[1] 踩内存</span></a></li>
-                <li><a class="nav-link" href="#sec-code"><span class="nav-num">05</span><span>源码对照与新人避坑清单</span></a></li>
+                <li><a class="nav-link" href="#sec-code"><span class="nav-num">05</span><span>源码对照与自查清单</span></a></li>
               </ul>
             </details>
           </div>
@@ -141,10 +141,10 @@
       <!-- HERO -->
       <header class="hero">
         <div class="hero-inner">
-          <div class="hero-eyebrow"><span class="dot"></span><span>ASCEND NEWCOMER CASE STUDY · FRACTAL NZ / ZZ · C0 · STRIDE[1]</span></div>
+          <div class="hero-eyebrow"><span class="dot"></span><span>ASCEND CASE STUDY · FRACTAL NZ / ZZ · C0 · STRIDE[1]</span></div>
           <h1>昇腾分形布局（NZ / ZZ）与 <code>stride[1]</code> 踩内存实战精解</h1>
           <p class="lead">
-            刚接触昇腾 NPU 与 PTOAS 时，最容易让人一头雾水的就是 <strong>5 维分形张量</strong>（例如 <code>[1, 2, 4, 16, 16]</code>）、<code>NZ</code> 与 <code>ZZ</code> 的步长方向、以及为什么同样是 <code>f32</code> 有时要求 <code>C0=8</code>、有时却必须 <code>C0=16</code>。本专题结合 <strong>4 组高精度交互动图</strong>，从最底层的砖块排布讲起，一路拆解到 <strong>PTOAS Issue #1813 / MR !611</strong> 中真实的“多核按行切分 → <code>stride[1]</code> 算错 → 跨核踩内存”线上案例。
+            本专题围绕昇腾 NPU 与 PTOAS 中的核心分形机制展开：通过 <strong>4 组高精度交互动图</strong>，系统拆解 <strong>5 维分形张量</strong>（如 <code>[1, 2, 4, 16, 16]</code>）、<code>NZ</code> 与 <code>ZZ</code> 的步长方向、<code>f32 / i32</code> 在 <code>C0=8</code> 与 <code>C0=16</code> 下的硬件规则，并完整复盘 <strong>PTOAS Issue #1813 / MR !611</strong> 中“多核按行切分 → <code>stride[1]</code> 算错 → 跨核踩内存”的真实案例。
           </p>
           <div class="hero-actions">
             <a class="cta-primary" href="#sec-5d">从 01 · 5D 折叠动图开始 →</a>
@@ -179,7 +179,7 @@
           <h2>什么是分形？把 2D 矩阵折成 5D NZ（<code>[d0, d1, d2, d3, d4]</code>）</h2>
         </div>
         <p class="chapter-intro">
-          新手看到 <code>!pto.tensor_view&lt;1x2x4x16x16xf32&gt;</code>，第一反应常以为这是一个“5 维张量”。其实完全不是！它本质上就是一个普普通通的 <strong>64 行 × 32 列</strong> 二维矩阵——只是昇腾 Cube 矩阵单元硬件一次吞吐一块 <code>16×16</code>（或 <code>16×C0</code>）小砖块，为了避免每次读砖都跨大步长跳行，硬件把大矩阵提前切成若干块 <strong>16×C0 砖块</strong>，再把这些砖块<strong>按列竖着排进一维 GM 显存</strong>。
+          形如 <code>!pto.tensor_view&lt;1x2x4x16x16xf32&gt;</code> 的声明看起来像 5 维张量，本质上却是一个标准的 <strong>64 行 × 32 列</strong> 二维矩阵。昇腾 Cube 矩阵单元硬件一次吞吐一块 <code>16×16</code>（或 <code>16×C0</code>）小砖块，为了避免每次读砖都跨大步长跳行，硬件把大矩阵切分成若干块 <strong>16×C0 砖块</strong>，再把这些砖块<strong>按列竖着排进一维 GM 显存</strong>。
         </p>
 
         <div class="beginner-box">
@@ -596,7 +596,7 @@
       <section class="chapter" id="sec-code">
         <div class="chapter-head">
           <span class="chapter-idx">05</span>
-          <h2>源码逐行对照：Bug 根源、PTOAS 双后端治理与新人避坑清单</h2>
+          <h2>源码逐行对照：Bug 根源、PTOAS 双后端治理与自查清单</h2>
         </div>
         <p class="chapter-intro">
           以下是对应于 <code>pto-isa</code>（<code>master</code>）与 <code>PTOAS</code>（GitCode MR <code>!611</code>）的真实源码精简对照。右侧代码展示了为什么 <strong>A5 VPTO 路径能直接修好</strong>（不走 <code>pto-isa</code>，由 TileLib 直出 <code>pto.mte_l0c_gm</code>），而 <strong>EmitC 路径在 <code>pto-isa</code> 上游合入修复前必须做编译期防线</strong>。
@@ -649,7 +649,7 @@
           <table>
             <thead>
               <tr>
-                <th>新人写 NZ 算子黄金自查法则</th>
+                <th>编写 NZ 算子核心自查项</th>
                 <th>快速验证公式 / 检查项</th>
                 <th>踩坑症状</th>
               </tr>
@@ -715,6 +715,6 @@
   <script src="../../js/glossary-data.js?v=20261210a"></script>
   <script src="../../js/term-linker.js?v=20261210a"></script>
   <script src="../../js/page-common.js?v=20261210a"></script>
-  <script src="../../js/page-ascend-fractal.js?v=20261210a"></script>
+  <script src="../../js/page-ascend-fractal.js?v=20261210b"></script>
 </body>
 </html>
