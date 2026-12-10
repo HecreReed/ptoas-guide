@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>昇腾分形布局（NZ / ZZ）与 stride[1] 实战案例 — PTOAS 交互式教程</title>
-  <meta name="description" content="昇腾 NPU 与 PTOAS 分形布局交互式精解：通过 4 组高精度实时动图拆解 2D→5D NZ 折叠、NZ vs ZZ 与 stride[1]/stride[2] 方向、C0=8 Channel Split vs C0=16 规则，以及多核切行导致 stride[1] 踩内存的真实案例（PTOAS #1813 / !611）全链路复盘。" />
+  <title>昇腾分形布局（NZ / ZZ）与多核切分步长精解 — PTOAS 交互式指南</title>
+  <meta name="description" content="昇腾 NPU 与 PTOAS 分形布局交互式原理精解：通过 4 组高精度实时动图拆解 2D→5D NZ 折叠、NZ vs ZZ 与 stride[1]/stride[2] 方向、C0=8 Channel Split vs C0=16 硬件粒度，以及多核切分下 stride[1] 写回与 FixPipe 寄存器编码机制。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161922'/%3E%3Crect x='9' y='9' width='14' height='14' rx='2.5' fill='none' stroke='%232dd4bf' stroke-width='2.2'/%3E%3Crect x='13' y='13' width='6' height='6' fill='%2360a5fa'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -14,7 +14,7 @@
 <body data-root="../../">
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
   <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
-  <button type="button" class="mobile-toggle" id="mobileToggle">☰ 分形案例目录</button>
+  <button type="button" class="mobile-toggle" id="mobileToggle">☰ 分形布局目录</button>
 
   <div class="layout">
     <aside class="sidebar" id="sidebar">
@@ -57,7 +57,7 @@
               <li><a class="nav-link" href="../#sec-a3"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A3（EmitC）</span></a></li>
               <li><a class="nav-link" href="../#sec-a5"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A5（EmitC）</span></a></li>
               <li><a class="nav-link" href="../../vpto/"><span class="nav-num" style="color:var(--violet);">→</span><span>Ascend VPTO（50 Ops）</span></a></li>
-              <li><a class="nav-link is-current-page teal-cur" href="./"><span class="nav-num">●</span><span>分形 NZ 与实战案例</span></a></li>
+              <li><a class="nav-link is-current-page teal-cur" href="./"><span class="nav-num">●</span><span>分形布局（NZ / ZZ）精解</span></a></li>
             </ul>
             <details class="nav-subtree" open>
               <summary>
@@ -68,8 +68,8 @@
                 <li><a class="nav-link active" href="#sec-5d"><span class="nav-num">01</span><span>2D 矩阵折成 5D NZ 分形</span></a></li>
                 <li><a class="nav-link" href="#sec-nz-zz"><span class="nav-num">02</span><span>NZ vs ZZ 与 stride 方向</span></a></li>
                 <li><a class="nav-link" href="#sec-c0"><span class="nav-num">03</span><span>C0=8/16 与 Channel Split</span></a></li>
-                <li><a class="nav-link" href="#sec-case"><span class="nav-num">04</span><span>多核切行 stride[1] 踩内存</span></a></li>
-                <li><a class="nav-link" href="#sec-code"><span class="nav-num">05</span><span>源码对照与自查清单</span></a></li>
+                <li><a class="nav-link" href="#sec-case"><span class="nav-num">04</span><span>多核切分与 stride[1] 原理</span></a></li>
+                <li><a class="nav-link" href="#sec-code"><span class="nav-num">05</span><span>IR 写法、寄存器与自查清单</span></a></li>
               </ul>
             </details>
           </div>
@@ -135,20 +135,20 @@
         <span class="term-bc-sep">/</span>
         <a href="../">昇腾（Ascend）</a>
         <span class="term-bc-sep">/</span>
-        <span class="term-bc-cur">分形布局（NZ / ZZ）与实战案例</span>
+        <span class="term-bc-cur">分形布局（NZ / ZZ）精解</span>
       </nav>
 
       <!-- HERO -->
       <header class="hero">
         <div class="hero-inner">
-          <div class="hero-eyebrow"><span class="dot"></span><span>ASCEND CASE STUDY · FRACTAL NZ / ZZ · C0 · STRIDE[1]</span></div>
-          <h1>昇腾分形布局（NZ / ZZ）与 <code>stride[1]</code> 踩内存实战精解</h1>
+          <div class="hero-eyebrow"><span class="dot"></span><span>ASCEND FRACTAL LAYOUT · 5D NZ / ZZ · C0 / CHANNEL SPLIT · STRIDE[1]</span></div>
+          <h1>昇腾分形布局（NZ / ZZ）与多核切分步长精解</h1>
           <p class="lead">
-            本专题围绕昇腾 NPU 与 PTOAS 中的核心分形机制展开：通过 <strong>4 组高精度交互动图</strong>，系统拆解 <strong>5 维分形张量</strong>（如 <code>[1, 2, 4, 16, 16]</code>）、<code>NZ</code> 与 <code>ZZ</code> 的步长方向、<code>f32 / i32</code> 在 <code>C0=8</code> 与 <code>C0=16</code> 下的硬件规则，并完整复盘 <strong>PTOAS Issue #1813 / MR !611</strong> 中“多核按行切分 → <code>stride[1]</code> 算错 → 跨核踩内存”的真实案例。
+            本专题通过 <strong>4 组高精度交互动图</strong>，系统拆解昇腾 NPU 与 PTOAS 中的分形内存架构：2D 矩阵如何按 <code>16×C0</code> 砖块折叠为 <strong>5D NZ</strong>（如 <code>[1, 2, 4, 16, 16]</code>）、<code>NZ</code> 与 <code>ZZ</code> 排布及步长方向的本质差异、<code>f32 / i32</code> 在 <code>C0=8</code>（Channel Split）与 <code>C0=16</code> 下的硬件粒度规则，以及多核切分（按行切 <code>d2</code> vs 按列切 <code>d1</code>）时 <code>stride[1]</code> 与 FixPipe 硬件寄存器的精确工作机制。
           </p>
           <div class="hero-actions">
             <a class="cta-primary" href="#sec-5d">从 01 · 5D 折叠动图开始 →</a>
-            <a class="cta-secondary" href="#sec-case">直达 04 · stride[1] 踩内存复盘</a>
+            <a class="cta-secondary" href="#sec-case">直达 04 · 多核切分与 stride[1]</a>
             <a class="cta-secondary" href="../">← 返回 Ascend EmitC 手册</a>
           </div>
         </div>
@@ -166,8 +166,8 @@
             <div class="kpi-label">32B 普通 DMA vs L0C 16×16 分形、FP32 Channel Split 与 INT32 限制</div>
           </div>
           <div class="kpi-cell">
-            <div class="kpi-val">PTOAS !611</div>
-            <div class="kpi-label">多核切行 <code>d2: 4→2</code> 触发 <code>pto-isa</code> 丢 <code>gStride1</code>：EmitC 拦截 + VPTO 根治</div>
+            <div class="kpi-val">stride[1] 保留</div>
+            <div class="kpi-label">多核按行切分 <code>d2</code> 后父列块步长不变，硬件须透传真实 <code>dst_stride</code></div>
           </div>
         </div>
       </header>
@@ -192,7 +192,7 @@
             <h3><span class="sim-tag">SIM F1</span>交互式 5 步拆解：64×32 矩阵如何折成 5D NZ 并映射进一维 GM 显存</h3>
           </div>
           <p class="card-sub">
-            点击上方 5 个步骤逐层观察 <code>d0~d4</code> 与 <code>strides</code> 的物理含义；也可以直接将鼠标<strong>悬停或点击画布里任意一块砖（<code>#0~#7</code>）</strong>，在 2D 矩阵与 1D 显存之间双向定位并实时算出精确地址偏移！
+            点击上方 5 个步骤逐层观察 <code>d0~d4</code> 与 <code>strides</code> 的物理含义；也可以直接将鼠标<strong>悬停或点击画布里任意一块砖（<code>#0~#7</code>）</strong>，在 2D 矩阵与 1D 显存之间双向定位并实时算出精确地址偏移。
           </p>
 
           <div class="hud-bar no-term-link">
@@ -201,7 +201,7 @@
               <button type="button" class="seg-btn" data-f1-step="1">② 砖块内 d3×d4</button>
               <button type="button" class="seg-btn" data-f1-step="2">③ 竖叠行块 d2</button>
               <button type="button" class="seg-btn" data-f1-step="3">④ 跨列换块 d1</button>
-              <button type="button" class="seg-btn" data-f1-step="4">⑤ 切行后 stride[1] 陷阱</button>
+              <button type="button" class="seg-btn" data-f1-step="4">⑤ 按行切分与 stride[1]</button>
             </div>
             <div class="hud-right">
               <button type="button" class="btn btn-sm active" id="f1AutoBtn">↻ 自动步进: 开</button>
@@ -247,7 +247,7 @@
 
           <div class="fnz-formula-bar no-term-link">
             <span>线性地址公式：<strong>idx = d0×2048 + d1×1024 + d2×256 + d3×16 + d4×1</strong></span>
-            <span class="fnz-probe-pill" id="f1ProbeLbl">提示：悬停画布任意砖块 #0~#7 查看精确坐标与字节偏移</span>
+            <span class="fnz-probe-pill" id="f1ProbeLbl">提示：悬停或点击画布任意砖块 #0~#7 查看精确坐标与字节偏移</span>
           </div>
 
           <div class="info-panel" id="f1Info">
@@ -314,7 +314,7 @@
           <h2>NZ vs ZZ 深度对比：<code>stride[1]</code> 到底是行距还是列距？</h2>
         </div>
         <p class="chapter-intro">
-          昇腾分形名字由<strong>两个字母</strong>组成：<strong>第一个字母 = 砖块之间的排布顺序（外层大顺序）</strong>，<strong>第二个字母 = 每块砖内部的元素顺序（内层小顺序）</strong>。字母 <strong>N</strong> 代表“竖着走完一列再斜跳下一列顶端”（列优先），字母 <strong>Z</strong> 代表“横着走完一行再斜跳下一行左端”（行优先）。因此，同样叫 <code>stride[1]</code>，它在 <code>NZ</code> 与 <code>ZZ</code> 里的物理方向<strong>完全相反</strong>！
+          昇腾分形名字由<strong>两个字母</strong>组成：<strong>第一个字母 = 砖块之间的排布顺序（外层大顺序）</strong>，<strong>第二个字母 = 每块砖内部的元素顺序（内层小顺序）</strong>。字母 <strong>N</strong> 代表“竖着走完一列再斜跳下一列顶端”（列优先），字母 <strong>Z</strong> 代表“横着走完一行再斜跳下一行左端”（行优先）。因此，同样叫 <code>stride[1]</code>，它在 <code>NZ</code> 与 <code>ZZ</code> 里的物理方向<strong>完全相反</strong>。
         </p>
 
         <div class="card">
@@ -406,7 +406,7 @@
           <h2>为什么有时 <code>C0=8</code>，有时 <code>C0=16</code>？32B 对齐与 FP32 Channel Split</h2>
         </div>
         <p class="chapter-intro">
-          这也是 PTOAS Issue <strong>#1813</strong> 的直接导火索：为什么旧代码里一度写死“<code>f32</code> 的 NZ 视图最后一维必须等于 <code>8</code>”，后来又发现 <code>L0C (Acc) → GM</code> 写回 <code>f32</code> 时 <code>C0=16</code> 才是常态、<code>i32</code> 甚至<strong>只能</strong> <code>C0=16</code>？根本原因在于昇腾芯片里存在<strong>两套不同的硬件粒度</strong>：
+          同样是 4 字节类型（<code>f32</code> / <code>i32</code>），为什么普通 DMA 搬运要求 NZ 视图最后一维 <code>shape[4] (C0) == 8</code>，而 Cube 累加器 <code>L0C (Acc) → GM</code> 写回时 <code>C0=16</code> 才是默认形态、<code>i32</code> 甚至<strong>只能</strong>用 <code>C0=16</code>？根本原因在于昇腾芯片中存在<strong>两套不同的硬件粒度</strong>：
         </p>
 
         <div class="concept-grid">
@@ -416,7 +416,7 @@
           </div>
           <div class="concept-item">
             <h4>粒度 ②：Cube 累加器 L0C（Acc → GM FixPipe）→ 16×16 物理分形</h4>
-            <p>Cube 乘加结果存在 L0C，物理形状天然是 <strong><code>16×16</code> 个元素</strong>（4B 时占 1024B）。写回 GM NZ 时默认直接输出 <strong><code>C0 = 16</code></strong>；只有 <strong><code>f32 → f32</code></strong> 额外配备了硬件 <strong>Channel Split</strong>（<code>Xt[42] = 1</code>），能把 16 列从中间劈成两份 <code>16×8</code>（<code>C0 = 8</code>）！<strong><code>i32</code> 硬件无此开关</strong>。</p>
+            <p>Cube 乘加结果存在 L0C，物理形状天然是 <strong><code>16×16</code> 个元素</strong>（4B 时占 1024B）。写回 GM NZ 时默认直接输出 <strong><code>C0 = 16</code></strong>；只有 <strong><code>f32 → f32</code></strong> 额外配备了硬件 <strong>Channel Split</strong>（<code>Xt[42] = 1</code>），能把 16 列从中间拆成两份 <code>16×8</code>（<code>C0 = 8</code>），而 <strong><code>i32</code> 硬件无此通路</strong>。</p>
           </div>
         </div>
 
@@ -425,7 +425,7 @@
             <h3><span class="sim-tag">SIM F3</span>交互式硬件粒度与 Channel Split 模拟器：按通路 × 数据类型验算合法 <code>C0</code></h3>
           </div>
           <p class="card-sub">
-            切换不同“数据通路”与“源→目标类型”，实时观察 32B DMA 块与 L0C <code>16×16</code> 分形如何落盘、<code>Xt[42] channelSplitEn</code> 与 <code>Xt[38:34] pre_quant</code> 控制位如何置位，以及为什么 <code>i32 → i32 (C0=8)</code> 会被编译器拒绝。
+            切换不同“数据通路”与“源→目标类型”，实时观察 32B DMA 块与 L0C <code>16×16</code> 分形如何落盘、<code>Xt[42] channelSplitEn</code> 与 <code>Xt[38:34] pre_quant</code> 控制位如何置位，以及为什么 <code>i32 → i32 (C0=8)</code> 不合法。
           </p>
 
           <div class="fnz-c0-bar no-term-link">
@@ -456,7 +456,7 @@
           <div class="fnz-verdict-row no-term-link">
             <div class="fnz-metric-box">
               <div class="fnz-metric-lbl">合法性判定</div>
-              <div class="fnz-metric-val ok" id="f3Verdict">✅ 合法（默认无拆列）</div>
+              <div class="fnz-metric-val ok" id="f3Verdict">✅ 合法（L0C 默认原样写出）</div>
             </div>
             <div class="fnz-metric-box">
               <div class="fnz-metric-lbl">硬件寄存器控制位（FixPipe Xt）</div>
@@ -474,9 +474,9 @@
         </div>
 
         <div class="callout">
-          <div class="callout-title">为什么 PTOAS 不在 <code>make_tensor_view</code> 里拦截 <code>shape[4]</code>，而必须推迟到 <code>tload / tstore</code>？</div>
+          <div class="callout-title">设计原则：为什么 <code>C0</code> 校验绑定在 <code>tload / tstore</code> 而非 <code>make_tensor_view</code>？</div>
           <p style="margin:0;">
-            <code>make_tensor_view</code> 只是给裸指针 <code>__gm__ T*</code> 贴上 <code>shape</code> 与 <code>strides</code> 标签的<strong>零拷贝元数据操作</strong>——它此刻并不知道这张 <code>f32</code> NZ 视图一会儿会被 <code>Vec/Mat</code>（只接受 <code>C0=8</code>）消费，还是被 <code>Acc FixPipe</code>（支持 <code>C0=16</code> 和 <code>C0=8</code>）消费！如果一刀切在 <code>make_tensor_view</code> 强制 <code>shape[4] == 32 / sizeof(T)</code>，就会把完全合法的 <code>Acc → GM f32/i32 (C0=16)</code> 全部误杀。因此 MR <strong>!611</strong> 将检查准确下沉到了消费端 <code>tload / tstore / tprefetch</code> 的 verifier 中。
+            <code>make_tensor_view</code> 是给裸指针 <code>__gm__ T*</code> 附加 <code>shape</code> 与 <code>strides</code> 的<strong>零拷贝元数据构造</strong>，声明视图时还无法确定下游消费者是普通 <code>Vec / Mat</code> DMA（只支持 <code>32 / sizeof(T)</code>）还是 <code>Acc FixPipe</code>（支持 <code>C0=16</code> 及 FP32 <code>C0=8</code> Channel Split）。因此合法 <code>C0</code> 的判定取决于实际执行搬运的 <code>tload / tstore / tprefetch</code> 算子及其源/目标内存层级。
           </p>
         </div>
 
@@ -513,7 +513,7 @@
                 <td>Acc (L0C) → GM <code>tstore</code> (NZ)</td>
                 <td><code>f32 → f16 / bf16</code></td>
                 <td><strong>仅 <code>16</code></strong></td>
-                <td>必须显式配置 <code>pre_quant</code>：<code>Xt[38:34] = F322F16(1) / F322BF16(16)</code>，否则默认 <code>NoQuant</code> 会写出错精度！</td>
+                <td>需显式配置随路转换 <code>pre_quant</code>：<code>Xt[38:34] = F322F16(1) / F322BF16(16)</code></td>
               </tr>
               <tr>
                 <td>Acc (L0C) → GM <code>tstore</code> (NZ)</td>
@@ -526,37 +526,36 @@
         </div>
       </section>
 
-      <!-- ================= 04: REAL-WORLD CASE STUDY (ROW SPLIT & STRIDE[1] BUG) ================= -->
+      <!-- ================= 04: MULTI-CORE PARTITIONING & STRIDE[1] MECHANICS ================= -->
       <section class="chapter" id="sec-case">
         <div class="chapter-head">
           <span class="chapter-idx">04</span>
-          <h2>真实踩坑复盘：多核按行切分（<code>d2: 4→2</code>）与 <code>stride[1]</code> 踩内存 Bug</h2>
+          <h2>多核分块切分与 <code>stride[1]</code> 写回原理（按行切 <code>d2</code> vs 按列切 <code>d1</code>）</h2>
         </div>
         <p class="chapter-intro">
-          理解了 5D NZ 的结构后，我们就能一秒看穿 <strong>PTOAS MR !611</strong> 评审期间挖出的那个极其隐蔽的 <strong>P1 内存踩踏 Bug</strong>：假设有一张 <code>64×32 f32 (C0=16)</code> 的父 GM NZ 矩阵 <code>[1, 2, 4, 16, 16]</code>（<code>strides = [2048, 1024, 256, 16, 1]</code>），多核并行算矩阵乘时采用经典的 <strong>按 M 维（行）切分</strong>——
+          在多核并行矩阵乘中，多个 AI Core 通常通过 <code>partition_view</code> 共同写回同一张父 GM NZ 矩阵。设父矩阵为 <code>64×32 f32 (C0=16)</code>，即 <code>shape = [1, 2, 4, 16, 16]</code>、<code>strides = [2048, 1024, 256, 16, 1]</code>。当按 <strong>M 维（行块 <code>d2</code>）</strong> 与按 <strong>N 维（列块 <code>d1</code>）</strong> 切分时，子分区在一维显存中的连续性截然不同：
         </p>
 
-        <div class="beginner-box warn-box">
-          <strong>案发现场为什么只在“按行切分”时爆炸？</strong>
-          <br/>• <strong>Core 0</strong> 负责上半 <code>32×32</code>：通过 <code>partition_view</code> 切出 <code>shape = [1, 2, 2, 16, 16]</code>（需要写 <strong><code>#0, #1</code></strong> 和 <strong><code>#4, #5</code></strong>），但它在父矩阵里的列块跨度 <strong><code>stride[1]</code> 依然是 <code>1024</code></strong>！
-          <br/>• <strong>Core 1</strong> 负责下半 <code>32×32</code>：偏移 <code>[0, 0, 2, 0, 0]</code>（基址 <code>+512</code>），需要写 <strong><code>#2, #3</code></strong> 和 <strong><code>#6, #7</code></strong>。
-          <br/>• <strong>致命错误：</strong>由于 <code>#2, #3</code> 在一维显存里<strong>夹在 <code>#1</code> 和 <code>#4</code> 中间</strong>，如果后端（如当前 <code>pto-isa</code> 与改前的 A5 <code>tstore.py</code>）丢弃了真实的 <code>gStride1 = 1024</code>，转而按子分区形状 <code>d2 = 2</code> 重新算出紧凑步长 <code>(2×16+15)/16×16×16 = 512</code>，Core 0 写完第 0 列的 <code>#0, #1</code> 后只跳 <code>+512</code>——<strong>一脚踩进 Core 1 的 <code>#2, #3</code>，而自己的 <code>#4, #5</code> 彻底漏写！</strong>
+        <div class="beginner-box">
+          <strong>为什么按行切分（<code>d2: 4 → 2</code>）必须保留父步长 <code>stride[1] = 1024</code>？</strong>
+          <br/>• <strong>Core 0</strong> 负责上半 <code>32×32</code>：切出子分区 <code>shape = [1, 2, 2, 16, 16]</code>（写入 <strong><code>#0, #1</code></strong> 与 <strong><code>#4, #5</code></strong>），但它在父矩阵中的列块跨度 <strong><code>stride[1]</code> 仍是 <code>1024</code></strong>。
+          <br/>• <strong>Core 1</strong> 负责下半 <code>32×32</code>：偏移 <code>[0, 0, 2, 0, 0]</code>（基址 <code>+512</code>），写入 <strong><code>#2, #3</code></strong> 与 <strong><code>#6, #7</code></strong>。
+          <br/>• <strong>核心结论：</strong>在一维显存里，Core 1 的 <code>#2, #3</code> <strong>夹在 Core 0 的 <code>#1</code> 和 <code>#4</code> 中间</strong>！因此硬件写完第 0 列块（<code>#0, #1</code>）后，必须使用真实父步长 <code>dst_stride = stride[1] = 1024</code> 才能跨过 <code>#2, #3</code> 落到 <code>#4, #5</code>；若误按子块大小重算紧凑步长 <code>2 × 16 × 16 = 512</code>，写头就会直接覆盖 Core 1 的 <code>#2, #3</code>！
         </div>
 
         <div class="card">
           <div class="card-head">
-            <h3><span class="sim-tag">SIM F4</span>全链路案发现场动图：改前踩内存 vs EmitC 编译拦截 vs A5 VPTO 根治 vs 按列切分对比</h3>
+            <h3><span class="sim-tag">SIM F4</span>多核切分写回轨迹动图：保留父 <code>stride[1]</code> vs 误用紧凑步长 vs 按列切分对照</h3>
           </div>
           <p class="card-sub">
-            依次切换 4 种模式，同时追踪上方 <strong>IR → 后端 → 硬件</strong> 流水线、左下 <strong>Core 0 / Core 1 2D 分区</strong>与右下 <strong>一维 GM 显存写头跳跃轨迹</strong>，彻底看清为什么按行切会出事、按列切没事、以及 EmitC 与 VPTO 为何采取不同治理策略。
+            切换下方 3 种场景，同步观察上方 <strong>IR → 步长解析 → FixPipe 硬件写回</strong> 链路、左下 <strong>Core 0 / Core 1 2D 切分区域</strong>与右下 <strong>GM 一维显存写头跳跃轨迹</strong>。
           </p>
 
           <div class="hud-bar no-term-link">
-            <div class="seg-group" role="tablist" aria-label="案例执行路径切换">
-              <button type="button" class="seg-btn active" data-f4-mode="bug">🔴 改前 / pto-isa（丢 gStride1 → 踩 Core 1）</button>
-              <button type="button" class="seg-btn" data-f4-mode="emitc">🟡 改后 EmitC（编译期拦截）</button>
-              <button type="button" class="seg-btn" data-f4-mode="vpto">🟢 改后 A5 VPTO（用真实 1024）</button>
-              <button type="button" class="seg-btn" data-f4-mode="colsplit">🔵 对比：按列切 d1（为什么安全）</button>
+            <div class="seg-group" role="tablist" aria-label="多核切分写回场景切换">
+              <button type="button" class="seg-btn active" data-f4-mode="correct">✅ 按行切 d2（保留父 stride[1] = 1024）</button>
+              <button type="button" class="seg-btn" data-f4-mode="wrong">⚠️ 错误示范：按子块重算 512（覆盖 Core 1）</button>
+              <button type="button" class="seg-btn" data-f4-mode="colsplit">🔵 对照：按列切 d1（单列块连续写）</button>
             </div>
             <div class="hud-right">
               <div class="seg-group">
@@ -577,35 +576,35 @@
               <div class="fnz-metric-val" id="f4MetaShape">shape=[1,2,2,16,16] · stride[1]=1024</div>
             </div>
             <div class="fnz-metric-box">
-              <div class="fnz-metric-lbl">后端实际下发 dstStride（Xm[63:32]）</div>
-              <div class="fnz-metric-val err" id="f4MetaStride">512（按子块 d2=2 错算 ❌）</div>
+              <div class="fnz-metric-lbl">硬件描述符 dstStride（Xm[63:32]）</div>
+              <div class="fnz-metric-val ok" id="f4MetaStride">1024（直接透传父 stride[1] ✅）</div>
             </div>
             <div class="fnz-metric-box">
-              <div class="fnz-metric-lbl">GM 显存写回结局</div>
-              <div class="fnz-metric-val err" id="f4MetaOutcome">💥 踩坏 Core 1 (#2,#3) · 漏写 #4,#5</div>
+              <div class="fnz-metric-lbl">GM 显存写回结果</div>
+              <div class="fnz-metric-val ok" id="f4MetaOutcome">✅ 精准落盘 #4,#5 · Core 1 (#2,#3) 完好</div>
             </div>
           </div>
 
           <div class="info-panel" id="f4Info">
-            <strong>🔴 改前 / <code>pto-isa</code> 现状（静默数据损坏）：</strong>PTO IR 的 <code>partition_view</code> 正确携带了 <code>stride[1] = 1024</code>，但 <code>pto-isa</code> 在 <code>TStoreAcc → TStoreAccNZ</code> 调用处直接丢掉了 <code>gStride1</code>，内部按 <code>(gShape2*gShape3 + 15)/16 * 16 * c0Size = 512</code> 编码 <code>Xm[63:32]</code>，导致 Core 0 写第 1 列块时精准落进 Core 1 的 <code>#2, #3</code>！
+            <strong>✅ 正确方式（按行切分 + 透传父 <code>stride[1] = 1024</code>）：</strong><code>partition_view</code> 保持父矩阵列块跨度 <code>1024</code>，写入硬件描述符 <code>Xm[63:32]</code> 后，Core 0 写完第 0 列块 <code>#0, #1</code> 会精准跳过 Core 1 的 <code>#2, #3</code>，准确落盘到第 1 列块 <code>#4, #5</code>。
           </div>
         </div>
       </section>
 
-      <!-- ================= 05: EXACT CODE WALKTHROUGH & CHECKLIST ================= -->
+      <!-- ================= 05: PTO IR, HARDWARE REGISTERS & CHECKLIST ================= -->
       <section class="chapter" id="sec-code">
         <div class="chapter-head">
           <span class="chapter-idx">05</span>
-          <h2>源码逐行对照：Bug 根源、PTOAS 双后端治理与自查清单</h2>
+          <h2>PTO IR 标准写法、FixPipe 寄存器编码与核心自查清单</h2>
         </div>
         <p class="chapter-intro">
-          以下是对应于 <code>pto-isa</code>（<code>master</code>）与 <code>PTOAS</code>（GitCode MR <code>!611</code>）的真实源码精简对照。右侧代码展示了为什么 <strong>A5 VPTO 路径能直接修好</strong>（不走 <code>pto-isa</code>，由 TileLib 直出 <code>pto.mte_l0c_gm</code>），而 <strong>EmitC 路径在 <code>pto-isa</code> 上游合入修复前必须做编译期防线</strong>。
+          下面给出 5D NZ 视图定义与多核按行切分写回的标准 <code>.pto</code> IR 写法，以及底层 FixPipe 指令（<code>copy_matrix_cc_to_gm</code> / <code>pto.mte_l0c_gm</code>）将 <code>mSize</code>、<code>nSize</code>、<code>dstStride</code>、<code>channelSplitEn</code> 与 <code>pre_quant</code> 编码进 64 位寄存器 <code>Xm / Xt</code> 的精确位域。
         </p>
 
         <div class="grid-2">
           <div class="code-panel">
             <div class="code-bar">
-              <div class="code-bar-left"><span class="code-dot"></span><span>① 触发案例 PTO IR（按行切分 d2: 4 → 2）</span></div>
+              <div class="code-bar-left"><span class="code-dot"></span><span>① PTO IR：5D NZ 视图定义与多核按行切分写回</span></div>
               <div class="code-bar-actions"><button type="button" class="code-act-btn" data-copy-block="codeFtoIr">复制 IR</button></div>
             </div>
             <div class="code-body" id="codeFtoIr"></div>
@@ -613,67 +612,42 @@
 
           <div class="code-panel">
             <div class="code-bar">
-              <div class="code-bar-left"><span class="code-dot" style="background:#fb7185;"></span><span>② PTO-ISA 现状 BUG 与修复 DIFF（A5 / A2A3）</span></div>
-              <div class="code-bar-actions"><button type="button" class="code-act-btn" data-copy-block="codePtoIsaBug">复制 C++</button></div>
+              <div class="code-bar-left"><span class="code-dot" style="background:#34d399;"></span><span>② 硬件描述符编码：FixPipe Xm / Xt 位域与步长计算</span></div>
+              <div class="code-bar-actions"><button type="button" class="code-act-btn" data-copy-block="codeHwReg">复制 C++</button></div>
             </div>
-            <div class="code-body" id="codePtoIsaBug"></div>
+            <div class="code-body" id="codeHwReg"></div>
           </div>
-        </div>
-
-        <div class="grid-2" style="margin-top:18px;">
-          <div class="code-panel">
-            <div class="code-bar">
-              <div class="code-bar-left"><span class="code-dot" style="background:#fbbf24;"></span><span>③ PTOAS EmitC 防线（PTOToEmitC/LoadStore/TStore.cpp）</span></div>
-              <div class="code-bar-actions"><button type="button" class="code-act-btn" data-copy-block="codeEmitcGuard">复制 C++</button></div>
-            </div>
-            <div class="code-body" id="codeEmitcGuard"></div>
-          </div>
-
-          <div class="code-panel">
-            <div class="code-bar">
-              <div class="code-bar-left"><span class="code-dot" style="background:#34d399;"></span><span>④ PTOAS A5 VPTO 根治（lib/TileOps/a5/tstore.py）</span></div>
-              <div class="code-bar-actions"><button type="button" class="code-act-btn" data-copy-block="codeVptoFix">复制 Python</button></div>
-            </div>
-            <div class="code-body" id="codeVptoFix"></div>
-          </div>
-        </div>
-
-        <div class="callout warn" style="margin-top:18px;">
-          <div class="callout-title">附带收获：MR !611 同步修复的第二个 P1（A5 TileLib <code>f32 → f16/bf16</code> 漏配 <code>pre_quant</code>）</div>
-          <p style="margin:0;">
-            在代码 panel ④ 中可以顺便注意 <code>pre_quant</code> 那几行：当 A5 VPTO 将 L0C <code>f32</code> 以 NZ 格式直接写回 <code>f16 / bf16</code> GM 时，关闭 Channel Split 后 verifier 会放行，但早期模板漏传了 <code>pre_quant</code>，导致硬件描述符 <code>Xt[38:34]</code> 保持 <code>NoQuant (0)</code>。MR !611 补上了显式 <code>(pto.f16(1.0), "f32_f16")</code> 与 <code>(pto.bf16(1.0), "f32_bf16")</code>，硬件寄存器 <code>Xt</code> 正确编入 <code>F322F16 (1 &lt;&lt; 34)</code> 与 <code>F322BF16 (16 &lt;&lt; 34)</code>。
-          </p>
         </div>
 
         <div class="tbl-wrap" style="margin-top:18px;">
           <table>
             <thead>
               <tr>
-                <th>编写 NZ 算子核心自查项</th>
-                <th>快速验证公式 / 检查项</th>
-                <th>踩坑症状</th>
+                <th>NZ 分形开发核心自查项</th>
+                <th>验证公式与硬件约束</th>
+                <th>违反后果</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td><strong>1. 先分清 NZ 与 ZZ 的维度顺序</strong></td>
-                <td>NZ = <code>[E, N1, M1, 16, C0]</code>（<code>stride[1]</code> 是列块距）；ZZ = <code>[E, M1, N1, 16, C0]</code>（<code>stride[1]</code> 是行块距）</td>
-                <td>矩阵转置错位、数据斜着乱排</td>
+                <td><strong>1. 分清 NZ 与 ZZ 的维度顺序</strong></td>
+                <td>NZ = <code>[E, N1, M1, 16, C0]</code>（<code>stride[1]</code> 为列块距）；ZZ = <code>[E, M1, N1, 16, C0]</code>（<code>stride[1]</code> 为行块距）</td>
+                <td>矩阵转置错位、砖块次序混乱</td>
               </tr>
               <tr>
-                <td><strong>2. 按通路选对 <code>C0</code>（<code>shape[4]</code>）</strong></td>
-                <td>普通 Vec/Mat DMA 恒用 <code>32/sizeof(T)</code>；Acc→GM <code>f32</code> 用 <code>16</code>（或 <code>8</code> 开 Channel Split），<code>i32</code> 只允许 <code>16</code></td>
+                <td><strong>2. 按数据通路选对 <code>C0</code>（<code>shape[4]</code>）</strong></td>
+                <td>普通 Vec/Mat DMA 恒用 <code>32 / sizeof(T)</code>；Acc→GM <code>f32</code> 可用 <code>16</code>（或 <code>8</code> 开 Channel Split），<code>i32</code> 仅允许 <code>16</code></td>
                 <td>Verifier 报错或硬件写出半列错位</td>
               </tr>
               <tr>
-                <td><strong>3. 切行（改 <code>d2</code>）时紧盯 <code>stride[1]</code></strong></td>
-                <td>切 <code>d2</code> 后父 <code>stride[1] &gt; d2×16×C0</code>：A5 VPTO 原生支持；EmitC 在 <code>pto-isa</code> 修好前仅允许 <code>d1=1</code> 或紧凑视图</td>
-                <td>EmitC 编译期报错（改前会静默踩相邻核内存！）</td>
+                <td><strong>3. 按行切分（改 <code>d2</code>）须保留父 <code>stride[1]</code></strong></td>
+                <td>当 <code>d1 &gt; 1</code> 且子块 <code>d2</code> 小于父矩阵行块数时，<code>dst_stride</code> 必须取父视图 <code>stride[1]</code>，不可用 <code>d2×16×C0</code> 替代</td>
+                <td>写第 1 列块时跨核覆盖相邻核数据</td>
               </tr>
               <tr>
-                <td><strong>4. 跨精度写回核对 <code>pre_quant</code></strong></td>
-                <td><code>L0C(f32) → GM(f16/bf16)</code> 必须检查 <code>Xt[38:34]</code> 是否编入 <code>F322F16 / F322BF16</code></td>
-                <td>数值全乱（硬件按 <code>NoQuant</code> 直接截断/错解释）</td>
+                <td><strong>4. 跨精度写回须配置 <code>pre_quant</code></strong></td>
+                <td><code>L0C(f32) → GM(f16/bf16)</code> 须在 <code>Xt[38:34]</code> 显式设置 <code>F322F16 (1)</code> 或 <code>F322BF16 (16)</code></td>
+                <td>硬件按 <code>NoQuant</code> 写出，结果精度错误</td>
               </tr>
             </tbody>
           </table>
@@ -698,7 +672,7 @@
   </div>
 
   <!-- COMMAND PALETTE -->
-  <div class="cmd-overlay" id="cmdOverlay" role="dialog" aria-modal="true" aria-label="分形案例页面搜索">
+  <div class="cmd-overlay" id="cmdOverlay" role="dialog" aria-modal="true" aria-label="分形布局页面搜索">
     <div class="cmd-dialog">
       <div class="cmd-input-row">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -715,6 +689,6 @@
   <script src="../../js/glossary-data.js?v=20261210a"></script>
   <script src="../../js/term-linker.js?v=20261210a"></script>
   <script src="../../js/page-common.js?v=20261210a"></script>
-  <script src="../../js/page-ascend-fractal.js?v=20261210b"></script>
+  <script src="../../js/page-ascend-fractal.js?v=20261210c"></script>
 </body>
 </html>

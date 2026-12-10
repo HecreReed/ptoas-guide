@@ -1,5 +1,5 @@
-// Ascend Fractal Layout (NZ / ZZ), C0 / Channel Split & MR !611 stride[1] Case Study Controller
-// 4 High-DPI Interactive Sims (SIM F1..F4) + Exact Source Walkthrough + Cmd+K Chrome
+// Ascend Fractal Layout (NZ / ZZ), C0 / Channel Split & Multi-Core Partition Stride Controller
+// 4 High-DPI Interactive Sims (SIM F1..F4) + Standard IR / Register Reference + Cmd+K Chrome
 'use strict';
 
 const F1_W = 920, F1_H = 456;
@@ -64,7 +64,7 @@ const F1_STEP_INFOS = [
   '<strong>② 最小单元 <code>d3 × d4</code>（16 行 × 16 列砖块）：</strong>最后两维 <code>[16, 16]</code> 就是一块 256 元素小砖。砖块内部按行连续存放（内 Z 顺序）：横向同行 <code>d4 + 1</code> 偏移 <code>+1</code>（<code>stride[4]=1</code>），换行 <code>d3 + 1</code> 偏移 <code>+16</code>（<code>stride[3]=16</code>）。',
   '<strong>③ 纵向竖叠 <code>d2 = 4</code>（行块数 M1）：</strong>每竖列由 4 块砖自上而下叠成（<code>4 × 16 = 64</code> 行）。由于内存里 <code>#0, #1, #2, #3</code> 紧挨排列，行块下标 <code>d2 + 1</code> 跳过正好一块砖：<code>stride[2] = 16 × 16 = 256</code>。',
   '<strong>④ 横向换列 <code>d1 = 2</code>（列块数 N1）：</strong>第 0 列块的 4 块砖 <code>#0..#3</code> 占满 <code>0..1023</code>，所以从 <code>#0</code> 横向跳到右边第 1 列开头 <code>#4</code>，必须在内存里跨过一整列 4 块砖：<strong><code>stride[1] = 4 × 256 = 1024</code></strong>！',
-  '<strong>⑤ 按行切分（<code>d2: 4 → 2</code>）后的致命陷阱：</strong>只切出上半 2 行块（<code>#0,#1</code> 与 <code>#4,#5</code>）时，子分区 <code>d2</code> 变成 <code>2</code>，但 <code>#2, #3</code> <strong>依然夹在内存中间</strong>！因此真实的 <code>stride[1]</code> 仍是 <strong><code>1024</code></strong>，若按子块错算成 <code>2 × 256 = 512</code>，第 1 列就会直接写踩 <code>#2, #3</code>！'
+  '<strong>⑤ 按行切分（<code>d2: 4 → 2</code>）与 <code>stride[1]</code> 保持不变：</strong>只切出上半 2 行块（<code>#0,#1</code> 与 <code>#4,#5</code>）时，子分区 <code>d2</code> 变成 <code>2</code>，但 <code>#2, #3</code> <strong>依然夹在显存中间</strong>！因此真实的列块跨度 <code>stride[1]</code> 仍是 <strong><code>1024</code></strong>，不能按子块重算成 <code>2 × 256 = 512</code>。'
 ];
 
 // Geometry for F1 hit-testing & rendering
@@ -210,10 +210,10 @@ function drawF1(ctx, t) {
       if (i < 4) return { fill: th.blueFill, stroke: th.panelBorder, text: th.muted, lw: 1.1, alpha: 0.52 };
       return { fill: th.panel2, stroke: th.panelBorder, text: th.muted, lw: 1.0, alpha: 0.35 };
     }
-    // Step 4: row slicing trap
+    // Step 4: row slicing stride[1] retention
     if (i === 0 || i === 1) return { fill: th.greenFill, stroke: th.green, text: th.greenText, lw: 1.8, alpha: 1 };
     if (i === 2 || i === 3) return { fill: th.roseFill, stroke: th.rose, text: th.roseText, lw: 2.0, alpha: 1 };
-    if (i === 4 || i === 5) return { fill: th.amberFill, stroke: th.amber, text: th.amberText, lw: 1.8, alpha: 1 };
+    if (i === 4 || i === 5) return { fill: th.greenFill, stroke: th.green, text: th.greenText, lw: 1.8, alpha: 1 };
     return { fill: th.panel2, stroke: th.panelBorder, text: th.muted, lw: 1.0, alpha: 0.38 };
   };
 
@@ -240,7 +240,7 @@ function drawF1(ctx, t) {
     } else {
       txt(ctx, `#${b.idx}`, b.x + b.w / 2, b.y + 18, st.text, 12.6, 'center', '800', true);
       const subTag = (step === 4 && probe < 0)
-        ? (b.idx <= 1 ? 'Core0 第0列' : (b.idx <= 3 ? 'Core1 💥被踩' : (b.idx <= 5 ? 'Core0 应写此' : 'Core1')))
+        ? (b.idx <= 1 ? 'Core0 第0列' : (b.idx <= 3 ? 'Core1 夹在中间' : (b.idx <= 5 ? 'Core0 第1列' : 'Core1')))
         : `off ${b.offset} (${b.d1},${b.d2})`;
       txt(ctx, subTag, b.x + b.w / 2, b.y + 37, st.alpha < 0.6 ? th.muted : th.ink2, 9.1, 'center', '600', true);
     }
@@ -277,9 +277,9 @@ function drawF1(ctx, t) {
     '砖块内部按行连续：s4 = 1，换行 s3 = C0 = 16',
     '每列竖着叠 4 块砖 (#0→#1→#2→#3)，相邻跳 +256',
     '横向跨越整列 4 块砖 (#0→#4)，步长 stride[1] = 1024',
-    '只写上半 #0,#1 和 #4,#5，但 #2,#3 仍在显存中间！'
+    '只写上半 #0,#1 和 #4,#5，#2,#3 依然夹在显存中间'
   ][step];
-  txt(ctx, leftFootTxt, 183, 392, step === 4 ? th.roseText : th.muted, 10.2, 'center', '700');
+  txt(ctx, leftFootTxt, 183, 392, step === 4 ? th.blueText : th.muted, 10.2, 'center', '700');
 
   // Draw 1D GM Bricks
   F1_RECTS.b1d.forEach(b => {
@@ -310,7 +310,6 @@ function drawF1(ctx, t) {
     drawPacket(ctx, p0, p1, p2, (t * 0.7) % 1, th.violet, `#${probe}`);
     fnzPillBadge(ctx, 632, 132, `砖 #${probe}：d1=${b1.d1}, d2=${b1.d2} → 显存偏移 ${b1.offset} 元素 (${b1.offset * 4} B)`, th.violet, th.violetFill, 320, 26);
   } else if (step === 0) {
-    // Sweeping arrows across Col 0 (#0->#3) and Col 1 (#4->#7)
     const pCol0 = Math.min(1, localU * 2);
     const pCol1 = Math.max(0, (localU - 0.5) * 2);
     drawArrow(ctx, cx1(0), 192, cx1(3), 192, th.blue, 2.3);
@@ -324,14 +323,12 @@ function drawF1(ctx, t) {
     }
     txt(ctx, '一维内存永远只有一根线，NZ 就是“列优先把 8 块砖排成一列火车”', 632, 114, th.muted, 11, 'center', '600');
   } else if (step === 1) {
-    // Zoom callout for brick #0
     rrect(ctx, 404, 98, 464, 98, 10, th.blueFill, th.blue, 1.5);
     txt(ctx, '放大一块砖 #0（偏移 0..255）：d3 = 16 行 × d4 = 16 列', 636, 122, th.blueText, 11.8, 'center', '800', true);
     txt(ctx, 'Row 0: [0, 1, 2, ..., 15]   →   Row 1: [16, 17, ..., 31]   →   Row 15: [240..255]', 636, 149, th.ink2, 10.6, 'center', '600', true);
     txt(ctx, '同行相邻 d4+1 ⇒ stride[4] = 1   |   砖内换行 d3+1 ⇒ stride[3] = C0 = 16', 636, 174, th.blue, 10.8, 'center', '700', true);
     drawArrow(ctx, 434, 196, cx1(0), 229, th.blue, 2.2);
   } else if (step === 2) {
-    // Three hops #0->#1->#2->#3
     for (let i = 0; i < 3; i++) {
       const p0 = { x: cx1(i), y: 228 }, p2 = { x: cx1(i + 1), y: 228 };
       const p1 = { x: (p0.x + p2.x) / 2, y: 162 };
@@ -343,27 +340,25 @@ function drawF1(ctx, t) {
     drawPacket(ctx, { x: cx1(seg), y: 228 }, { x: (cx1(seg) + cx1(seg + 1)) / 2, y: 162 }, { x: cx1(seg + 1), y: 228 }, su, th.amber, 'd2+1');
     fnzPillBadge(ctx, 560, 118, '每往下一块砖 (d2 + 1) 跳 stride[2] = 16 × 16 = 256 元素', th.blue, th.blueFill, 370, 26);
   } else if (step === 3) {
-    // Big arc #0 -> #4 (+1024)
     const p0 = { x: cx1(0), y: 228 }, p2 = { x: cx1(4), y: 228 };
     const p1 = { x: (p0.x + p2.x) / 2, y: 102 };
     fnzStrokeCurve(ctx, p0, p1, p2, th.green, 2.8, false, 1);
     drawPacket(ctx, p0, p1, p2, localU, th.green, '+1024');
     fnzPillBadge(ctx, (cx1(0) + cx1(4)) / 2, 112, '换到下一竖列 (d1 + 1)：必须跨过 4 块砖 ⇒ stride[1] = 1024', th.green, th.greenFill, 376, 26);
   } else {
-    // Step 4: compare wrong jump +512 vs true jump +1024
+    // Step 4: compare true parent stride +1024 vs wrong compact stride +512
     const p0 = { x: cx1(0), y: 228 };
     const pBad = { x: cx1(2), y: 228 }, cBad = { x: (cx1(0) + cx1(2)) / 2, y: 158 };
     const pGood = { x: cx1(4), y: 228 }, cGood = { x: (cx1(0) + cx1(4)) / 2, y: 92 };
-    fnzStrokeCurve(ctx, p0, cGood, pGood, th.green, 2.3, true, 1);
-    fnzStrokeCurve(ctx, p0, cBad, pBad, th.rose, 2.8, false, 1);
+    fnzStrokeCurve(ctx, p0, cGood, pGood, th.green, 2.8, false, 1);
+    fnzStrokeCurve(ctx, p0, cBad, pBad, th.rose, 2.2, true, 1);
     if (localU < 0.55) {
-      drawPacket(ctx, p0, cBad, pBad, localU / 0.55, th.rose, '+512💥');
+      drawPacket(ctx, p0, cGood, pGood, localU / 0.55, th.green, '+1024✅');
     } else {
-      drawRipple(ctx, cx1(2), 268, (localU - 0.55) / 0.45, th.rose);
-      drawPacket(ctx, p0, cGood, pGood, (localU - 0.55) / 0.45, th.green, '+1024✅');
+      drawPacket(ctx, p0, cBad, pBad, (localU - 0.55) / 0.45, th.rose, '+512⚠️');
     }
-    fnzPillBadge(ctx, 514, 174, '算错 +512 → 踩进 Core 1 的 #2 💥', th.rose, th.roseFill, 212, 23);
-    fnzPillBadge(ctx, 646, 108, '真实父步长 stride[1] = +1024 → 准确落到 #4 ✅', th.green, th.greenFill, 286, 24);
+    fnzPillBadge(ctx, 646, 108, '保留父 stride[1] = +1024 → 跨过 #2,#3 落到 #4 ✅', th.green, th.greenFill, 296, 24);
+    fnzPillBadge(ctx, 514, 174, '若按 d2=2 重算 +512 → 会落进 #2 ⚠️', th.rose, th.roseFill, 224, 23);
   }
 
   // Right panel bottom live box
@@ -378,12 +373,12 @@ function drawF1(ctx, t) {
       '砖块 #0 内部：idx(d3, d4) = 0 + d3×16 + d4×1  (共 16×16 = 256 个 f32 = 1024 B)',
       '第 0 列块内：#0=0, #1=256, #2=512, #3=768  (相邻恒差 stride[2] = 256)',
       '跨列跳转：#0(0) → #4(1024), #1(256) → #5(1280)  (恒差 stride[1] = 1024)',
-      '切分陷阱：d2 变为 2 后紧致公式算成 2×256 = 512，丢失了仍夹在中间的 #2,#3！'
+      '切分原则：d2 变为 2 后，父列块步长 stride[1] 仍为 1024（不可按子块重算为 512）'
     ][step];
-    txt(ctx, formulas, 634, 370, step === 4 ? th.roseText : th.ink2, 10.5, 'center', '700', true);
+    txt(ctx, formulas, 634, 370, step === 4 ? th.blueText : th.ink2, 10.5, 'center', '700', true);
   }
 
-  drawStageNote(ctx, '技巧：把鼠标移到任意砖块 #0~#7 上即可冻结对照 2D 位置与 1D 显存地址；点击任意步骤芯片可手动定格精读', th.muted);
+  drawStageNote(ctx, '技巧：把鼠标移到任意砖块 #0~#7 上即可对照 2D 位置与 1D 显存地址；点击任意步骤按钮可手动定格讲解', th.muted);
 }
 
 // =========================================================================
@@ -410,7 +405,6 @@ function drawF2Panel(ctx, px, py, pw, ph, kind, mode, t) {
   txt(ctx, shapeTag, px + pw - 81, py + 20.5, isNZ ? th.blueText : th.violetText, 9.6, 'center', '700', true);
 
   if (mode === 'inner') {
-    // Zoomed brick #0 inner-Z scan animation
     txt(ctx, '放大砖块 #0（16 行 × 16 列 = 256 元素，示意前 4×8 格）', px + pw / 2, py + 48, th.muted, 10.3, 'center', '600');
     const cols = 8, rows = 4, cw = 40, ch = 34, gx = 5, gy = 6;
     const ox = px + (pw - (cols * cw + (cols - 1) * gx)) / 2;
@@ -432,7 +426,6 @@ function drawF2Panel(ctx, px, py, pw, ph, kind, mode, t) {
         txt(ctx, `(${r},${c})`, cx + cw / 2, cy + 25, th.muted, 8, 'center', '500', true);
       }
     }
-    // Z-return diagonal dashed indicator from row 0 end to row 1 start
     const r0EndX = ox + (cols - 1) * (cw + gx) + cw / 2, r0EndY = oy + ch / 2;
     const r1StartX = ox + cw / 2, r1StartY = oy + (ch + gy) + ch / 2;
     drawArrow(ctx, ox + cw / 2, r0EndY, r0EndX, r0EndY, isNZ ? th.blue : th.violet, 1.8);
@@ -457,7 +450,6 @@ function drawF2Panel(ctx, px, py, pw, ph, kind, mode, t) {
     return { i, r, c, x, y, w: cw, h: ch, cx: x + cw / 2, cy: y + ch / 2 };
   };
 
-  // Column & row headers
   txt(ctx, '列块 0', ox + cw / 2, py + 45, th.muted, 10, 'center', '700');
   txt(ctx, '列块 1', ox + cw + gx + cw / 2, py + 45, th.muted, 10, 'center', '700');
   for (let r = 0; r < 4; r++) {
@@ -465,10 +457,9 @@ function drawF2Panel(ctx, px, py, pw, ph, kind, mode, t) {
   }
 
   const cells = Array.from({ length: 8 }, (_, i) => cellOf(i));
-  const traceProgress = (t * 1.15) % 8.4; // smooth 0..8.4
+  const traceProgress = (t * 1.15) % 8.4;
   const activeStep = Math.min(7, Math.floor(traceProgress));
 
-  // Highlight sets for s1 / s2
   const s1Pair = isNZ ? [0, 4] : [0, 2];
   const s2Pair = [0, 1];
 
@@ -486,7 +477,6 @@ function drawF2Panel(ctx, px, py, pw, ph, kind, mode, t) {
     txt(ctx, `#${cell.i}  (${cell.i * 256})`, cell.cx, cell.cy + 0.5, textCol, 11.2, 'center', '800', true);
   });
 
-  // Mode overlays (arrows & packets)
   if (mode === 'order') {
     for (let i = 1; i <= activeStep; i++) {
       const a = cells[i - 1], b = cells[i];
@@ -527,7 +517,6 @@ function drawF2Panel(ctx, px, py, pw, ph, kind, mode, t) {
     }
   }
 
-  // Mini 1D Memory strip at bottom of panel
   txt(ctx, isNZ ? '一维内存顺序（先排完列 0，再排列 1）：' : '一维内存顺序（先排完行 0，再排行 1）：', px + 18, py + 296, th.muted, 9.8, 'left', '600');
   const mw = 46, mg = 4, mox = px + (pw - (8 * mw + 7 * mg)) / 2, moy = py + 310;
   for (let i = 0; i < 8; i++) {
@@ -562,9 +551,8 @@ function drawF2(ctx, t) {
 // =========================================================================
 // SIM F3: C0=8 / C0=16, 32B DMA vs L0C 16x16 & FP32 CHANNEL SPLIT
 // =========================================================================
-let f3Path = 'acc';     // 'acc' | 'dma'
-let f3Case = 'f32_c16'; // for acc: f32_c16 | f32_c8 | i32_c16 | i32_c8 | f32_f16
-                        // for dma: dma_f32_c8 | dma_f32_c16 | dma_f16_c16 | dma_i8_c32
+let f3Path = 'acc';
+let f3Case = 'f32_c16';
 
 const F3_SPECS = {
   acc: {
@@ -583,7 +571,7 @@ const F3_SPECS = {
       dstTitle: 'GM NZ 目标砖块（C0 = 16）',
       dstKind: 'single_16x16',
       dstRowBytes: '64 B / 行 (16 × 4B)',
-      info: '<strong>Acc (L0C) → GM · <code>f32 → f32</code>（<code>C0 = 16</code>）：</strong>L0C 里的一块 <code>16×16</code> <code>f32</code> 分形（1024B）原封不动落盘为 GM 的一块 <code>16×16</code> NZ 砖，<code>Xt[42] channelSplitEn = 0</code>。这也是 <code>PTOAS #1813</code> 中默认应放行的主路径。'
+      info: '<strong>Acc (L0C) → GM · <code>f32 → f32</code>（<code>C0 = 16</code>）：</strong>L0C 里的一块 <code>16×16</code> <code>f32</code> 分形（1024B）原封不动落盘为 GM 的一块 <code>16×16</code> NZ 砖，<code>Xt[42] channelSplitEn = 0</code>，无额外拆列开销。'
     },
     f32_c8: {
       btn: 'f32 → f32 (C0=8 拆列)',
@@ -600,7 +588,7 @@ const F3_SPECS = {
       dstTitle: 'GM NZ 双列块（C0 = 8）',
       dstKind: 'split_16x8',
       dstRowBytes: '32 B / 行 (8 × 4B · 对齐普通 DMA)',
-      info: '<strong>Acc (L0C) → GM · <code>f32 → f32</code>（<code>C0 = 8</code>，Channel Split）：</strong>通过置位 <code>Xt[42] = 1</code>，FixPipe 硬件在写出时把每块 <code>16×16</code> 分形沿列中线一分为二，落成两块 <code>16×8</code>（每行 32B）NZ 砖，方便下游 Vec/Mat 普通 DMA 直接读取！'
+      info: '<strong>Acc (L0C) → GM · <code>f32 → f32</code>（<code>C0 = 8</code>，Channel Split）：</strong>通过置位 <code>Xt[42] = 1</code>，FixPipe 硬件在写出时把每块 <code>16×16</code> 分形沿列中线一分为二，落成两块 <code>16×8</code>（每行 32B）NZ 砖，方便下游 Vec/Mat 普通 DMA 直接读取。'
     },
     i32_c16: {
       btn: 'i32 → i32 (C0=16)',
@@ -624,22 +612,22 @@ const F3_SPECS = {
       ok: false,
       verdict: '❌ 非法（INT32 无硬件 Channel Split）',
       verdictCls: 'err',
-      reg: 'Verifier 拒绝：i32 不允许 Xt[42]=1',
+      reg: '硬件不支持：i32 不允许 Xt[42]=1',
       brickSize: '不合法：硬件无法将 i32 拆为 16×8',
       srcTitle: 'L0C 累加器物理分形',
       srcSub: '16 行 × 16 列 · i32 (不可拆列)',
       engineTitle: 'FixPipe 硬件能力限制 🛑',
       engineLine1: '硬件仅支持 FP32 Channel Split',
-      engineLine2: 'PTOAS tstore Verifier 编译期拦截！',
-      dstTitle: 'GM NZ (C0 = 8) — 被拒绝 ❌',
+      engineLine2: 'INT32 须保持 C0 = 16 输出',
+      dstTitle: 'GM NZ (C0 = 8) — 不可用 ❌',
       dstKind: 'reject',
       dstRowBytes: '必须改用 C0 = 16',
-      info: '<strong>❌ 常见误区（INT32 试图用 <code>C0 = 8</code>）：</strong>并非所有 4 字节类型都能按 <code>32/4 = 8</code> 走 Channel Split。昇腾 FixPipe 硬件<strong>只有 FP32 支持 Channel Split，INT32 没有这条硬件通路</strong>，因此 PTOAS verifier 必须明确拒绝！'
+      info: '<strong>❌ 常见误区（INT32 使用 <code>C0 = 8</code>）：</strong>并非所有 4 字节类型都能按 <code>32 / 4 = 8</code> 走 Channel Split。昇腾 FixPipe 硬件<strong>只有 FP32 支持 Channel Split，INT32 没有这条硬件通路</strong>，因此 <code>i32 → i32</code> 只能使用 <code>C0 = 16</code>。'
     },
     f32_f16: {
       btn: 'f32 → f16/bf16 (C0=16)',
       ok: true,
-      verdict: '✅ 合法（须显式配 pre_quant！）',
+      verdict: '✅ 合法（须配置 pre_quant）',
       verdictCls: 'warn',
       reg: 'Xt[42]=0 · Xt[38:34]=F322F16(1) / F322BF16(16)',
       brickSize: '16 × 16 × 2B = 512 B (32B/行)',
@@ -647,11 +635,11 @@ const F3_SPECS = {
       srcSub: '16 行 × 16 列 · f32 (1024 B)',
       engineTitle: 'FixPipe 随路量化转换',
       engineLine1: 'pre_quant: F322F16 / F322BF16',
-      engineLine2: '4B → 2B 压缩（MR !611 补全此位！）',
+      engineLine2: '4B → 2B 随路精度转换（零额外开销）',
       dstTitle: 'GM NZ 目标砖块（f16/bf16 · C0=16）',
       dstKind: 'quant_16x16',
       dstRowBytes: '32 B / 行 (16 × 2B)',
-      info: '<strong>Acc (L0C) → GM · <code>f32 → f16 / bf16</code>（<code>C0 = 16</code>）：</strong>FixPipe 边写边把 <code>f32</code> 转成 <code>f16/bf16</code>，16 列刚好 <code>16×2B = 32B</code>（无需拆列）。<strong>注意 MR !611 的 P1 教训：</strong>A5 TileLib 模板必须显式传入 <code>pre_quant</code>，否则 <code>Xt[38:34]</code> 留为 <code>NoQuant</code> 会导致写出数据彻底乱码！'
+      info: '<strong>Acc (L0C) → GM · <code>f32 → f16 / bf16</code>（<code>C0 = 16</code>）：</strong>FixPipe 随路将 <code>f32</code> 转为 <code>f16 / bf16</code>，16 列刚好 <code>16 × 2B = 32B</code>（无需拆列）。关键要点是在 <code>Xt[38:34]</code> 显式编码 <code>F322F16 (1)</code> 或 <code>F322BF16 (16)</code>，不可留空为 <code>NoQuant</code>。'
     }
   },
   dma: {
@@ -677,17 +665,17 @@ const F3_SPECS = {
       ok: false,
       verdict: '❌ 非法（普通 DMA 要求 C0=8）',
       verdictCls: 'err',
-      reg: 'tload / tstore Verifier 拦截',
+      reg: 'tload / tstore 通路粒度不匹配',
       brickSize: '16 × 4B = 64B ≠ 32B 原子块宽',
       srcTitle: 'UB (Vec) / L1 (Mat)',
       srcSub: 'f32 / i32 (4 Bytes/元素)',
-      engineTitle: 'MTE2 / MTE3 32B 校验 🛑',
+      engineTitle: 'MTE2 / MTE3 32B 粒度限制 🛑',
       engineLine1: '普通 DMA 无 64B 宽分形模式',
-      engineLine2: '在 tload/tstore 拦截（非 make_tensor_view）',
-      dstTitle: 'GM NZ (C0 = 16) — 普通 DMA 拒绝 ❌',
+      engineLine2: '检查绑定在消费端 tload / tstore',
+      dstTitle: 'GM NZ (C0 = 16) — 普通 DMA 不支持 ❌',
       dstKind: 'reject',
       dstRowBytes: 'Vec/Mat 须改为 C0 = 8',
-      info: '<strong>❌ 为什么检查放在 <code>tload/tstore</code> 而非 <code>make_tensor_view</code>？</strong>同一张 <code>C0=16</code> 的 <code>f32</code> NZ 视图对 <code>Acc FixPipe</code> 完全合法，只对普通 <code>Vec/Mat DMA</code> 非法，因此只能在消费算子处按 <code>loc</code> 精准拦截！'
+      info: '<strong>❌ 为什么检查放在 <code>tload / tstore</code> 而非 <code>make_tensor_view</code>？</strong>同一张 <code>C0=16</code> 的 <code>f32</code> NZ 视图对 <code>Acc FixPipe</code> 完全合法，只对普通 <code>Vec / Mat DMA</code> 不合法，因此需按消费端内存层级判定。'
     },
     dma_f16_c16: {
       btn: 'f16 / bf16 (C0=16 ✅)',
@@ -704,7 +692,7 @@ const F3_SPECS = {
       dstTitle: 'GM NZ 砖块（16×16 · 32B/行）',
       dstKind: 'dma_ok',
       dstRowBytes: '32 B / 行 (16 × 2B)',
-      info: '<strong>普通 Vec / Mat DMA · <code>f16 / bf16</code>（<code>C0 = 16</code>）：</strong>每元素 2 字节，<code>32 / 2B = 16</code>，所以 <code>f16/bf16</code> 下普通 DMA 与 L0C 的 <code>C0</code> 恰好都是 <code>16</code>，最为统一！'
+      info: '<strong>普通 Vec / Mat DMA · <code>f16 / bf16</code>（<code>C0 = 16</code>）：</strong>每元素 2 字节，<code>32 / 2B = 16</code>，所以 <code>f16/bf16</code> 下普通 DMA 与 L0C 的 <code>C0</code> 恰好都是 <code>16</code>，最为统一。'
     },
     dma_i8_c32: {
       btn: 'i8 / fp8 (C0=32 ✅)',
@@ -768,7 +756,6 @@ function drawF3(ctx, t) {
   txt(ctx, 'SIM F3 · 硬件数据粒度与 C0 / Channel Split 实时流向', 22, 24, th.blueText, 12, 'left', '800', true);
   txt(ctx, f3Path === 'acc' ? 'Cube L0C 16×16 物理分形通路' : 'MTE2/MTE3 32-Byte 原子块通路', F3_W - 22, 24, th.muted, 10.6, 'right', '600', true);
 
-  // 3 Stage Cards
   const s1 = { x: 20, y: 48, w: 234, h: 316 };
   const s2 = { x: 292, y: 48, w: 236, h: 316 };
   const s3 = { x: 566, y: 48, w: 334, h: 316 };
@@ -780,16 +767,13 @@ function drawF3(ctx, t) {
   txt(ctx, spec.srcSub, s1.x + s1.w / 2, s1.y + 64, th.muted, 10, 'center', '600', true);
 
   if (f3Path === 'acc') {
-    // Draw L0C 16x16 block split visually into left 8 cols & right 8 cols
     const bx = s1.x + 32, by = s1.y + 92, bw = 170, bh = 166;
     const isSplit = f3Case === 'f32_c8';
     const gap = isSplit ? (4 + 8 * Math.sin(Math.min(1, u * 1.4) * Math.PI)) : 0;
-    // Left 8 cols
     rrect(ctx, bx - gap / 2, by, bw / 2 - 2, bh, 8, th.blueFill, th.blue, 1.7);
     txt(ctx, '左 8 列', bx - gap / 2 + bw / 4 - 1, by + 68, th.blueText, 11, 'center', '800');
     txt(ctx, 'col 0..7', bx - gap / 2 + bw / 4 - 1, by + 88, th.muted, 9.5, 'center', '600', true);
     txt(ctx, '16 行', bx - gap / 2 + bw / 4 - 1, by + 108, th.muted, 9.2, 'center', '600', true);
-    // Right 8 cols
     rrect(ctx, bx + bw / 2 + 2 + gap / 2, by, bw / 2 - 2, bh, 8, isSplit ? th.tealFill : th.blueFill, isSplit ? th.teal : th.blue, 1.7);
     txt(ctx, '右 8 列', bx + bw * 0.75 + 1 + gap / 2, by + 68, isSplit ? th.tealText : th.blueText, 11, 'center', '800');
     txt(ctx, 'col 8..15', bx + bw * 0.75 + 1 + gap / 2, by + 88, th.muted, 9.5, 'center', '600', true);
@@ -800,7 +784,6 @@ function drawF3(ctx, t) {
       txt(ctx, '天然 16×16 物理砖 (1024 B)', s1.x + s1.w / 2, by + bh + 22, th.muted, 10.2, 'center', '700', true);
     }
   } else {
-    // Draw 32-Byte DMA ruler
     const bx = s1.x + 22, by = s1.y + 108, bw = 190, bh = 124;
     rrect(ctx, bx, by, bw, bh, 9, th.blueFill, th.blue, 1.6);
     txt(ctx, '32 Bytes 硬件行块', bx + bw / 2, by + 26, th.blueText, 11.5, 'center', '800');
@@ -821,12 +804,10 @@ function drawF3(ctx, t) {
   txt(ctx, '② 硬件通道与控制位', s2.x + 14, s2.y + 20, engCol, 10.5, 'left', '800', true);
   txt(ctx, spec.engineTitle, s2.x + s2.w / 2, s2.y + 44, th.ink, 11.6, 'center', '800');
 
-  // Register boxes inside Stage 2
   rrect(ctx, s2.x + 16, s2.y + 84, s2.w - 32, 74, 9, engFill, engCol, 1.4);
   txt(ctx, spec.engineLine1, s2.x + s2.w / 2, s2.y + 109, engCol, 11, 'center', '800', true);
   txt(ctx, spec.engineLine2, s2.x + s2.w / 2, s2.y + 135, th.ink2, 10, 'center', '600');
 
-  // Bitfield visual bar
   rrect(ctx, s2.x + 16, s2.y + 178, s2.w - 32, 96, 9, th.panel2, th.panelBorder, 1.1);
   if (f3Path === 'acc') {
     txt(ctx, 'FixPipe 描述符 Xt 关键位', s2.x + s2.w / 2, s2.y + 196, th.muted, 9.8, 'center', '700', true);
@@ -838,9 +819,9 @@ function drawF3(ctx, t) {
     rrect(ctx, s2.x + 26, s2.y + 242, s2.w - 52, 24, 6, pqOn ? th.amberFill : th.panel, pqOn ? th.amber : th.panelBorder, 1.2);
     txt(ctx, pqOn ? 'Xt[38:34] = F322F16 / BF16' : 'Xt[38:34] pre_quant = 0', s2.x + s2.w / 2, s2.y + 254.5, pqOn ? th.amberText : th.muted, 9.4, 'center', '700', true);
   } else {
-    txt(ctx, '消费端 Verifier 规则', s2.x + s2.w / 2, s2.y + 198, th.muted, 9.8, 'center', '700', true);
+    txt(ctx, '消费端通路粒度规则', s2.x + s2.w / 2, s2.y + 198, th.muted, 9.8, 'center', '700', true);
     txt(ctx, 'shape[4] == 32 / sizeof(T)', s2.x + s2.w / 2, s2.y + 225, th.ink, 10.6, 'center', '800', true);
-    txt(ctx, spec.ok ? '校验通过 → 发射 MTE DMA ✅' : '校验失败 → 编译期报错 🛑', s2.x + s2.w / 2, s2.y + 252, spec.ok ? th.green : th.rose, 10.2, 'center', '700');
+    txt(ctx, spec.ok ? '粒度匹配 → 发射 MTE DMA ✅' : '粒度不匹配 → 编译期拒绝 🛑', s2.x + s2.w / 2, s2.y + 252, spec.ok ? th.green : th.rose, 10.2, 'center', '700');
   }
 
   // Stage 3: Destination GM NZ Brick
@@ -852,7 +833,6 @@ function drawF3(ctx, t) {
   txt(ctx, spec.dstRowBytes, s3.x + s3.w / 2, s3.y + 64, th.muted, 9.8, 'center', '600', true);
 
   if (spec.dstKind === 'split_16x8') {
-    // Two separated 16x8 bricks with dstStride arc between them!
     const b1x = s3.x + 28, b2x = s3.x + 196, by = s3.y + 114, bw = 108, bh = 148;
     rrect(ctx, b1x, by, bw, bh, 8, th.blueFill, th.blue, 1.8);
     txt(ctx, '列块 d1=0', b1x + bw / 2, by + 34, th.blueText, 11, 'center', '800');
@@ -871,7 +851,7 @@ function drawF3(ctx, t) {
     txt(ctx, '每行 32B，可无缝喂给普通 Vec/Mat DMA', s3.x + s3.w / 2, by + bh + 24, th.tealText, 10.2, 'center', '700');
   } else if (spec.dstKind === 'reject') {
     rrect(ctx, s3.x + 38, s3.y + 104, s3.w - 76, 152, 10, th.roseFill, th.rose, 2.0);
-    txt(ctx, '🛑 编译期拦截', s3.x + s3.w / 2, s3.y + 146, th.roseText, 14.5, 'center', '800');
+    txt(ctx, '🛑 硬件不支持', s3.x + s3.w / 2, s3.y + 146, th.roseText, 14.5, 'center', '800');
     txt(ctx, f3Path === 'acc' ? 'INT32 无 Channel Split 硬件开关' : '普通 DMA 仅接受 32B 块 (C0=8)', s3.x + s3.w / 2, s3.y + 178, th.ink2, 11, 'center', '700');
     txt(ctx, f3Path === 'acc' ? '请改用 shape[4] = 16' : '请改用 shape[4] = 8 或改走 Acc 通路', s3.x + s3.w / 2, s3.y + 206, th.rose, 10.8, 'center', '800', true);
     txt(ctx, '合法性检查在 tload/tstore 处执行', s3.x + s3.w / 2, s3.y + 286, th.muted, 10.2, 'center', '600');
@@ -887,10 +867,10 @@ function drawF3(ctx, t) {
     txt(ctx, label, bx + bw / 2, by + 72, th.ink, 13.5, 'center', '800', true);
     txt(ctx, spec.brickSize, bx + bw / 2, by + 106, th.ink2, 10.2, 'center', '700', true);
     txt(ctx, spec.dstKind === 'quant_16x16' ? 'FixPipe 随路转换完成 ✅' : '整块直接落盘 ✅', bx + bw / 2, by + 136, dstCol, 10.2, 'center', '700');
-    txt(ctx, spec.dstKind === 'quant_16x16' ? 'MR !611 补全 pre_quant，防止硬件按 NoQuant 写坏' : '物理粒度完全匹配，零额外重排开销', s3.x + s3.w / 2, by + bh + 26, th.muted, 10, 'center', '600');
+    txt(ctx, spec.dstKind === 'quant_16x16' ? '须显式编码 Xt[38:34] 转换模式，不可保留 NoQuant' : '物理粒度完全匹配，零额外重排开销', s3.x + s3.w / 2, by + bh + 26, th.muted, 10, 'center', '600');
   }
 
-  // Arrows & Packets connecting Stage 1 -> Stage 2 -> Stage 3
+  // Arrows & Packets
   drawArrow(ctx, s1.x + s1.w + 2, s1.y + s1.h / 2, s2.x - 4, s2.y + s2.h / 2, th.blue, 2.4);
   drawPacket(ctx, { x: s1.x + s1.w, y: s1.y + s1.h / 2 }, { x: (s1.x + s1.w + s2.x) / 2, y: s1.y + s1.h / 2 - 14 }, { x: s2.x, y: s2.y + s2.h / 2 }, u, th.blue, '');
 
@@ -912,43 +892,35 @@ function drawF3(ctx, t) {
 }
 
 // =========================================================================
-// SIM F4: REAL-WORLD MULTI-CORE ROW SPLIT STRIDE[1] BUG FULL TRACE
+// SIM F4: MULTI-CORE PARTITIONING & STRIDE[1] MECHANICS (3 PURE TECH MODES)
 // =========================================================================
-let f4Mode = 'bug'; // 'bug' | 'emitc' | 'vpto' | 'colsplit'
+let f4Mode = 'correct'; // 'correct' | 'wrong' | 'colsplit'
 const F4_CYCLE = 6.8;
 
 const F4_META = {
-  bug: {
+  correct: {
     shape: 'shape=[1,2,2,16,16] · stride[1]=1024',
-    stride: '512（按子块 d2=2 错算 ❌）',
-    strideCls: 'err',
-    outcome: '💥 踩坏 Core 1 (#2,#3) · 漏写 #4,#5',
-    outcomeCls: 'err',
-    info: '<strong>🔴 改前 / <code>pto-isa</code> 现状（静默数据损坏）：</strong>PTO IR 的 <code>partition_view</code> 正确保留了父步长 <code>stride[1] = 1024</code>，但 <code>pto-isa</code> 在 <code>TStoreAcc → TStoreAccNZ</code> 调用处丢掉了 <code>gStride1</code>，内部按子块 <code>(gShape2*gShape3+15)/16*16*c0Size = 512</code> 编码 <code>Xm[63:32]</code>，导致 Core 0 第 1 列一脚踩进 Core 1 的 <code>#2,#3</code>！'
-  },
-  emitc: {
-    shape: 'shape=[1,2,2,16,16] · stride[1]=1024',
-    stride: '🛑 编译期拦截（不进入 pto-isa）',
-    strideCls: 'warn',
-    outcome: '🛡️ Core 1 完好 · 杜绝静默踩内存',
-    outcomeCls: 'warn',
-    info: '<strong>🟡 改后 EmitC 路径（<code>PTOToEmitC/LoadStore/TStore.cpp</code>）：</strong>由于下游必须调用尚有缺陷的 <code>pto-isa</code>，PTOAS 新增 <code>verifyAccNZColumnBlockStride</code> 检查：一旦发现 <code>shape[0]*shape[1] &gt; 1</code> 且静态 <code>stride[1] (1024) != 紧致步长 (512)</code>，直接在<strong>编译期报错拦截</strong>，绝不生成错码！'
-  },
-  vpto: {
-    shape: 'shape=[1,2,2,16,16] · stride[1]=1024',
-    stride: '1024（直读 dst.strides[1] ✅）',
+    stride: '1024（直接透传父 stride[1] ✅）',
     strideCls: 'ok',
     outcome: '✅ 精准落盘 #4,#5 · Core 1 (#2,#3) 完好',
     outcomeCls: 'ok',
-    info: '<strong>🟢 改后 A5 VPTO 路径（<code>lib/TileOps/a5/tstore.py</code>）：</strong>A5 VPTO 原生后端<strong>不经过 <code>pto-isa</code></strong>，TileLib 通过 <code>_resolve_acc_nz_dst_stride(dst.shape, dst.strides)</code> 直接读取真实 <code>stride[1] = 1024</code> 传给 <code>pto.mte_l0c_gm</code>（<code>Xm = (1024&lt;&lt;32)|(32&lt;&lt;16)|(32&lt;&lt;4)</code>），硬件准确越过 Core 1 的 <code>#2,#3</code> 写入 <code>#4,#5</code>！'
+    info: '<strong>✅ 正确方式（按行切分 + 透传父 <code>stride[1] = 1024</code>）：</strong><code>partition_view</code> 保持父矩阵列块跨度 <code>1024</code>，写入硬件描述符 <code>Xm[63:32]</code> 后，Core 0 写完第 0 列块 <code>#0, #1</code> 会精准跳过 Core 1 的 <code>#2, #3</code>，准确落盘到第 1 列块 <code>#4, #5</code>。'
+  },
+  wrong: {
+    shape: 'shape=[1,2,2,16,16] · stride[1]=1024',
+    stride: '512（误按子块 d2=2 重算 ❌）',
+    strideCls: 'err',
+    outcome: '💥 覆盖 Core 1 (#2,#3) · 漏写 #4,#5',
+    outcomeCls: 'err',
+    info: '<strong>⚠️ 反面对照（若误按子块大小重算紧凑步长）：</strong>如果忽略父视图 <code>stride[1] = 1024</code>，仅按子分区 <code>d2 = 2</code> 算出紧凑步长 <code>2 × 16 × 16 = 512</code>，Core 0 写完第 0 列块 <code>#0, #1</code> 后只跳 <code>+512</code>，会直接覆盖 Core 1 的 <code>#2, #3</code>，而真正的 <code>#4, #5</code> 彻底漏写！'
   },
   colsplit: {
     shape: 'shape=[1,1,4,16,16] · stride[1]=1024',
     stride: '单列块 d1=1（不触发跨列跳转 ✅）',
     strideCls: 'ok',
-    outcome: '✅ Core 0 连续写 #0..#3，无踩踏风险',
+    outcome: '✅ Core 0 连续写 #0..#3，内存完全连续',
     outcomeCls: 'ok',
-    info: '<strong>🔵 对比：为什么按列切分（<code>d1: 2 → 1</code>）不会出事？</strong>Core 0 拿左半 <code>[1,1,4,16,16]</code>（<code>#0..#3</code>），Core 1 拿右半（<code>#4..#7</code>）。每核只有 <strong>1 个列块（<code>d1=1</code>）</strong>，写回时根本不会触发第二次跨列跳转，所以 <code>dstStride</code> 用不上，EmitC 也会放行！'
+    info: '<strong>🔵 对比：按列切分（<code>d1: 2 → 1</code>）的内存访问模式：</strong>Core 0 拿左半 <code>[1,1,4,16,16]</code>（<code>#0..#3</code>），Core 1 拿右半（<code>#4..#7</code>）。由于 NZ 本身是列优先排布，每个核分到的砖块在显存里<strong>完全连续</strong>，只有 1 个列块，不会发生跨列跳转。'
   }
 };
 
@@ -968,23 +940,15 @@ function syncF4Meta() {
 function drawF4(ctx, t) {
   const th = T();
   drawGridBg(ctx, F4_W, F4_H);
-  const p = (t % F4_CYCLE) / F4_CYCLE; // 0..1 continuous cycle
+  const p = (t % F4_CYCLE) / F4_CYCLE;
 
-  // Cycle phases:
-  // 0.00 - 0.16: Stage 1 (PTO IR)
-  // 0.16 - 0.34: Stage 2 (Backend resolves / blocks)
-  // 0.34 - 0.54: Core 0 writes Col 0 (#0,#1 or #0..#3)
-  // 0.54 - 0.78: Core 0 jumps along dstStride arc
-  // 0.78 - 1.00: Final landing verdict (crash / clean land)
-
-  txt(ctx, 'SIM F4 · 实战案发现场（PTOAS #1813 / !611）— Core 0 写回全链路追踪', 22, 22, th.blueText, 12, 'left', '800', true);
+  txt(ctx, 'SIM F4 · 多核分块切分（Core 0 vs Core 1）与 FixPipe 写回步长轨迹', 22, 22, th.blueText, 12, 'left', '800', true);
   const modeTag = {
-    bug: '模式：改前 / pto-isa (丢 gStride1)',
-    emitc: '模式：改后 EmitC (编译期拦截)',
-    vpto: '模式：改后 A5 VPTO (直读 stride[1]=1024)',
-    colsplit: '模式：按列切分 d1=1 对比'
+    correct: '模式：按行切分 · 保留父 stride[1] = 1024',
+    wrong: '模式：反面示范 · 误按子块重算 512',
+    colsplit: '模式：按列切分 d1 = 1 连续写回'
   }[f4Mode];
-  txt(ctx, modeTag, F4_W - 22, 22, f4Mode === 'bug' ? th.rose : (f4Mode === 'emitc' ? th.amber : th.green), 10.8, 'right', '800', true);
+  txt(ctx, modeTag, F4_W - 22, 22, f4Mode === 'wrong' ? th.rose : th.green, 10.8, 'right', '800', true);
 
   // ================= TOP LAYER: 3-STAGE PIPELINE =================
   const nY = 42, nW = 264, nH = 84;
@@ -996,26 +960,23 @@ function drawF4(ctx, t) {
   const s2Active = p >= 0.18;
   const s3Active = p >= 0.36;
 
-  // Node 0: PTO IR
+  // Node 0: Partition View
   rrect(ctx, n0.x, n0.y, n0.w, n0.h, 11, s1Active ? th.blueFill : th.panel, s1Active ? th.blue : th.panelBorder, 1.7);
-  txt(ctx, '1. PTO IR (partition_view)', n0.x + n0.w / 2, n0.y + 22, th.blueText, 11.4, 'center', '800', true);
+  txt(ctx, '1. 逻辑分区 (partition_view)', n0.x + n0.w / 2, n0.y + 22, th.blueText, 11.4, 'center', '800', true);
   txt(ctx, f4Mode === 'colsplit' ? 'shape = [1, 1, 4, 16, 16]' : 'shape = [1, 2, 2, 16, 16]', n0.x + n0.w / 2, n0.y + 46, th.ink, 10.6, 'center', '700', true);
   txt(ctx, '父视图保留 stride[1] = 1024', n0.x + n0.w / 2, n0.y + 66, th.blue, 10.2, 'center', '700', true);
 
-  // Node 1: Backend
-  let n1Col = th.panelBorder, n1Fill = th.panel, n1Title = '2. 后端处理', n1L1 = '解析中...', n1L2 = '';
-  if (f4Mode === 'bug') {
-    n1Title = '2. pto-isa / 改前 tstore.py';
-    if (s2Active) { n1Col = th.rose; n1Fill = th.roseFill; n1L1 = '丢掉 gStride1=1024 !'; n1L2 = '错算 (2×16)/16×16×16 = 512'; }
-  } else if (f4Mode === 'emitc') {
-    n1Title = '2. PTOAS EmitC (TStore.cpp)';
-    if (s2Active) { n1Col = th.amber; n1Fill = th.amberFill; n1L1 = '🛑 编译拦截: 1024 != 512'; n1L2 = 'verifyAccNZColumnBlockStride()'; }
-  } else if (f4Mode === 'vpto') {
-    n1Title = '2. A5 VPTO (tstore.py)';
-    if (s2Active) { n1Col = th.green; n1Fill = th.greenFill; n1L1 = '直读 dst.strides[1] = 1024 ✅'; n1L2 = '不走 pto-isa，直出 mte_l0c_gm'; }
+  // Node 1: Stride Encoding
+  let n1Col = th.panelBorder, n1Fill = th.panel, n1Title = '2. 列块步长编码', n1L1 = '解析中...', n1L2 = '';
+  if (f4Mode === 'correct') {
+    n1Title = '2. 透传父列块步长';
+    if (s2Active) { n1Col = th.green; n1Fill = th.greenFill; n1L1 = 'dst_stride = stride[1] = 1024 ✅'; n1L2 = '编入硬件寄存器 Xm[63:32]'; }
+  } else if (f4Mode === 'wrong') {
+    n1Title = '2. 误按子块重算步长';
+    if (s2Active) { n1Col = th.rose; n1Fill = th.roseFill; n1L1 = '丢弃 1024 → 重算 2×256 = 512 ❌'; n1L2 = '忽略了中间夹着的 Core 1 砖块'; }
   } else {
-    n1Title = '2. EmitC / VPTO (d1 = 1)';
-    if (s2Active) { n1Col = th.blue; n1Fill = th.blueFill; n1L1 = 'singleColumnBlock = true ✅'; n1L2 = '仅 1 个列块，不需跨列跳转'; }
+    n1Title = '2. 单列块模式 (d1 = 1)';
+    if (s2Active) { n1Col = th.blue; n1Fill = th.blueFill; n1L1 = '仅 1 个列块，顺序连续写 ✅'; n1L2 = '无需跨列跳转，不依赖 stride[1]'; }
   }
   rrect(ctx, n1.x, n1.y, n1.w, n1.h, 11, n1Fill, n1Col, s2Active ? 1.9 : 1.2);
   txt(ctx, n1Title, n1.x + n1.w / 2, n1.y + 22, s2Active ? th.ink : th.muted, 11.2, 'center', '800', true);
@@ -1023,38 +984,28 @@ function drawF4(ctx, t) {
   if (n1L2) txt(ctx, n1L2, n1.x + n1.w / 2, n1.y + 66, th.ink2, 9.6, 'center', '600', true);
 
   // Node 2: Hardware execution
-  let n2Col = th.panelBorder, n2Fill = th.panel, n2Title = '3. 硬件执行 (FixPipe)', n2L1 = '待命...', n2L2 = '';
-  if (f4Mode === 'bug') {
-    n2Title = '3. copy_matrix_cc_to_gm';
+  let n2Col = th.panelBorder, n2Fill = th.panel, n2Title = '3. FixPipe 硬件写回', n2L1 = '待命...', n2L2 = '';
+  if (f4Mode === 'correct') {
+    if (s3Active) {
+      n2Col = th.green; n2Fill = th.greenFill;
+      n2L1 = p >= 0.78 ? '✅ 精准写入 #4, #5！' : 'Xm[63:32] = dstStride = 1024';
+      n2L2 = p >= 0.78 ? '完整跨过 Core 1 的 #2, #3' : '写完 #0,#1 后真跳 +1024';
+    }
+  } else if (f4Mode === 'wrong') {
     if (s3Active) {
       n2Col = p >= 0.78 ? th.rose : th.blue;
       n2Fill = p >= 0.78 ? th.roseFill : th.blueFill;
-      n2L1 = p >= 0.78 ? '💥 写踩 Core 1 (#2,#3)!' : 'Xm[63:32] = dstStride = 512';
-      n2L2 = p >= 0.78 ? '且 Core 0 的 #4,#5 漏写' : '写完 #0,#1 后仅跳 +512';
-    }
-  } else if (f4Mode === 'emitc') {
-    n2Title = '3. pto-isa (未进入)';
-    if (s2Active) {
-      n2Col = th.green; n2Fill = th.greenFill;
-      n2L1 = '🛡️ 已中止编译，未生成错码';
-      n2L2 = 'Core 1 数据绝对安全';
-    }
-  } else if (f4Mode === 'vpto') {
-    n2Title = '3. 硬件 mte_l0c_gm';
-    if (s3Active) {
-      n2Col = th.green; n2Fill = th.greenFill;
-      n2L1 = p >= 0.78 ? '✅ 精准写入 #4,#5！' : 'Xm[63:32] = dstStride = 1024';
-      n2L2 = p >= 0.78 ? '越过 Core 1 的 #2,#3，完好无损' : '写完 #0,#1 后真跳 +1024';
+      n2L1 = p >= 0.78 ? '💥 覆盖 Core 1 (#2, #3)!' : 'Xm[63:32] = dstStride = 512';
+      n2L2 = p >= 0.78 ? '且 Core 0 的 #4, #5 漏写' : '写完 #0,#1 后仅跳 +512';
     }
   } else {
-    n2Title = '3. 硬件连续写回';
     if (s3Active) {
       n2Col = th.green; n2Fill = th.greenFill;
       n2L1 = p >= 0.72 ? '✅ 连续写满 #0,#1,#2,#3' : '顺序写出第 0 列块';
       n2L2 = 'Core 1 的 #4..#7 完全隔离';
     }
   }
-  rrect(ctx, n2.x, n2.y, n2.w, n2.h, 11, n2Fill, n2Col, s3Active || (f4Mode === 'emitc' && s2Active) ? 1.9 : 1.2);
+  rrect(ctx, n2.x, n2.y, n2.w, n2.h, 11, n2Fill, n2Col, s3Active ? 1.9 : 1.2);
   txt(ctx, n2Title, n2.x + n2.w / 2, n2.y + 22, th.ink, 11.2, 'center', '800', true);
   txt(ctx, n2L1, n2.x + n2.w / 2, n2.y + 46, n2Col === th.panelBorder ? th.muted : n2Col, 10.6, 'center', '800', true);
   if (n2L2) txt(ctx, n2L2, n2.x + n2.w / 2, n2.y + 66, th.ink2, 9.6, 'center', '600', true);
@@ -1064,9 +1015,9 @@ function drawF4(ctx, t) {
   if (p < 0.22) {
     drawPacket(ctx, { x: n0.x + n0.w, y: n0.y + n0.h / 2 }, { x: (n0.x + n0.w + n1.x) / 2, y: n0.y + 18 }, { x: n1.x, y: n1.y + n1.h / 2 }, p / 0.22, th.blue, 'IR');
   }
-  drawArrow(ctx, n1.x + n1.w + 2, n1.y + n1.h / 2, n2.x - 4, n2.y + n2.h / 2, f4Mode === 'emitc' ? th.amber : (f4Mode === 'bug' ? th.rose : th.green), 2.2, f4Mode === 'emitc');
-  if (f4Mode !== 'emitc' && p >= 0.18 && p < 0.42) {
-    drawPacket(ctx, { x: n1.x + n1.w, y: n1.y + n1.h / 2 }, { x: (n1.x + n1.w + n2.x) / 2, y: n1.y + 18 }, { x: n2.x, y: n2.y + n2.h / 2 }, (p - 0.18) / 0.24, f4Mode === 'bug' ? th.rose : th.green, f4Mode === 'bug' ? '512' : '1024');
+  drawArrow(ctx, n1.x + n1.w + 2, n1.y + n1.h / 2, n2.x - 4, n2.y + n2.h / 2, f4Mode === 'wrong' ? th.rose : th.green, 2.2);
+  if (p >= 0.18 && p < 0.42) {
+    drawPacket(ctx, { x: n1.x + n1.w, y: n1.y + n1.h / 2 }, { x: (n1.x + n1.w + n2.x) / 2, y: n1.y + 18 }, { x: n2.x, y: n2.y + n2.h / 2 }, (p - 0.18) / 0.24, f4Mode === 'wrong' ? th.rose : th.green, f4Mode === 'wrong' ? '512' : '1024');
   }
 
   // ================= BOTTOM LAYER: 2D SPLIT (LEFT) + 1D GM (RIGHT) =================
@@ -1078,19 +1029,14 @@ function drawF4(ctx, t) {
   txt(ctx, f4Mode === 'colsplit' ? '2D 切分：按列切 d1 (2→1)' : '2D 切分：多核按行切 d2 (4→2)', lp.x + 14, lp.y + 20, th.ink, 11.4, 'left', '800');
   txt(ctx, 'GM 一维显存条与 FixPipe 写头跳跃轨迹', rp.x + 14, rp.y + 20, th.ink, 11.4, 'left', '800');
 
-  // Determine per-brick live state (0..7)
-  // state: 'idle' | 'ok' | 'crash' | 'miss' | 'safe'
   const bState = Array(8).fill('idle');
-  if (f4Mode === 'bug') {
-    if (p >= 0.36) { bState[0] = 'ok'; bState[1] = 'ok'; }
-    if (p >= 0.78) { bState[2] = 'crash'; bState[3] = 'crash'; bState[4] = 'miss'; bState[5] = 'miss'; }
-  } else if (f4Mode === 'emitc') {
-    if (p >= 0.24) { bState[2] = 'safe'; bState[3] = 'safe'; }
-  } else if (f4Mode === 'vpto') {
+  if (f4Mode === 'correct') {
     if (p >= 0.36) { bState[0] = 'ok'; bState[1] = 'ok'; }
     if (p >= 0.78) { bState[4] = 'ok'; bState[5] = 'ok'; bState[2] = 'safe'; bState[3] = 'safe'; }
+  } else if (f4Mode === 'wrong') {
+    if (p >= 0.36) { bState[0] = 'ok'; bState[1] = 'ok'; }
+    if (p >= 0.78) { bState[2] = 'crash'; bState[3] = 'crash'; bState[4] = 'miss'; bState[5] = 'miss'; }
   } else {
-    // colsplit: sequential #0 -> #1 -> #2 -> #3
     if (p >= 0.34) bState[0] = 'ok';
     if (p >= 0.48) bState[1] = 'ok';
     if (p >= 0.62) bState[2] = 'ok';
@@ -1107,7 +1053,6 @@ function drawF4(ctx, t) {
 
   // Left 2D Partition Diagram
   const ox2 = lp.x + 24, oy2 = lp.y + 52, bw2 = 108, bh2 = 42, gx2 = 16, gy2 = 9;
-  // Core ownership dashed containers
   ctx.save();
   ctx.setLineDash([5, 3]);
   if (f4Mode === 'colsplit') {
@@ -1117,7 +1062,7 @@ function drawF4(ctx, t) {
     txt(ctx, 'Core 0 (d1=0)', ox2 + bw2 / 2, oy2 - 9, th.blue, 9.6, 'center', '800');
     txt(ctx, 'Core 1 (d1=1)', ox2 + bw2 + gx2 + bw2 / 2, oy2 - 9, th.muted, 9.6, 'center', '700');
   } else {
-    const halfH = 2 * bh2 + gy2; // 93
+    const halfH = 2 * bh2 + gy2;
     rrect(ctx, ox2 - 8, oy2 - 18, 2 * bw2 + gx2 + 16, halfH + 26, 9, null, th.blue, 1.8);
     const c1Top = oy2 + halfH + 16;
     rrect(ctx, ox2 - 8, c1Top, 2 * bw2 + gx2 + 16, halfH + 26, 9, null, th.panelBorder, 1.4);
@@ -1133,7 +1078,7 @@ function drawF4(ctx, t) {
     const x = ox2 + c * (bw2 + gx2), y = oy2 + r * (bh2 + gy2) + extraY;
     const sc = stateColors(bState[i]);
     rrect(ctx, x, y, bw2, bh2, 7, sc.fill, sc.stroke, sc.lw);
-    const badge = bState[i] === 'crash' ? ' 💥被踩' : (bState[i] === 'miss' ? ' ⚠漏写' : (bState[i] === 'ok' ? ' ✓' : ''));
+    const badge = bState[i] === 'crash' ? ' 💥被覆盖' : (bState[i] === 'miss' ? ' ⚠漏写' : (bState[i] === 'ok' ? ' ✓' : ''));
     txt(ctx, `#${i}${badge}`, x + bw2 / 2, y + 15, sc.tc, 11, 'center', '800', true);
     txt(ctx, `off ${i * 256}`, x + bw2 / 2, y + 31, th.muted, 8.8, 'center', '600', true);
   }
@@ -1151,12 +1096,11 @@ function drawF4(ctx, t) {
     rrect(ctx, x, oy1, bw1, bh1, 7, sc.fill, sc.stroke, sc.lw);
     txt(ctx, `#${i}`, x + bw1 / 2, oy1 + 17, sc.tc, 12.2, 'center', '800', true);
     txt(ctx, owner, x + bw1 / 2, oy1 + 35, owner === 'C0' ? th.blue : th.muted, 9.6, 'center', '800', true);
-    const tag = bState[i] === 'crash' ? '💥踩踏' : (bState[i] === 'miss' ? '⚠漏写' : (bState[i] === 'safe' ? '🛡完好' : (bState[i] === 'ok' ? '已写✓' : '')));
+    const tag = bState[i] === 'crash' ? '💥覆盖' : (bState[i] === 'miss' ? '⚠漏写' : (bState[i] === 'safe' ? '🛡完好' : (bState[i] === 'ok' ? '已写✓' : '')));
     if (tag) txt(ctx, tag, x + bw1 / 2, oy1 + 52, sc.tc, 8.6, 'center', '700');
     txt(ctx, String(i * 256), x + bw1 / 2, oy1 + bh1 + 14, th.muted, 9.2, 'center', '600', true);
   }
 
-  // Write-head & Jump Arc Arena (y = rp.y + 42 .. rp.y + 172)
   const col0CenterX = (cx1(0) + cx1(1)) / 2;
   const badCenterX = (cx1(2) + cx1(3)) / 2;
   const goodCenterX = (cx1(4) + cx1(5)) / 2;
@@ -1175,32 +1119,7 @@ function drawF4(ctx, t) {
     ctx.fill();
   };
 
-  if (f4Mode === 'bug') {
-    if (p >= 0.34 && p < 0.54) {
-      drawWriteHead(col0CenterX, headY, 'Core0 写第0列', th.blue);
-    } else if (p >= 0.54) {
-      const jumpU = Math.min(1, (p - 0.54) / 0.24);
-      const p0 = { x: col0CenterX, y: headY - 12 };
-      const p2 = { x: badCenterX, y: headY - 12 };
-      const p1 = { x: (p0.x + p2.x) / 2, y: rp.y + 52 };
-      fnzStrokeCurve(ctx, p0, p1, p2, th.rose, 2.8, false, jumpU);
-      const curX = lerp(col0CenterX, badCenterX, easeInOut(jumpU));
-      drawWriteHead(curX, headY, jumpU > 0.85 ? '💥错落 #2,#3!' : '跳 +512...', th.rose);
-      if (jumpU > 0.35) {
-        fnzPillBadge(ctx, (p0.x + p2.x) / 2 + 24, rp.y + 62, '错跳 dstStride = +512 → 踩 Core 1! 💥', th.rose, th.roseFill, 242, 24);
-      }
-      if (p >= 0.78) {
-        drawRipple(ctx, badCenterX, oy1 + 26, (p - 0.78) / 0.22, th.rose);
-      }
-    }
-    txt(ctx, '错误计算：dstStride = (gShape2×gShape3+15)/16×16×c0 = 512  ≠  真实 stride[1] = 1024', rp.x + rp.w / 2, rp.y + 281, th.roseText, 10, 'center', '700', true);
-  } else if (f4Mode === 'emitc') {
-    rrect(ctx, rp.x + 86, rp.y + 58, rp.w - 172, 86, 10, th.amberFill, th.amber, 2.0);
-    txt(ctx, '🛑 编译期拦截：EmitC Acc→GM NZ TStore', rp.x + rp.w / 2, rp.y + 84, th.amberText, 12.2, 'center', '800');
-    txt(ctx, 'requires compact column-block stride[1] == 512 (got 1024)', rp.x + rp.w / 2, rp.y + 109, th.ink2, 10.2, 'center', '700', true);
-    txt(ctx, '在 pto-isa 支持 gStride1 之前，直接拒绝生成错误代码，保护相邻核！', rp.x + rp.w / 2, rp.y + 130, th.amber, 10, 'center', '700');
-    txt(ctx, '防线位置：lib/PTO/Transforms/PTOToEmitC/LoadStore/TStore.cpp', rp.x + rp.w / 2, rp.y + 281, th.amberText, 10, 'center', '700', true);
-  } else if (f4Mode === 'vpto') {
+  if (f4Mode === 'correct') {
     if (p >= 0.34 && p < 0.54) {
       drawWriteHead(col0CenterX, headY, 'Core0 写第0列', th.blue);
     } else if (p >= 0.54) {
@@ -1210,30 +1129,48 @@ function drawF4(ctx, t) {
       const p1 = { x: (p0.x + p2.x) / 2, y: rp.y + 42 };
       fnzStrokeCurve(ctx, p0, p1, p2, th.green, 2.8, false, jumpU);
       const curX = lerp(col0CenterX, goodCenterX, easeInOut(jumpU));
-      drawWriteHead(curX, headY, jumpU > 0.85 ? '✅ 准确写 #4,#5' : '真跳 +1024...', th.green);
+      drawWriteHead(curX, headY, jumpU > 0.85 ? '✅ 准确写 #4,#5' : '跳 +1024...', th.green);
       if (jumpU > 0.3) {
-        fnzPillBadge(ctx, (p0.x + p2.x) / 2, rp.y + 58, '真跳 dst_stride = +1024 · 优雅越过 Core 1 (#2,#3) ✅', th.green, th.greenFill, 326, 24);
+        fnzPillBadge(ctx, (p0.x + p2.x) / 2, rp.y + 58, '透传 dst_stride = +1024 · 跨过 Core 1 (#2,#3) ✅', th.green, th.greenFill, 324, 24);
       }
       if (p >= 0.78) {
         drawRipple(ctx, goodCenterX, oy1 + 26, (p - 0.78) / 0.22, th.green);
       }
     }
-    txt(ctx, 'A5 VPTO 寄存器：Xm = (1024 << 32) | (32 << 16) | (32 << 4) = 4398048608768', rp.x + rp.w / 2, rp.y + 281, th.greenText, 10, 'center', '700', true);
+    txt(ctx, 'FixPipe 寄存器：Xm = (1024 << 32) | (32 << 16) | (32 << 4) = 4398048608768', rp.x + rp.w / 2, rp.y + 281, th.greenText, 10, 'center', '700', true);
+  } else if (f4Mode === 'wrong') {
+    if (p >= 0.34 && p < 0.54) {
+      drawWriteHead(col0CenterX, headY, 'Core0 写第0列', th.blue);
+    } else if (p >= 0.54) {
+      const jumpU = Math.min(1, (p - 0.54) / 0.24);
+      const p0 = { x: col0CenterX, y: headY - 12 };
+      const p2 = { x: badCenterX, y: headY - 12 };
+      const p1 = { x: (p0.x + p2.x) / 2, y: rp.y + 52 };
+      fnzStrokeCurve(ctx, p0, p1, p2, th.rose, 2.8, false, jumpU);
+      const curX = lerp(col0CenterX, badCenterX, easeInOut(jumpU));
+      drawWriteHead(curX, headY, jumpU > 0.85 ? '💥误落 #2,#3!' : '误跳 +512...', th.rose);
+      if (jumpU > 0.35) {
+        fnzPillBadge(ctx, (p0.x + p2.x) / 2 + 24, rp.y + 62, '误跳 +512 → 覆盖 Core 1 的 #2,#3! 💥', th.rose, th.roseFill, 248, 24);
+      }
+      if (p >= 0.78) {
+        drawRipple(ctx, badCenterX, oy1 + 26, (p - 0.78) / 0.22, th.rose);
+      }
+    }
+    txt(ctx, '误用紧凑公式：d2×16×C0 = 2×16×16 = 512  ≠  真实父 stride[1] = 1024', rp.x + rp.w / 2, rp.y + 281, th.roseText, 10, 'center', '700', true);
   } else {
-    // colsplit sequential write #0 -> #3
     const sweepU = Math.max(0, Math.min(1, (p - 0.30) / 0.52));
     const curX = lerp(cx1(0), cx1(3), easeInOut(sweepU));
     drawArrow(ctx, cx1(0), rp.y + 110, cx1(3), rp.y + 110, th.green, 2.5);
-    fnzPillBadge(ctx, (cx1(0) + cx1(3)) / 2, rp.y + 78, '单列块顺序写 #0→#1→#2→#3（每次 +256，不跨列！）', th.green, th.greenFill, 324, 24);
+    fnzPillBadge(ctx, (cx1(0) + cx1(3)) / 2, rp.y + 78, '单列块顺序写 #0→#1→#2→#3（每次 +256，不跨列）', th.green, th.greenFill, 320, 24);
     if (p >= 0.30) drawWriteHead(curX, headY, 'Core0 顺序写', th.green);
     txt(ctx, '因为 d1 = 1，整个 tstore 只有 1 个列块，永远不会用到列块步长 stride[1]', rp.x + rp.w / 2, rp.y + 281, th.greenText, 10, 'center', '700', true);
   }
 
-  drawStageNote(ctx, '核心对比：多核切行 (d2 减小且 d1>1) 时父步长 stride[1] > 子块紧凑步长；A5 VPTO 直接传真实步长，EmitC 在 pto-isa 修好前拦截', th.muted);
+  drawStageNote(ctx, '核心规律：NZ 按列优先存储——按列切 (d1) 内存连续，按行切 (d2) 且 d1>1 时各核砖块交错排布，必须透传父 stride[1]', th.muted);
 }
 
 // =========================================================================
-// PAGE BOOTSTRAP + EXACT SOURCE CODE BLOCKS + CMD+K CHROME
+// PAGE BOOTSTRAP + STANDARD IR / HARDWARE REGISTER REFERENCE + CMD+K CHROME
 // =========================================================================
 document.addEventListener('DOMContentLoaded', () => {
   // --- Init SIM F1 ---
@@ -1276,7 +1213,6 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     }
 
-    // Hover & click hit-testing across all 2D & 1D bricks
     const hitF1 = ev => {
       const rect = cF1Entry.el.getBoundingClientRect();
       const x = (ev.clientX - rect.left) * (F1_W / rect.width);
@@ -1367,8 +1303,8 @@ document.addEventListener('DOMContentLoaded', () => {
       { type: 'ch', title: '01 · 2D 矩阵折成 5D NZ 分形', sub: '64×32 → [1,2,4,16,16] 五步拆解与交互地址探针 (SIM F1)', href: '#sec-5d' },
       { type: 'ch', title: '02 · NZ vs ZZ 与 stride 方向', sub: '外 N 内 Z vs 外 Z 内 Z、stride[1]/stride[2] 方向对照 (SIM F2)', href: '#sec-nz-zz' },
       { type: 'ch', title: '03 · C0=8/16 与 Channel Split', sub: '32B 普通 DMA vs L0C 16×16 分形、FP32 拆列与 INT32 限制 (SIM F3)', href: '#sec-c0' },
-      { type: 'ch', title: '04 · 多核切行 stride[1] 踩内存案例', sub: 'PTOAS #1813 / !611 案发现场：改前 vs EmitC vs A5 VPTO (SIM F4)', href: '#sec-case' },
-      { type: 'ch', title: '05 · 源码对照与自查清单', sub: 'PTO IR · pto-isa Bug Diff · TStore.cpp 防线 · a5/tstore.py 修复', href: '#sec-code' }
+      { type: 'ch', title: '04 · 多核切分与 stride[1] 原理', sub: '按行切 d2 保留父步长 vs 误用紧凑步长 vs 按列切 d1 (SIM F4)', href: '#sec-case' },
+      { type: 'ch', title: '05 · IR 写法、寄存器与自查清单', sub: '5D NZ PTO IR · FixPipe Xm/Xt 位域编码 · 核心自查表', href: '#sec-code' }
     ],
     crossPages: [
       { type: 'page', title: '返回：Ascend EmitC 完整指南', sub: 'A2/A3/A5 架构动图 · PlanMemory · InsertSync · 118 Ops', href: '../', pillCls: 'pill-ascend', pillText: '昇腾 A3/A5' },
@@ -1392,7 +1328,7 @@ document.addEventListener('DOMContentLoaded', () => {
       : !pto.tensor_view<1x2x4x16x16xf32>
 
 // Core 0 按行切出上半 32×32（d2: 4 -> 2）
-// 注意：子分区形状变成 [1,2,2,16,16]，但真实列块步长 stride[1] 仍是 1024！
+// 子分区形状为 [1, 2, 2, 16, 16]，真实列块跨度 stride[1] 保持 1024
 %part = pto.partition_view %tv,
         offsets = [%c0, %c0, %c0, %c0, %c0],
         sizes   = [%c1, %c2, %c2, %c16, %c16]
@@ -1404,78 +1340,29 @@ document.addEventListener('DOMContentLoaded', () => {
 pto.tstore ins(%acc : !pto.tile_buf<loc=acc, dtype=f32, rows=32, cols=32>)
            outs(%part : !pto.partition_tensor_view<1x2x2x16x16xf32>)`
       },
-      codePtoIsaBug: {
+      codeHwReg: {
         lang: 'cpp',
-        text: `// pto-isa: include/pto/common/arch/register/tstore_common.hpp (A5 复用)
-// 问题 1（L340-342）：TStoreAcc 调用 TStoreAccNZ 时把 gStride1 漏传了！
-TStoreAccNZ<...>(dstAddr, srcAddr, dstGlobalAddr, srcTileAddr,
-    gShape0, gShape1, gShape2, gShape3, gShape4,
-    gStride0, /* ❌ 缺了 gStride1 ! */ validRow, validCol);
+        text: `// FixPipe L0C -> GM (NZ) 硬件指令描述符 Xm / Xt 关键位域
+// 1. 维度与跨列块步长 (Xm):
+//    Xm[15:4]  = nSize     (本例 validCol = 32)
+//    Xm[31:16] = mSize     (本例 validRow = 32)
+//    Xm[63:32] = dstStride (须取父视图真实 stride[1] = 1024；A2/A3 为 32B 块数)
+uint32_t dstStride = static_cast<uint32_t>(gStride1); // = 1024 (不可按 d2=2 算成 512)
+uint64_t xmReg = ((static_cast<uint64_t>(nSize) & 0xfff) << 4)
+               | ((static_cast<uint64_t>(mSize) & 0xffff) << 16)
+               | ((static_cast<uint64_t>(dstStride) & 0xffffffff) << 32);
 
-// 问题 2（L143）：TStoreAccNZ 没拿到 gStride1，按子块形状重算紧凑步长！
-// 代入 Core 0 (gShape2=2, gShape3=16, c0Size=16)：
-// (2*16 + 15) / 16 * 16 * 16 = 512  (丢失真实父步长 1024 → 踩 Core 1!)
-uint32_t dstStride = (gShape2 * gShape3 + FRACTAL_NZ_ROW - 1)
-                     / FRACTAL_NZ_ROW * FRACTAL_NZ_ROW * c0Size;
+// 2. 通道拆列与随路转换控制位 (Xt):
+//    Xt[15:0]  = srcStride      (L0C 源列块跨度)
+//    Xt[33:32] = unitFlagCtrl   (M <-> FIX 硬件握手)
+//    Xt[38:34] = quantPre       (NoQuant=0, F322F16=1, F322BF16=16)
+//    Xt[42]    = channelSplitEn (仅 f32->f32 且 C0==8 时置 1；i32 恒为 0)
+uint64_t xtReg = srcStride
+               | (static_cast<uint64_t>(unitFlagCtrl & 0x3) << 32)
+               | (static_cast<uint64_t>(quantPre & 0x1f) << 34)
+               | (static_cast<uint64_t>(channelSplitEn & 0x1) << 42);
 
-// 建议修复（把 gStride1 一路透传并直接使用）：
-// A5 (tstore_common.hpp):   uint32_t dstStride = static_cast<uint32_t>(gStride1);
-// A2/A3 (a2a3/TStore.hpp:76): uint32_t dstStride = (gStride1 * sizeof(DstT)) >> 5;
-uint64_t xmReg = ((uint64_t)(nSize & 0xfff) << 4)
-               | ((uint64_t)(mSize & 0xffff) << 16)
-               | ((uint64_t)(dstStride & 0xffffffff) << 32); // Xm[63:32]
 copy_matrix_cc_to_gm(dstAddr, srcAddr, xmReg, xtReg);`
-      },
-      codeEmitcGuard: {
-        lang: 'cpp',
-        text: `// PTOAS MR !611: lib/PTO/Transforms/PTOToEmitC/LoadStore/TStore.cpp
-// 在 pto-isa 上游修好 gStride1 之前，EmitC 编译期拦住非紧凑跨列写回
-static LogicalResult verifyAccNZColumnBlockStride(
-    TStoreOp op, TileBufType srcType,
-    PartitionTensorViewType dstType, Value convertedDst) {
-  const auto shape = dstType.getShape();
-  // 单列块 (shape[0]==1 && shape[1]==1) 不会跨列跳转，安全放行
-  if (shape[0] == 1 && shape[1] == 1) return success();
-
-  const auto stride = getStaticNZColumnBlockStride(op.getDst(), convertedDst);
-  if (!stride) return success();
-
-  // 计算紧凑列块步长 = shape[2] * shape[3] * shape[4] (本例 2*16*16 = 512)
-  int64_t compactStride = shape[2] * shape[3] * shape[4];
-  if (*stride != compactStride) {
-    return op.emitOpError()
-        << "EmitC Acc-to-GM NZ tstore requires compact column-block "
-        << "stride[1] == " << compactStride << " (got " << *stride
-        << ") because PTO-ISA derives NZ dstStride from the partition shape";
-  }
-  return success();
-}`
-      },
-      codeVptoFix: {
-        lang: 'py',
-        text: `# PTOAS MR !611: lib/TileOps/a5/tstore.py (A5 VPTO 原生路径，不经 pto-isa)
-@tilelib.tile_template(op="pto.tstore", target="a5",
-                       name="template_tstore_acc_to_gm_nz2nz")
-def template_tstore_acc_to_gm_nz2nz(src: pto.Tile, dst: pto.PartitionTensorView):
-    m, n = src.valid_shape
-    c0 = dst.shape[4]
-
-    # 修复 1：直读父视图保留下来的真实 stride[1] (= 1024)，不再按子块瞎算 512！
-    dst_stride = _resolve_acc_nz_dst_stride(dst.shape, dst.strides)
-
-    # 仅 f32 -> f32 且 C0 == 8 时启用 Channel Split (Xt[42] = 1)
-    layout = ("nz2nz", 1) if src_dtype == dst_dtype == "f32" and c0 == 8 else "nz2nz"
-
-    # 修复 2：显式配置 f32 -> f16/bf16 的 pre_quant，防止 Xt[38:34] 落回 NoQuant
-    pre_quant = None
-    if src_dtype == "f32" and dst_dtype == "f16":
-        pre_quant = (pto.f16(1.0), "f32_f16")
-    elif src_dtype == "f32" and dst_dtype == "bf16":
-        pre_quant = (pto.bf16(1.0), "f32_bf16")
-
-    pto.mte_l0c_gm(src.as_ptr(), dst.as_ptr(), m, n,
-                   src_stride, dst_stride, 0, 0,
-                   pre_quant=pre_quant, layout=layout)`
       }
     }
   });
