@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../../styles.css?v=20261211b" />
+  <link rel="stylesheet" href="../../styles.css?v=20261211d" />
 </head>
 <body data-root="../../">
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -343,7 +343,7 @@
             <h3><span class="sim-tag">SIM F2</span>NZ（外 N 内 Z）vs ZZ（外 Z 内 Z）轨迹与步长方向实时对照</h3>
           </div>
           <p class="card-sub">
-            同一张 <strong>64 行 × 32 列</strong>（8 块 <code>16×16</code> 砖）矩阵，在左图 <code>NZ</code> 和右图 <code>ZZ</code> 下分别呈现截然不同的内存排布。切换按钮对比 <strong>N/Z 轨迹</strong>、<strong><code>stride[1]</code> 大步</strong>、<strong><code>stride[2]</code> 小步</strong>，以及放大查看两者的<strong>砖块内部 Z 顺序</strong>。
+            同一张 <strong>64 行 × 32 列</strong>（8 块 <code>16×16</code> 砖）矩阵，在左图 <code>NZ</code> 和右图 <code>ZZ</code> 下分别呈现截然不同的内存排布。切换按钮对比 <strong>N/Z 轨迹</strong>、<strong><code>stride[1]</code> 大步</strong>、<strong><code>stride[2]</code> 小步</strong>，或<strong>将鼠标悬停 / 点击任意砖块</strong>跨布局双向对照它的 NZ 与 ZZ 地址偏移。
           </p>
 
           <div class="hud-bar no-term-link">
@@ -364,6 +364,11 @@
           </div>
 
           <div class="canvas-wrap"><canvas id="cF2" class="sim" width="920" height="448"></canvas></div>
+
+          <div class="fnz-formula-bar no-term-link">
+            <span>跨布局双向探针：<strong>同一逻辑砖 (行块 r, 列块 c)</strong> 在 NZ 与 ZZ 的显存偏移对比</span>
+            <span class="fnz-probe-pill" id="f2ProbeLbl">悬停或点击左右任意砖块 #0~#7 联动对比 NZ vs ZZ 偏移</span>
+          </div>
 
           <div class="info-panel" id="f2Info">
             <strong>外层轨迹对照（N vs Z）：</strong>左侧 <strong>NZ</strong> 先竖着走完第 0 列 <code>#0→#1→#2→#3</code> 再斜跳到第 1 列 <code>#4→#5→#6→#7</code>，形成字母 <strong>N</strong>；右侧 <strong>ZZ</strong> 先横着走完第 0 行 <code>#0→#1</code> 再折返下一行 <code>#2→#3</code>，形成字母 <strong>Z</strong>。
@@ -446,7 +451,7 @@
             <h3><span class="sim-tag">SIM F3</span>交互式硬件粒度与 Channel Split 模拟器：按通路 × 数据类型验算合法 <code>C0</code></h3>
           </div>
           <p class="card-sub">
-            切换不同“数据通路”与“源→目标类型”，实时观察 32B DMA 块与 L0C <code>16×16</code> 分形如何落盘、<code>Xt[42] channelSplitEn</code> 与 <code>Xt[38:34] pre_quant</code> 控制位如何置位，以及为什么 <code>i32 → i32 (C0=8)</code> 不合法。
+            切换不同“数据通路”与“源→目标类型”，或<strong>直接点击画布中的 <code>Xt[42] channelSplitEn</code> / <code>Xt[38:34] pre_quant</code> 控制位与三大硬件阶段</strong>，实时观察 32B DMA 块与 L0C <code>16×16</code> 分形的落盘规律及合法性校验。
           </p>
 
           <div class="fnz-c0-bar no-term-link">
@@ -566,17 +571,28 @@
 
         <div class="card">
           <div class="card-head">
-            <h3><span class="sim-tag">SIM F4</span>多核切分写回轨迹动图：保留父 <code>stride[1]</code> vs 误用紧凑步长 vs 按列切分对照</h3>
+            <h3><span class="sim-tag">SIM F4</span>多核切分写回交互模拟器：保留父 <code>stride[1]</code> vs 误用紧凑步长 vs 双核并行轨迹</h3>
           </div>
           <p class="card-sub">
-            切换下方 3 种场景，同步观察上方 <strong>IR → 步长解析 → FixPipe 硬件写回</strong> 链路、左下 <strong>Core 0 / Core 1 2D 切分区域</strong>与右下 <strong>GM 一维显存写头跳跃轨迹</strong>。
+            切换 <strong>3 种写回场景</strong>与<strong>多核观察视角（Core 0 / Core 1 / 双核并行）</strong>；<strong>点击画布中任意砖块 <code>#0~#7</code>、顶部流水卡片、底部 5 步条或右侧 PTO IR / FixPipe 寄存器代码行</strong>均可双向联动，拖动中间分隔条可调整图码占比。
           </p>
 
-          <div class="hud-bar no-term-link">
-            <div class="seg-group" role="tablist" aria-label="多核切分写回场景切换">
-              <button type="button" class="seg-btn active" data-f4-mode="correct">✅ 按行切 d2（保留父 stride[1] = 1024）</button>
-              <button type="button" class="seg-btn" data-f4-mode="wrong">⚠️ 错误示范：按子块重算 512（覆盖 Core 1）</button>
-              <button type="button" class="seg-btn" data-f4-mode="colsplit">🔵 对照：按列切 d1（单列块连续写）</button>
+          <div class="fnz-c0-bar no-term-link">
+            <div class="fnz-c0-group">
+              <span class="fnz-c0-lbl">写回场景：</span>
+              <div class="seg-group" role="tablist" aria-label="多核切分写回场景切换">
+                <button type="button" class="seg-btn active" data-f4-mode="correct">✅ 按行切 d2（父 stride[1]=1024）</button>
+                <button type="button" class="seg-btn" data-f4-mode="wrong">⚠️ 误按子块重算 512（覆盖 Core 1）</button>
+                <button type="button" class="seg-btn" data-f4-mode="colsplit">🔵 按列切 d1（单列连续写）</button>
+              </div>
+            </div>
+            <div class="fnz-c0-group">
+              <span class="fnz-c0-lbl">观察核：</span>
+              <div class="seg-group" role="tablist" aria-label="观察 AI Core 视角">
+                <button type="button" class="seg-btn active" data-f4-core="both">双核并行 (C0 + C1)</button>
+                <button type="button" class="seg-btn" data-f4-core="c0">仅 Core 0</button>
+                <button type="button" class="seg-btn" data-f4-core="c1">仅 Core 1 (+512)</button>
+              </div>
             </div>
             <div class="hud-right">
               <div class="seg-group">
@@ -589,11 +605,41 @@
             </div>
           </div>
 
-          <div class="canvas-wrap"><canvas id="cF4" class="sim" width="920" height="490"></canvas></div>
+          <div class="hud-bar no-term-link" style="margin-top:-4px;">
+            <div class="seg-group" role="tablist" aria-label="跳转 SIM F4 执行阶段">
+              <button type="button" class="seg-btn active" data-f4-step="auto">↻ 自动轮播</button>
+              <button type="button" class="seg-btn" data-f4-step="0">① partition_view</button>
+              <button type="button" class="seg-btn" data-f4-step="1">② Xm 步长编码</button>
+              <button type="button" class="seg-btn" data-f4-step="2">③ 写第 0 列块</button>
+              <button type="button" class="seg-btn" data-f4-step="3">④ 跨列跳转</button>
+              <button type="button" class="seg-btn" data-f4-step="4">⑤ 落盘核查</button>
+            </div>
+            <span class="fnz-probe-pill" id="f4ProbeLbl">悬停或点击砖块 #0~#7 查看核归属与字节偏移</span>
+          </div>
+
+          <div class="sim-split teal-split" id="f4Split">
+            <div class="canvas-wrap"><canvas id="cF4" class="sim" width="920" height="538"></canvas></div>
+            <div class="sim-splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整 SIM F4 多核写回图与代码面板占比" tabindex="0" title="左右拖动调整占比 · 双击恢复默认">
+              <span class="sim-splitter-grip" aria-hidden="true"></span>
+              <span class="sim-splitter-badge" aria-hidden="true">62% / 38%</span>
+            </div>
+            <div class="sim-ir-panel teal-ir" id="f4CodePanel">
+              <div class="sim-ir-bar">
+                <span class="sim-ir-title"><span class="code-dot" style="background:var(--teal);"></span><span id="f4CodeTitle">PTO IR · 按行切 d2 (保留 stride[1])</span></span>
+                <div class="sim-ir-bar-actions">
+                  <button type="button" class="sim-ir-tab active" data-f4-lang="pto">PTO IR</button>
+                  <button type="button" class="sim-ir-tab" data-f4-lang="cpp">FixPipe Xm</button>
+                  <button type="button" class="code-act-btn" id="f4CodeCopy">复制</button>
+                </div>
+              </div>
+              <div class="sim-ir-body compact-ir-body" id="f4CodeBody"></div>
+              <div class="sim-ir-foot"><span>与左侧阶段实时联动</span><span>点击代码行跳阶段</span></div>
+            </div>
+          </div>
 
           <div class="fnz-verdict-row no-term-link">
             <div class="fnz-metric-box">
-              <div class="fnz-metric-lbl">子分区视图参数（Core 0）</div>
+              <div class="fnz-metric-lbl">子分区视图参数（当前核）</div>
               <div class="fnz-metric-val" id="f4MetaShape">shape=[1,2,2,16,16] · stride[1]=1024</div>
             </div>
             <div class="fnz-metric-box">
@@ -706,10 +752,10 @@
     </div>
   </div>
 
-  <script src="../../js/core.js?v=20261210a"></script>
-  <script src="../../js/glossary-data.js?v=20261210a"></script>
-  <script src="../../js/term-linker.js?v=20261210a"></script>
-  <script src="../../js/page-common.js?v=20261210a"></script>
-  <script src="../../js/page-ascend-fractal.js?v=20261211c"></script>
+  <script src="../../js/core.js?v=20261211d"></script>
+  <script src="../../js/glossary-data.js?v=20261211d"></script>
+  <script src="../../js/term-linker.js?v=20261211d"></script>
+  <script src="../../js/page-common.js?v=20261211d"></script>
+  <script src="../../js/page-ascend-fractal.js?v=20261211d"></script>
 </body>
 </html>

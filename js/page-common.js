@@ -57,6 +57,283 @@ function attachCanvasHitTest(canvasId, w, h, getBoxes, onHit) {
   });
 }
 
+// Enhanced hover + click canvas interaction (prioritizes top-most / later boxes)
+function attachCanvasInteractive(canvasId, w, h, getBoxes, handlers = {}) {
+  const el = document.getElementById(canvasId);
+  if (!el) return;
+  let lastHoverId = null;
+
+  const findHit = ev => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const x = (ev.clientX - rect.left) * (w / rect.width);
+    const y = (ev.clientY - rect.top) * (h / rect.height);
+    const boxes = getBoxes() || [];
+    for (let i = boxes.length - 1; i >= 0; i--) {
+      const b = boxes[i];
+      if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b;
+    }
+    return null;
+  };
+
+  el.addEventListener('mousemove', ev => {
+    const hit = findHit(ev);
+    const nextId = hit ? hit.id : null;
+    el.style.cursor = hit ? 'pointer' : 'default';
+    if (nextId !== lastHoverId) {
+      lastHoverId = nextId;
+      if (handlers.onHover) handlers.onHover(hit);
+      redrawAllCanvases();
+    }
+  });
+
+  el.addEventListener('mouseleave', () => {
+    el.style.cursor = 'default';
+    if (lastHoverId !== null) {
+      lastHoverId = null;
+      if (handlers.onHover) handlers.onHover(null);
+      redrawAllCanvases();
+    }
+  });
+
+  el.addEventListener('click', ev => {
+    const hit = findHit(ev);
+    if (handlers.onClick) handlers.onClick(hit);
+    redrawAllCanvases();
+  });
+}
+
+// Interactive hover/selection halo for clickable hardware boxes inside Canvas
+function drawInteractiveBoxHalo(ctx, b, color, isSelected, isHovered) {
+  if (!b || (!isSelected && !isHovered)) return;
+  ctx.save();
+  const pad = isSelected ? 2.5 : 2;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = isSelected ? 2.4 : 1.7;
+  if (!isSelected) ctx.setLineDash([4, 3]);
+  ctx.globalAlpha = isSelected ? 0.95 : 0.72;
+  const r = (b.r || 8) + 2;
+  rrect(ctx, b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2, r, null, color, isSelected ? 2.4 : 1.6);
+  ctx.setLineDash([]);
+  if (isSelected) {
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.arc(b.x + b.w - 7, b.y + 7, 3.6, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// Reusable Canvas Step Bar (matches SIM A1/A2 bottom interactive stepper)
+function getCanvasStepRects(steps, y, canvasW, opts = {}) {
+  const padX = opts.padX !== undefined ? opts.padX : 20;
+  const gap = opts.gap !== undefined ? opts.gap : 8;
+  const h = opts.h !== undefined ? opts.h : 38;
+  const totalW = canvasW - padX * 2;
+  const w = (totalW - gap * (steps.length - 1)) / steps.length;
+  return steps.map((s, i) => ({
+    id: `step_${i}`,
+    stepIdx: i,
+    x: padX + i * (w + gap),
+    y,
+    w,
+    h,
+    r: 7,
+    title: s.title,
+    sub: s.sub || s.sync || '',
+    desc: s.desc || ''
+  }));
+}
+
+function drawCanvasStepBar(ctx, y, canvasW, steps, activeIdx, localU, accentCol, accentFill, accentText, opts = {}) {
+  const th = T();
+  const rects = getCanvasStepRects(steps, y, canvasW, opts);
+  const hoverId = opts.hoverId || null;
+  const lockedStep = opts.lockedStep;
+  rects.forEach((r, i) => {
+    const isAct = i === activeIdx;
+    const isDone = i < activeIdx;
+    const isHov = hoverId === r.id;
+    const isLocked = lockedStep === i;
+    const bg = isAct ? accentFill : (isHov ? th.panel2 : (isDone ? th.panel2 : th.panel));
+    const bd = isAct ? accentCol : (isHov ? accentCol : th.panelBorder);
+    rrect(ctx, r.x, r.y, r.w, r.h, 7, bg, bd, isAct ? 1.9 : (isHov ? 1.5 : 1.1));
+    const label = isLocked ? `🔒 ${r.title}` : r.title;
+    txt(ctx, label, r.x + r.w / 2, r.y + 13, isAct ? accentText : (isHov ? th.ink : (isDone ? th.ink2 : th.muted)), 9.4, 'center', isAct ? '800' : '700');
+    if (r.sub) {
+      txt(ctx, r.sub, r.x + r.w / 2, r.y + 27.5, isAct ? accentCol : th.muted, 8.2, 'center', '700', true);
+    }
+    if (isAct) {
+      const pw = Math.max(8, (r.w - 10) * Math.max(0, Math.min(1, localU)));
+      rrect(ctx, r.x + 5, r.y + r.h - 4.5, pw, 2.5, 1.2, accentCol, null, 0);
+    }
+  });
+  return rects;
+}
+
+// Reusable Draggable Split-Pane Resizer (same UX as SIM A1 / SIM A2)
+function initDraggableSimSplit(splitId, storageKey, defaultPct = 62) {
+  const split = document.getElementById(splitId);
+  if (!split) return;
+  const handle = split.querySelector('.sim-splitter');
+  const badge = split.querySelector('.sim-splitter-badge');
+  if (!handle) return;
+
+  const clampPct = pct => {
+    const rect = split.getBoundingClientRect();
+    let minPct = 34;
+    let maxPct = 78;
+    if (rect.width > 640) {
+      minPct = Math.max(32, (340 / rect.width) * 100);
+      maxPct = Math.min(80, ((rect.width - 250) / rect.width) * 100);
+      if (minPct > maxPct) { minPct = 50; maxPct = 50; }
+    }
+    return Math.max(minPct, Math.min(maxPct, pct));
+  };
+
+  let currentPct = defaultPct;
+  const applyPct = (pct, persist = false) => {
+    currentPct = clampPct(pct);
+    split.style.setProperty('--sim-left', `${currentPct.toFixed(2)}%`);
+    const leftInt = Math.round(currentPct);
+    const rightInt = 100 - leftInt;
+    if (badge) badge.textContent = `${leftInt}% / ${rightInt}%`;
+    handle.setAttribute('aria-valuenow', String(leftInt));
+    handle.setAttribute('aria-valuemin', '32');
+    handle.setAttribute('aria-valuemax', '80');
+    if (persist) {
+      try { localStorage.setItem(storageKey, currentPct.toFixed(2)); } catch (_) {}
+    }
+  };
+
+  try {
+    const saved = parseFloat(localStorage.getItem(storageKey));
+    if (!Number.isNaN(saved) && saved >= 28 && saved <= 84) applyPct(saved, false);
+    else applyPct(defaultPct, false);
+  } catch (_) {
+    applyPct(defaultPct, false);
+  }
+
+  let dragging = false;
+  let activePointerId = null;
+
+  const onPointerMove = e => {
+    if (!dragging || (activePointerId !== null && e.pointerId !== activePointerId)) return;
+    const rect = split.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    applyPct(((e.clientX - rect.left) / rect.width) * 100, false);
+  };
+
+  const stopDrag = e => {
+    if (!dragging) return;
+    if (activePointerId !== null && e && e.pointerId !== undefined && e.pointerId !== activePointerId) return;
+    dragging = false;
+    split.classList.remove('is-dragging');
+    document.body.classList.remove('sim-resizing');
+    try {
+      if (activePointerId !== null && handle.hasPointerCapture(activePointerId)) {
+        handle.releasePointerCapture(activePointerId);
+      }
+    } catch (_) {}
+    activePointerId = null;
+    applyPct(currentPct, true);
+  };
+
+  handle.addEventListener('pointerdown', e => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    dragging = true;
+    activePointerId = e.pointerId;
+    split.classList.add('is-dragging');
+    document.body.classList.add('sim-resizing');
+    try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  handle.addEventListener('pointermove', onPointerMove);
+  handle.addEventListener('pointerup', stopDrag);
+  handle.addEventListener('pointercancel', stopDrag);
+  window.addEventListener('blur', () => stopDrag());
+  handle.addEventListener('dblclick', () => applyPct(defaultPct, true));
+  handle.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); applyPct(currentPct - 2.5, true); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); applyPct(currentPct + 2.5, true); }
+    else if (e.key === 'Home' || e.key === 'Enter' || e.key === '0') { e.preventDefault(); applyPct(defaultPct, true); }
+  });
+}
+
+// Reusable Synchronized Side-by-Side Code Panel (supports C++ / PTO IR highlighting + click-to-jump)
+function createSyncCodePanel(cfg) {
+  const glyphs = cfg.glyphs || ['①', '②', '③', '④', '⑤', '⑥'];
+  let rawText = '';
+  let lastStep = -999;
+
+  const highlightLine = (code, lang) => {
+    if (lang === 'cpp') return highlightCpp(code);
+    if (lang === 'bash') return highlightBash(code);
+    if (lang === 'py') return highlightPython(code);
+    return highlightPto(code);
+  };
+
+  const render = def => {
+    const body = document.getElementById(cfg.bodyId);
+    const titleEl = cfg.titleId ? document.getElementById(cfg.titleId) : null;
+    if (!body || !def) return;
+    if (titleEl && def.title) titleEl.textContent = def.title;
+    const lang = def.lang || cfg.lang || 'cpp';
+    rawText = def.lines.map(r => r[0]).join('\n');
+    lastStep = -999;
+
+    body.innerHTML = def.lines.map(([code, st, customGlyph]) => {
+      const isStatic = st < 0;
+      const g = customGlyph || (isStatic ? '·' : (glyphs[st] || '•'));
+      return `<button type="button" class="sim-ir-line${isStatic ? ' is-static' : ''}" data-ir-step="${st}"><span class="sim-ir-step">${g}</span><span class="sim-ir-code">${highlightLine(code, lang)}</span></button>`;
+    }).join('');
+
+    body.querySelectorAll('.sim-ir-line:not(.is-static)').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const st = parseInt(btn.getAttribute('data-ir-step'), 10);
+        if (cfg.onSelectStep) cfg.onSelectStep(st);
+        redrawAllCanvases();
+      });
+    });
+  };
+
+  const syncStep = stepIdx => {
+    if (lastStep === stepIdx) return;
+    lastStep = stepIdx;
+    const body = document.getElementById(cfg.bodyId);
+    if (!body) return;
+    let firstActive = null;
+    let lastActive = null;
+    body.querySelectorAll('.sim-ir-line').forEach(el => {
+      const st = parseInt(el.getAttribute('data-ir-step'), 10);
+      const active = st === stepIdx;
+      el.classList.toggle('is-active', active);
+      if (active) {
+        if (!firstActive) firstActive = el;
+        lastActive = el;
+      }
+    });
+    if (firstActive && lastActive && body.scrollHeight > body.clientHeight + 2) {
+      const top = firstActive.offsetTop;
+      const bottom = lastActive.offsetTop + lastActive.offsetHeight;
+      if (top < body.scrollTop + 8) {
+        body.scrollTop = Math.max(0, top - 10);
+      } else if (bottom > body.scrollTop + body.clientHeight - 8) {
+        body.scrollTop = Math.min(body.scrollHeight - body.clientHeight, bottom - body.clientHeight + 10);
+      }
+    }
+  };
+
+  if (cfg.copyId) {
+    document.getElementById(cfg.copyId)?.addEventListener('click', function () {
+      copyText(rawText, this);
+    });
+  }
+
+  return { render, syncStep, getRaw: () => rawText };
+}
+
 function getOpBadge(op) {
   if (op.group === 'vmi') return { cls: 'pill-vmi', text: 'VMI' };
   if (op.group === 'vpto') return { cls: 'pill-vpto', text: 'VPTO' };

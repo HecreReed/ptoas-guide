@@ -808,6 +808,85 @@ body.sim-resizing * {
 .sim-ir-body.a5-ir-body {
   max-height: 700px;
 }
+.sim-ir-body.compact-ir-body {
+  max-height: 520px;
+}
+.sim-split.emerald-split .sim-splitter:hover::before,
+.sim-split.emerald-split .sim-splitter:focus-visible::before,
+.sim-split.emerald-split.is-dragging .sim-splitter::before {
+  background: var(--emerald);
+}
+.sim-split.emerald-split .sim-splitter:hover .sim-splitter-grip,
+.sim-split.emerald-split .sim-splitter:focus-visible .sim-splitter-grip,
+.sim-split.emerald-split.is-dragging .sim-splitter-grip {
+  background: var(--emerald);
+  border-color: var(--emerald);
+  box-shadow: 0 0 0 3px var(--emerald-soft);
+}
+.sim-split.teal-split .sim-splitter:hover::before,
+.sim-split.teal-split .sim-splitter:focus-visible::before,
+.sim-split.teal-split.is-dragging .sim-splitter::before {
+  background: var(--teal);
+}
+.sim-split.teal-split .sim-splitter:hover .sim-splitter-grip,
+.sim-split.teal-split .sim-splitter:focus-visible .sim-splitter-grip,
+.sim-split.teal-split.is-dragging .sim-splitter-grip {
+  background: var(--teal);
+  border-color: var(--teal);
+  box-shadow: 0 0 0 3px var(--teal-soft);
+}
+.sim-ir-panel.emerald-ir .sim-ir-line.is-active {
+  background: rgba(16, 185, 129, 0.22);
+  border-left-color: #34d399;
+}
+.sim-ir-panel.emerald-ir .sim-ir-line.is-active .sim-ir-step {
+  color: #6ee7b7;
+}
+.sim-ir-panel.teal-ir .sim-ir-line.is-active {
+  background: rgba(20, 184, 166, 0.22);
+  border-left-color: #2dd4bf;
+}
+.sim-ir-panel.teal-ir .sim-ir-line.is-active .sim-ir-step {
+  color: #5eead4;
+}
+.sim-ir-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.sim-ir-tab {
+  appearance: none;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: transparent;
+  color: var(--code-muted);
+  font-family: var(--mono);
+  font-size: 10.2px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+.sim-ir-tab:hover {
+  color: var(--code-ink);
+  border-color: rgba(148, 163, 184, 0.55);
+}
+.sim-ir-tab.active {
+  background: rgba(59, 130, 246, 0.22);
+  border-color: rgba(96, 165, 250, 0.65);
+  color: #bfdbfe;
+}
+.sim-ir-panel.emerald-ir .sim-ir-tab.active {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(52, 211, 153, 0.65);
+  color: #a7f3d0;
+}
+.sim-ir-panel.teal-ir .sim-ir-tab.active {
+  background: rgba(20, 184, 166, 0.22);
+  border-color: rgba(45, 212, 191, 0.65);
+  color: #99f6e4;
+}
 .sim-ir-body::-webkit-scrollbar { width: 6px; height: 6px; }
 .sim-ir-body::-webkit-scrollbar-track { background: transparent; }
 .sim-ir-body::-webkit-scrollbar-thumb {

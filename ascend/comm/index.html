@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../../styles.css?v=20261211c" />
+  <link rel="stylesheet" href="../../styles.css?v=20261211d" />
 </head>
 <body data-root="../../">
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -223,12 +223,16 @@
             <h3><span class="sim-tag">SIM C1</span>三大通信路径对比 &amp; CCU 全生命周期与 8B/16B 句柄解剖</h3>
           </div>
           <p class="card-sub">
-            切换两个视角：① 对比 <code>CollEngine::AIV</code>、<code>DmaEngine + AsyncSession</code> 与 <code>CollEngine::CCU</code> 的数据流与控制面归属；② 拆解 CCU 从 Host <code>RegisterCcu / LaunchCcu</code> 到 Device 提交与完成的完整流程，以及 8B <code>CcuExecContext</code> 与 16B <code>CcuEvent</code> 的位域编码。
+            切换两个视角：① 点击画布中任意通信路径或硬件模块查看精确架构职责与右侧联动代码；② 在句柄解剖视图中<strong>直接点击 <code>bit 0 tag</code> 或 <code>seq.bit63</code></strong> 实时翻转集合 Program / P2P FIFO 编码状态，拖动中间分隔条可调整图码占比。
           </p>
           <div class="hud-bar no-term-link">
             <div class="seg-group" role="tablist" aria-label="切换 SIM C1 视图">
               <button type="button" class="seg-btn active" data-c1-mode="paths">1. 三种通信路径对比</button>
               <button type="button" class="seg-btn" data-c1-mode="lifecycle">2. CCU 运行流程与句柄解剖</button>
+            </div>
+            <div class="seg-group" id="c1BitToggleWrap" style="display:none;" role="tablist" aria-label="切换 CCU 句柄模式位">
+              <button type="button" class="seg-btn active" data-c1-bit="0">bit0=0 · 集合 Program</button>
+              <button type="button" class="seg-btn" data-c1-bit="1">bit0=1 · P2P FIFO</button>
             </div>
             <div class="hud-right">
               <div class="seg-group">
@@ -239,9 +243,25 @@
               <button type="button" class="btn btn-sm" id="pauseC1">⏸ 暂停</button>
             </div>
           </div>
-          <div class="canvas-wrap"><canvas id="cC1" class="sim" width="920" height="428"></canvas></div>
+          <div class="sim-split emerald-split" id="c1Split">
+            <div class="canvas-wrap"><canvas id="cC1" class="sim" width="920" height="428"></canvas></div>
+            <div class="sim-splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整 SIM C1 架构图与代码面板占比" tabindex="0" title="左右拖动调整占比 · 双击恢复默认">
+              <span class="sim-splitter-grip" aria-hidden="true"></span>
+              <span class="sim-splitter-badge" aria-hidden="true">62% / 38%</span>
+            </div>
+            <div class="sim-ir-panel emerald-ir" id="c1CodePanel">
+              <div class="sim-ir-bar">
+                <span class="sim-ir-title"><span class="code-dot" style="background:var(--emerald);"></span><span id="c1CodeTitle">PTO-ISA · 三大通信路径对照</span></span>
+                <div class="sim-ir-bar-actions">
+                  <button type="button" class="code-act-btn" id="c1CodeCopy">复制代码</button>
+                </div>
+              </div>
+              <div class="sim-ir-body compact-ir-body" id="c1CodeBody"></div>
+              <div class="sim-ir-foot"><span>点击画布模块或右侧代码行双向联动</span><span>支持拖动分屏</span></div>
+            </div>
+          </div>
           <div class="info-panel" id="c1Info">
-            <strong>三种通信路径核心分界：</strong><code>CollEngine::AIV</code> 由计算核经 UB 同步搬算；<code>DmaEngine</code>（SDMA/URMA/RDMA）把大块搬运卸载到外部引擎，但 AIV 仍通过 <code>AsyncSession</code> 管理底层队列与 CQ；<code>CollEngine::CCU</code> 将通道、微码执行与集合算术整体交给片上协处理器，控制句柄解耦为 8B <code>CcuExecContext</code> + 16B <code>CcuEvent</code>。
+            <strong>三种通信路径核心分界：</strong><code>CollEngine::AIV</code> 由计算核经 UB 同步搬算；<code>DmaEngine</code>（SDMA/URMA/RDMA）把大块搬运卸载到外部引擎，但 AIV 仍通过 <code>AsyncSession</code> 管理底层队列与 CQ；<code>CollEngine::CCU</code> 将通道、微码执行与集合算术整体交给片上协处理器，控制句柄解耦为 8B <code>CcuExecContext</code> + 16B <code>CcuEvent</code>。<strong>点击画布任意模块可检视详情。</strong>
           </div>
         </div>
 
@@ -267,15 +287,32 @@
 
         <div class="card">
           <div class="card-head">
-            <h3><span class="sim-tag">SIM C2</span>SDMA 全流程动画：真硬件异步 GET vs A5 PUT 同步回退</h3>
+            <h3><span class="sim-tag">SIM C2</span>SDMA 交互式全流程模拟器：架构 × 方向矩阵、SIMT 批量填单与 A5 PUT 回退</h3>
           </div>
           <p class="card-sub">
-            点按上方模式可在 <strong>① 真 SDMA 硬件异步（A2/A3 PUT/GET · A5 GET）</strong> 与 <strong>② Ascend A5 <code>TPUT_ASYNC&lt;SDMA&gt;</code> 同步回退（MTE2→UB→MTE3）</strong> 之间切换，或点选下方 5 个步骤按钮逐帧观察每个硬件模块的精确动作。
+            自由组合 <strong>芯片世代（A2/A3 vs A5）</strong> × <strong>方向（GET vs PUT）</strong> × <strong>SQE 批量</strong>：体验 A2/A3 双向真异步、A5 GET 真异步（大批量触发 SIMT 并行写 SQE）以及 A5 PUT 同步回退；<strong>点击画布中任意硬件模块、底部步骤条或右侧代码行</strong>均可实时联动检视。
           </p>
-          <div class="hud-bar no-term-link">
-            <div class="seg-group" role="tablist" aria-label="切换 SDMA 运行模式">
-              <button type="button" class="seg-btn active" data-c2-mode="async_get">真 SDMA 异步（A3 PUT/GET · A5 GET）</button>
-              <button type="button" class="seg-btn" data-c2-mode="a5_put_fallback">A5 TPUT_ASYNC&lt;SDMA&gt; 同步回退</button>
+          <div class="fnz-c0-bar no-term-link">
+            <div class="fnz-c0-group">
+              <span class="fnz-c0-lbl">目标架构：</span>
+              <div class="seg-group" role="tablist" aria-label="SDMA 目标架构">
+                <button type="button" class="seg-btn active" data-c2-arch="a5">Ascend A5</button>
+                <button type="button" class="seg-btn" data-c2-arch="a3">Ascend A2 / A3</button>
+              </div>
+            </div>
+            <div class="fnz-c0-group">
+              <span class="fnz-c0-lbl">传输方向：</span>
+              <div class="seg-group" role="tablist" aria-label="SDMA 传输方向">
+                <button type="button" class="seg-btn active" data-c2-dir="get">TGET_ASYNC (远端→本卡)</button>
+                <button type="button" class="seg-btn" data-c2-dir="put">TPUT_ASYNC (本卡→远端)</button>
+              </div>
+            </div>
+            <div class="fnz-c0-group">
+              <span class="fnz-c0-lbl">SQE 批量：</span>
+              <div class="seg-group" role="tablist" aria-label="SDMA SQE 批量">
+                <button type="button" class="seg-btn active" data-c2-batch="4">4 条 (Scalar)</button>
+                <button type="button" class="seg-btn" data-c2-batch="16">16 条 (A5 SIMT)</button>
+              </div>
             </div>
             <div class="hud-right">
               <div class="seg-group">
@@ -288,15 +325,34 @@
           </div>
           <div class="hud-bar no-term-link" id="c2StepsBar" style="margin-top:-4px;">
             <div class="seg-group" role="tablist" aria-label="跳转 SDMA 步骤">
-              <button type="button" class="seg-btn active" data-c2-step="auto">自动轮播</button>
+              <button type="button" class="seg-btn active" data-c2-step="auto">↻ 自动轮播</button>
               <button type="button" class="seg-btn" data-c2-step="0">① 写 SQE</button>
               <button type="button" class="seg-btn" data-c2-step="1">② 敲 Doorbell</button>
               <button type="button" class="seg-btn" data-c2-step="2">③ 并发搬运</button>
               <button type="button" class="seg-btn" data-c2-step="3">④ 哨兵落盘</button>
               <button type="button" class="seg-btn" data-c2-step="4">⑤ Wait 查完</button>
             </div>
+            <span class="fnz-probe-pill" id="c2StateBadge">A5 · TGET_ASYNC · 真硬件异步 ✓</span>
           </div>
-          <div class="canvas-wrap"><canvas id="cC2" class="sim" width="920" height="444"></canvas></div>
+          <div class="sim-split" id="c2Split">
+            <div class="canvas-wrap"><canvas id="cC2" class="sim" width="920" height="492"></canvas></div>
+            <div class="sim-splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整 SIM C2 架构图与代码面板占比" tabindex="0" title="左右拖动调整占比 · 双击恢复默认">
+              <span class="sim-splitter-grip" aria-hidden="true"></span>
+              <span class="sim-splitter-badge" aria-hidden="true">62% / 38%</span>
+            </div>
+            <div class="sim-ir-panel" id="c2CodePanel">
+              <div class="sim-ir-bar">
+                <span class="sim-ir-title"><span class="code-dot"></span><span id="c2CodeTitle">PTO-ISA · SDMA TGET_ASYNC (A5)</span></span>
+                <div class="sim-ir-bar-actions">
+                  <button type="button" class="sim-ir-tab active" data-c2-lang="cpp">C++</button>
+                  <button type="button" class="sim-ir-tab" data-c2-lang="pto">PTO IR</button>
+                  <button type="button" class="code-act-btn" id="c2CodeCopy">复制</button>
+                </div>
+              </div>
+              <div class="sim-ir-body compact-ir-body" id="c2CodeBody"></div>
+              <div class="sim-ir-foot"><span>与左侧步骤实时联动</span><span>点击代码行跳阶段</span></div>
+            </div>
+          </div>
           <div class="info-panel" id="c2Info">
             <strong>① 填任务单（SQE）：</strong>AIV 的 <code>Scalar (SU)</code>（A5 批量 SQE 较多时可调起 <code>SIMT Unit</code> 多线程并行写入）往本卡 HBM 的 <code>SQ</code> 环形队列写入若干条 64B 数据 SQE，并在末尾追加 1 条 <strong>8 字节哨兵 SQE</strong>（写 <code>postId → postDone</code>）。
           </div>
@@ -400,19 +456,27 @@
 
         <div class="card">
           <div class="card-head">
-            <h3><span class="sim-tag">SIM C3</span>Ascend A5 · URMA 灵衢直驱全流程（Jetty WQ/CQ + Token + 0-UB 轮询）</h3>
+            <h3><span class="sim-tag">SIM C3</span>Ascend A5 · URMA 交互式灵衢直驱模拟器（PUT / GET / Gather + Jetty/Token）</h3>
           </div>
           <p class="card-sub">
-            以 <code>TPUT_ASYNC&lt;URMA&gt;</code>（含连续 PUT / 多段 Gather PUT）为例，动态展示 <code>Scalar / SIMT</code> 写带 <code>MemToken</code> 的 WQE、敲 <code>Jetty Doorbell</code>、UB 灵衢直传与 AIV 并行计算，以及硬件原生写回 <code>CQ[peer]</code> 翻转 <code>owner</code> 位的过程。
+            切换 <strong>连续 PUT / 连续 GET / 多段 Gather PUT（SIMT 并行填 WQE）</strong> 及目标 <strong><code>peer</code> 编号</strong>，实时观察数据流向、<code>WQ[peer]/CQ[peer]</code> 与 <code>MemToken</code> 寻址变化；<strong>点击画布内任意模块、底部步骤条或右侧代码行</strong>均可联动检视。
           </p>
-          <div class="hud-bar no-term-link">
-            <div class="seg-group" role="tablist" aria-label="跳转 URMA 步骤">
-              <button type="button" class="seg-btn active" data-c3-step="auto">自动轮播</button>
-              <button type="button" class="seg-btn" data-c3-step="0">① 写 WQE</button>
-              <button type="button" class="seg-btn" data-c3-step="1">② 敲 Jetty 门铃</button>
-              <button type="button" class="seg-btn" data-c3-step="2">③ UB 直传并发</button>
-              <button type="button" class="seg-btn" data-c3-step="3">④ 写硬件 CQE</button>
-              <button type="button" class="seg-btn" data-c3-step="4">⑤ dcci 轮询 CQ</button>
+          <div class="fnz-c0-bar no-term-link">
+            <div class="fnz-c0-group">
+              <span class="fnz-c0-lbl">操作模式：</span>
+              <div class="seg-group" role="tablist" aria-label="URMA 操作模式">
+                <button type="button" class="seg-btn active" data-c3-op="put">TPUT_ASYNC（连续写）</button>
+                <button type="button" class="seg-btn" data-c3-op="get">TGET_ASYNC（连续读）</button>
+                <button type="button" class="seg-btn" data-c3-op="gather">Gather PUT（多段 + SIMT）</button>
+              </div>
+            </div>
+            <div class="fnz-c0-group">
+              <span class="fnz-c0-lbl">目标对端：</span>
+              <div class="seg-group" role="tablist" aria-label="URMA 目标 peer">
+                <button type="button" class="seg-btn active" data-c3-peer="1">peer = 1</button>
+                <button type="button" class="seg-btn" data-c3-peer="2">peer = 2</button>
+                <button type="button" class="seg-btn" data-c3-peer="3">peer = 3</button>
+              </div>
             </div>
             <div class="hud-right">
               <div class="seg-group">
@@ -423,7 +487,36 @@
               <button type="button" class="btn btn-sm" id="pauseC3">⏸ 暂停</button>
             </div>
           </div>
-          <div class="canvas-wrap"><canvas id="cC3" class="sim" width="920" height="438"></canvas></div>
+          <div class="hud-bar no-term-link" style="margin-top:-4px;">
+            <div class="seg-group" role="tablist" aria-label="跳转 URMA 步骤">
+              <button type="button" class="seg-btn active" data-c3-step="auto">↻ 自动轮播</button>
+              <button type="button" class="seg-btn" data-c3-step="0">① 写 WQE</button>
+              <button type="button" class="seg-btn" data-c3-step="1">② 敲 Jetty 门铃</button>
+              <button type="button" class="seg-btn" data-c3-step="2">③ UB 直传并发</button>
+              <button type="button" class="seg-btn" data-c3-step="3">④ 写硬件 CQE</button>
+              <button type="button" class="seg-btn" data-c3-step="4">⑤ dcci 轮询 CQ</button>
+            </div>
+            <span class="fnz-probe-pill" id="c3StateBadge">Jetty[peer=1] · Token=0xA1 · 0B 占 UB</span>
+          </div>
+          <div class="sim-split teal-split" id="c3Split">
+            <div class="canvas-wrap"><canvas id="cC3" class="sim" width="920" height="486"></canvas></div>
+            <div class="sim-splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整 SIM C3 架构图与代码面板占比" tabindex="0" title="左右拖动调整占比 · 双击恢复默认">
+              <span class="sim-splitter-grip" aria-hidden="true"></span>
+              <span class="sim-splitter-badge" aria-hidden="true">62% / 38%</span>
+            </div>
+            <div class="sim-ir-panel teal-ir" id="c3CodePanel">
+              <div class="sim-ir-bar">
+                <span class="sim-ir-title"><span class="code-dot" style="background:var(--teal);"></span><span id="c3CodeTitle">PTO-ISA · URMA TPUT_ASYNC (peer=1)</span></span>
+                <div class="sim-ir-bar-actions">
+                  <button type="button" class="sim-ir-tab active" data-c3-lang="cpp">C++</button>
+                  <button type="button" class="sim-ir-tab" data-c3-lang="pto">PTO IR</button>
+                  <button type="button" class="code-act-btn" id="c3CodeCopy">复制</button>
+                </div>
+              </div>
+              <div class="sim-ir-body compact-ir-body" id="c3CodeBody"></div>
+              <div class="sim-ir-foot"><span>与左侧步骤实时联动</span><span>点击代码行跳阶段</span></div>
+            </div>
+          </div>
           <div class="info-panel" id="c3Info">
             <strong>① 写 Jetty WQE：</strong>AIV 按目标卡号 <code>peer</code> 从 <code>AsyncSession&lt;URMA&gt;</code> 索引对应 <code>Jetty</code>，向 <code>WQ[peer]</code> 写入携带远端 <code>MemToken</code> 与地址/长度的 WQE（多段 Gather PUT 可由 A5 <code>SIMT Unit</code> 并行填单）。
           </div>
@@ -458,15 +551,26 @@
 
         <div class="card">
           <div class="card-head">
-            <h3><span class="sim-tag">SIM C4</span>Ascend A5 · CCU 两阶段融合 AllReduce（片上 MS 缓存免落盘 HBM）</h3>
+            <h3><span class="sim-tag">SIM C4</span>Ascend A5 · CCU 协处理器交互式模拟器（MS 融合 / GM 回退 / P2P FIFO &amp; XN 直写）</h3>
           </div>
           <p class="card-sub">
-            以 <code>GEMM + AllReduce</code> 计算-通信重叠为例，观察单核 AIV 如何仅用 8B <code>CcuExecContext</code> 敲 <code>CKE</code> 门铃唤醒 CCU，让 32 个 AIC 满载计算下一组矩阵，同时 CCU 在后台完成跨卡 <code>TREDUCE</code> 并借 <strong>片上 MS 缓存（MS Handoff）</strong> 直接喂给 <code>TBROADCAST</code>，省去一次 HBM 落盘与重读往返。
+            切换 <strong>集合 MS Handoff / GM 缓冲回退 / P2P FIFO（<code>bit0=1 + FinishCcu</code>）</strong> 与 <strong>参数写路径（64B GM 参数行 vs 映射 XN 寄存器）</strong>，<strong>点击画布中任意模块、底部步骤条或右侧代码行</strong>实时追踪 AIC 并发计算与 CCU 卸载细节。
           </p>
-          <div class="hud-bar no-term-link">
-            <div class="seg-group" role="tablist" aria-label="切换 CCU 交接模式">
-              <button type="button" class="seg-btn active" data-c4-mode="ms">片上 MS Handoff 融合（0 中间 HBM 往返）</button>
-              <button type="button" class="seg-btn" data-c4-mode="gm_fallback">GM 中间缓冲回退（需落盘再读）</button>
+          <div class="fnz-c0-bar no-term-link">
+            <div class="fnz-c0-group">
+              <span class="fnz-c0-lbl">CCU 模式：</span>
+              <div class="seg-group" role="tablist" aria-label="切换 CCU 运行模式">
+                <button type="button" class="seg-btn active" data-c4-mode="ms">集合 · 片上 MS 融合</button>
+                <button type="button" class="seg-btn" data-c4-mode="gm_fallback">集合 · GM 缓冲回退</button>
+                <button type="button" class="seg-btn" data-c4-mode="p2p_fifo">P2P FIFO (bit0=1)</button>
+              </div>
+            </div>
+            <div class="fnz-c0-group">
+              <span class="fnz-c0-lbl">参数路径：</span>
+              <div class="seg-group" role="tablist" aria-label="切换参数写入路径">
+                <button type="button" class="seg-btn active" data-c4-xn="0">GM 参数行 + dcci</button>
+                <button type="button" class="seg-btn" data-c4-xn="1">映射 XN 直写</button>
+              </div>
             </div>
             <div class="hud-right">
               <div class="seg-group">
@@ -479,15 +583,34 @@
           </div>
           <div class="hud-bar no-term-link" style="margin-top:-4px;">
             <div class="seg-group" role="tablist" aria-label="跳转 CCU 步骤">
-              <button type="button" class="seg-btn active" data-c4-step="auto">自动轮播</button>
-              <button type="button" class="seg-btn" data-c4-step="0">① 写参数行</button>
+              <button type="button" class="seg-btn active" data-c4-step="auto">↻ 自动轮播</button>
+              <button type="button" class="seg-btn" data-c4-step="0">① 写参数</button>
               <button type="button" class="seg-btn" data-c4-step="1">② 敲 CKE 门铃</button>
-              <button type="button" class="seg-btn" data-c4-step="2">③ 规约入 MS</button>
-              <button type="button" class="seg-btn" data-c4-step="3">④ 广播+计数</button>
+              <button type="button" class="seg-btn" data-c4-step="2">③ 阶段一执行</button>
+              <button type="button" class="seg-btn" data-c4-step="3">④ 阶段二+回执</button>
               <button type="button" class="seg-btn" data-c4-step="4">⑤ 无参 Wait</button>
             </div>
+            <span class="fnz-probe-pill" id="c4StateBadge">bit0=0 · 片上 MS 融合 · 0 中间 HBM 往返</span>
           </div>
-          <div class="canvas-wrap"><canvas id="cC4" class="sim" width="920" height="444"></canvas></div>
+          <div class="sim-split emerald-split" id="c4Split">
+            <div class="canvas-wrap"><canvas id="cC4" class="sim" width="920" height="492"></canvas></div>
+            <div class="sim-splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整 SIM C4 架构图与代码面板占比" tabindex="0" title="左右拖动调整占比 · 双击恢复默认">
+              <span class="sim-splitter-grip" aria-hidden="true"></span>
+              <span class="sim-splitter-badge" aria-hidden="true">62% / 38%</span>
+            </div>
+            <div class="sim-ir-panel emerald-ir" id="c4CodePanel">
+              <div class="sim-ir-bar">
+                <span class="sim-ir-title"><span class="code-dot" style="background:var(--emerald);"></span><span id="c4CodeTitle">PTO-ISA · CCU 两阶段 MS 融合</span></span>
+                <div class="sim-ir-bar-actions">
+                  <button type="button" class="sim-ir-tab active" data-c4-lang="cpp">C++</button>
+                  <button type="button" class="sim-ir-tab" data-c4-lang="pto">PTO IR</button>
+                  <button type="button" class="code-act-btn" id="c4CodeCopy">复制</button>
+                </div>
+              </div>
+              <div class="sim-ir-body compact-ir-body" id="c4CodeBody"></div>
+              <div class="sim-ir-foot"><span>与左侧步骤实时联动</span><span>点击代码行跳阶段</span></div>
+            </div>
+          </div>
           <div class="info-panel" id="c4Info">
             <strong>① 写参数行（64B / 映射 XN）：</strong>唯一绑定的单核 AIV 提交者（<code>get_block_idx() == submitterBlockId</code>）通过 8B <code>CcuExecContext</code> 找到本轮参数槽，用 Scalar 写入 <code>inOff / outOff / bytes</code> 等 8 个 64 位参数字并 <code>dcci</code>（开启 <code>useMappedXN</code> 时可直接写映射 XN 寄存器）。
           </div>
@@ -730,10 +853,10 @@
     </div>
   </div>
 
-  <script src="../../js/core.js?v=20261211c"></script>
-  <script src="../../js/glossary-data.js?v=20261211c"></script>
-  <script src="../../js/term-linker.js?v=20261211c"></script>
-  <script src="../../js/page-common.js?v=20261211c"></script>
-  <script src="../../js/page-ascend-comm.js?v=20261211c"></script>
+  <script src="../../js/core.js?v=20261211d"></script>
+  <script src="../../js/glossary-data.js?v=20261211d"></script>
+  <script src="../../js/term-linker.js?v=20261211d"></script>
+  <script src="../../js/page-common.js?v=20261211d"></script>
+  <script src="../../js/page-ascend-comm.js?v=20261211d"></script>
 </body>
 </html>

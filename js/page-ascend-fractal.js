@@ -5,7 +5,7 @@
 const F1_W = 920, F1_H = 456;
 const F2_W = 920, F2_H = 448;
 const F3_W = 920, F3_H = 412;
-const F4_W = 920, F4_H = 490;
+const F4_W = 920, F4_H = 538;
 
 // Shared local drawing helpers (building on core.js primitives)
 function fnzStrokeCurve(ctx, p0, p1, p2, color, lw = 2.4, dashed = false, progress = 1) {
@@ -382,9 +382,11 @@ function drawF1(ctx, t) {
 }
 
 // =========================================================================
-// SIM F2: NZ vs ZZ SIDE-BY-SIDE (ORDER / STRIDE[1] / STRIDE[2] / INNER Z)
+// SIM F2: NZ vs ZZ SIDE-BY-SIDE + INTERACTIVE CROSS-LAYOUT BRICK PROBE
 // =========================================================================
 let f2Mode = 'order'; // 'order' | 's1' | 's2' | 'inner'
+let f2HoverCoord = null;  // { r, c } logical brick or inner cell
+let f2PinnedCoord = null; // { r, c } locked on click
 
 const F2_INFOS = {
   order: '<strong>外层轨迹对照（N vs Z）：</strong>左侧 <strong>NZ</strong> 先竖着走完第 0 列 <code>#0→#1→#2→#3</code> 再斜跳到第 1 列 <code>#4→#5→#6→#7</code>，形成字母 <strong>N</strong>；右侧 <strong>ZZ</strong> 先横着走完第 0 行 <code>#0→#1</code> 再折返下一行 <code>#2→#3</code>，形成字母 <strong>Z</strong>。',
@@ -393,9 +395,76 @@ const F2_INFOS = {
   inner: '<strong>放大砖块内部（第二个字母为何都是 Z）：</strong>无论是 <code>NZ</code> 还是 <code>ZZ</code>，每块 <code>16×16</code> 砖的内部元素都按<strong>行优先（Z 字形）</strong>连续存放：<code>stride[4]=1</code>（同行相邻），<code>stride[3]=C0=16</code>（砖内换行）。'
 };
 
+function getF2Boxes() {
+  const out = [];
+  const panels = [
+    { kind: 'nz', px: 18, py: 44, pw: 434, ph: 358 },
+    { kind: 'zz', px: 468, py: 44, pw: 434, ph: 358 }
+  ];
+  if (f2Mode === 'inner') {
+    const cols = 8, rows = 4, cw = 40, ch = 34, gx = 5, gy = 6;
+    panels.forEach(p => {
+      const ox = p.px + (p.pw - (cols * cw + (cols - 1) * gx)) / 2;
+      const oy = p.py + 68;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          out.push({
+            id: `${p.kind}_in_${r}_${c}`,
+            r, c, kind: p.kind, inner: true,
+            x: ox + c * (cw + gx), y: oy + r * (ch + gy), w: cw, h: ch
+          });
+        }
+      }
+    });
+    return out;
+  }
+  const cw = 144, ch = 39, gx = 38, gy = 9;
+  const mw = 46, mg = 4;
+  panels.forEach(p => {
+    const isNZ = p.kind === 'nz';
+    const ox = p.px + 62, oy = p.py + 58;
+    const mox = p.px + (p.pw - (8 * mw + 7 * mg)) / 2, moy = p.py + 310;
+    for (let i = 0; i < 8; i++) {
+      const pos = isNZ ? { r: i % 4, c: Math.floor(i / 4) } : { r: Math.floor(i / 2), c: i % 2 };
+      out.push({
+        id: `${p.kind}_2d_${pos.r}_${pos.c}`,
+        r: pos.r, c: pos.c, idx: i, kind: p.kind,
+        x: ox + pos.c * (cw + gx), y: oy + pos.r * (ch + gy), w: cw, h: ch
+      });
+      out.push({
+        id: `${p.kind}_1d_${pos.r}_${pos.c}`,
+        r: pos.r, c: pos.c, idx: i, kind: p.kind,
+        x: mox + i * (mw + mg), y: moy, w: mw, h: 36
+      });
+    }
+  });
+  return out;
+}
+
+function updateF2ProbeLabel() {
+  const lbl = document.getElementById('f2ProbeLbl');
+  if (!lbl) return;
+  const tgt = f2HoverCoord || f2PinnedCoord;
+  if (!tgt) {
+    lbl.textContent = f2Mode === 'inner'
+      ? '悬停或点击任意内部元素 (r,c) 对比 NZ 与 ZZ 砖内偏移'
+      : '悬停或点击左右任意砖块 #0~#7 联动对比 NZ vs ZZ 偏移';
+    return;
+  }
+  if (f2Mode === 'inner') {
+    const off = tgt.r * 16 + tgt.c;
+    lbl.textContent = `砖内坐标 (${tgt.r},${tgt.c}) → NZ 偏移 = ${off} 元素 | ZZ 偏移 = ${off} 元素（内 Z 完全一致 ✓）`;
+    return;
+  }
+  const nzIdx = tgt.c * 4 + tgt.r;
+  const zzIdx = tgt.r * 2 + tgt.c;
+  lbl.textContent = `逻辑砖 (行${tgt.r}, 列${tgt.c}) → NZ: #${nzIdx} (off ${nzIdx * 256})  ⇄  ZZ: #${zzIdx} (off ${zzIdx * 256})`;
+}
+
 function drawF2Panel(ctx, px, py, pw, ph, kind, mode, t) {
   const th = T();
   const isNZ = kind === 'nz';
+  const probe = f2HoverCoord || f2PinnedCoord;
   rrect(ctx, px, py, pw, ph, 12, th.panel, th.panelBorder, 1.3);
 
   const title = isNZ ? 'NZ（外 N 列优先 · 内 Z 行优先）' : 'ZZ（外 Z 行优先 · 内 Z 行优先）';
@@ -405,7 +474,7 @@ function drawF2Panel(ctx, px, py, pw, ph, kind, mode, t) {
   txt(ctx, shapeTag, px + pw - 81, py + 20.5, isNZ ? th.blueText : th.violetText, 9.6, 'center', '700', true);
 
   if (mode === 'inner') {
-    txt(ctx, '放大砖块 #0（16 行 × 16 列 = 256 元素，示意前 4×8 格）', px + pw / 2, py + 48, th.muted, 10.3, 'center', '600');
+    txt(ctx, '放大砖块 #0（16 行 × 16 列 = 256 元素，悬停任意格双向比对）', px + pw / 2, py + 48, th.muted, 10.1, 'center', '600');
     const cols = 8, rows = 4, cw = 40, ch = 34, gx = 5, gy = 6;
     const ox = px + (pw - (cols * cw + (cols - 1) * gx)) / 2;
     const oy = py + 68;
@@ -416,13 +485,14 @@ function drawF2Panel(ctx, px, py, pw, ph, kind, mode, t) {
       for (let c = 0; c < cols; c++) {
         const lin = r * cols + c;
         const cx = ox + c * (cw + gx), cy = oy + r * (ch + gy);
-        const isCur = lin === stepIdx;
-        const isDone = lin < stepIdx;
-        const bg = isCur ? th.amberFill : (isDone ? (isNZ ? th.blueFill : th.violetFill) : th.panel2);
-        const bd = isCur ? th.amber : (isDone ? (isNZ ? th.blue : th.violet) : th.panelBorder);
-        rrect(ctx, cx, cy, cw, ch, 6, bg, bd, isCur ? 2.1 : 1.1);
+        const isProbe = probe && probe.r === r && probe.c === c;
+        const isCur = !probe && lin === stepIdx;
+        const isDone = !probe && lin < stepIdx;
+        const bg = isProbe ? th.tealFill : (isCur ? th.amberFill : (isDone ? (isNZ ? th.blueFill : th.violetFill) : th.panel2));
+        const bd = isProbe ? th.teal : (isCur ? th.amber : (isDone ? (isNZ ? th.blue : th.violet) : th.panelBorder));
+        rrect(ctx, cx, cy, cw, ch, 6, bg, bd, (isProbe || isCur) ? 2.3 : 1.1);
         const elemId = r * 16 + c;
-        txt(ctx, String(elemId), cx + cw / 2, cy + 12, isCur ? th.amberText : (isDone ? th.ink : th.muted), 10.5, 'center', '800', true);
+        txt(ctx, String(elemId), cx + cw / 2, cy + 12, isProbe ? th.tealText : (isCur ? th.amberText : (isDone ? th.ink : th.muted)), 10.5, 'center', '800', true);
         txt(ctx, `(${r},${c})`, cx + cw / 2, cy + 25, th.muted, 8, 'center', '500', true);
       }
     }
@@ -459,13 +529,17 @@ function drawF2Panel(ctx, px, py, pw, ph, kind, mode, t) {
   const cells = Array.from({ length: 8 }, (_, i) => cellOf(i));
   const traceProgress = (t * 1.15) % 8.4;
   const activeStep = Math.min(7, Math.floor(traceProgress));
+  const probeIdx = probe ? (isNZ ? probe.c * 4 + probe.r : probe.r * 2 + probe.c) : -1;
 
   const s1Pair = isNZ ? [0, 4] : [0, 2];
   const s2Pair = [0, 1];
 
   cells.forEach(cell => {
-    let fill = th.panel2, stroke = th.panelBorder, textCol = th.ink, lw = 1.2;
-    if (mode === 'order') {
+    let fill = th.panel2, stroke = th.panelBorder, textCol = th.ink, lw = 1.2, alpha = 1;
+    if (probeIdx >= 0) {
+      if (cell.i === probeIdx) { fill = th.tealFill; stroke = th.teal; textCol = th.tealText; lw = 2.6; }
+      else { alpha = 0.42; }
+    } else if (mode === 'order') {
       if (cell.i === activeStep) { fill = th.greenFill; stroke = th.green; textCol = th.greenText; lw = 2.3; }
       else if (cell.i < activeStep) { fill = isNZ ? th.blueFill : th.violetFill; stroke = isNZ ? th.blue : th.violet; textCol = isNZ ? th.blueText : th.violetText; lw = 1.5; }
     } else if (mode === 's1') {
@@ -473,11 +547,16 @@ function drawF2Panel(ctx, px, py, pw, ph, kind, mode, t) {
     } else if (mode === 's2') {
       if (s2Pair.includes(cell.i)) { fill = th.blueFill; stroke = th.blue; textCol = th.blueText; lw = 2.3; }
     }
+    ctx.save();
+    ctx.globalAlpha = alpha;
     rrect(ctx, cell.x, cell.y, cell.w, cell.h, 7, fill, stroke, lw);
     txt(ctx, `#${cell.i}  (${cell.i * 256})`, cell.cx, cell.cy + 0.5, textCol, 11.2, 'center', '800', true);
+    ctx.restore();
   });
 
-  if (mode === 'order') {
+  if (probeIdx >= 0) {
+    fnzPillBadge(ctx, px + pw / 2, py + 266, `${isNZ ? 'NZ' : 'ZZ'} 同位置 (行${probe.r},列${probe.c}) = 砖 #${probeIdx} · 偏移 ${probeIdx * 256}`, th.teal, th.tealFill, 298, 24);
+  } else if (mode === 'order') {
     for (let i = 1; i <= activeStep; i++) {
       const a = cells[i - 1], b = cells[i];
       drawArrow(ctx, a.cx, a.cy, b.cx, b.cy, th.green, 2.3);
@@ -521,31 +600,38 @@ function drawF2Panel(ctx, px, py, pw, ph, kind, mode, t) {
   const mw = 46, mg = 4, mox = px + (pw - (8 * mw + 7 * mg)) / 2, moy = py + 310;
   for (let i = 0; i < 8; i++) {
     const mx = mox + i * (mw + mg);
-    let fill = th.panel2, stroke = th.panelBorder, tc = th.ink2;
-    if (mode === 'order') {
-      if (i === activeStep) { fill = th.greenFill; stroke = th.green; tc = th.greenText; }
-      else if (i < activeStep) { fill = isNZ ? th.blueFill : th.violetFill; stroke = isNZ ? th.blue : th.violet; tc = isNZ ? th.blueText : th.violetText; }
+    let fill = th.panel2, stroke = th.panelBorder, tc = th.ink2, lw = 1.0, alpha = 1;
+    if (probeIdx >= 0) {
+      if (i === probeIdx) { fill = th.tealFill; stroke = th.teal; tc = th.tealText; lw = 2.4; }
+      else { alpha = 0.42; }
+    } else if (mode === 'order') {
+      if (i === activeStep) { fill = th.greenFill; stroke = th.green; tc = th.greenText; lw = 1.8; }
+      else if (i < activeStep) { fill = isNZ ? th.blueFill : th.violetFill; stroke = isNZ ? th.blue : th.violet; tc = isNZ ? th.blueText : th.violetText; lw = 1.6; }
     } else if (mode === 's1' && s1Pair.includes(i)) {
-      fill = th.roseFill; stroke = th.rose; tc = th.roseText;
+      fill = th.roseFill; stroke = th.rose; tc = th.roseText; lw = 1.8;
     } else if (mode === 's2' && s2Pair.includes(i)) {
-      fill = th.blueFill; stroke = th.blue; tc = th.blueText;
+      fill = th.blueFill; stroke = th.blue; tc = th.blueText; lw = 1.8;
     }
-    rrect(ctx, mx, moy, mw, 36, 6, fill, stroke, stroke !== th.panelBorder ? 1.8 : 1.0);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    rrect(ctx, mx, moy, mw, 36, 6, fill, stroke, lw);
     txt(ctx, `#${i}`, mx + mw / 2, moy + 12, tc, 10.5, 'center', '800', true);
     txt(ctx, String(i * 256), mx + mw / 2, moy + 26, th.muted, 8.2, 'center', '600', true);
+    ctx.restore();
   }
 }
 
 function drawF2(ctx, t) {
   const th = T();
   drawGridBg(ctx, F2_W, F2_H);
-  txt(ctx, 'SIM F2 · NZ vs ZZ 深度对比 — 外层排布顺序决定了 stride[1] 到底是列块距还是行块距', 22, 24, th.blueText, 12, 'left', '800', true);
-  txt(ctx, '64×32 f32 (8 块 16×16 砖)', F2_W - 22, 24, th.muted, 10.5, 'right', '600', true);
+  const probe = f2HoverCoord || f2PinnedCoord;
+  txt(ctx, 'SIM F2 · NZ vs ZZ 深度对比 — 悬停/点击任意砖块跨布局实时对照偏移', 22, 24, th.blueText, 12, 'left', '800', true);
+  txt(ctx, probe ? (f2PinnedCoord ? '已锁定探针（点空白取消）' : '实时联动中') : '64×32 f32 (8 块 16×16 砖)', F2_W - 22, 24, probe ? th.tealText : th.muted, 10.3, 'right', '700', true);
 
   drawF2Panel(ctx, 18, 44, 434, 358, 'nz', f2Mode, t);
   drawF2Panel(ctx, 468, 44, 434, 358, 'zz', f2Mode, t);
 
-  drawStageNote(ctx, '记忆口诀：NZ 的 d1 是列块（大步横向），ZZ 的 d1 是行块（大步纵向）；GM 常用 ND/DN/NZ，ZZ 主要用于 L0A 分形', th.muted);
+  drawStageNote(ctx, '交互提示：将鼠标移至左右任意砖块或下方 1D 显存槽，两侧同一逻辑位置同步高亮对比 NZ 与 ZZ 偏移', th.muted);
 }
 
 // =========================================================================
@@ -553,6 +639,29 @@ function drawF2(ctx, t) {
 // =========================================================================
 let f3Path = 'acc';
 let f3Case = 'f32_c16';
+let f3Hover = null;
+let f3Sel = null;
+
+function getF3Boxes() {
+  const spec = F3_SPECS[f3Path][f3Case];
+  const boxes = [
+    { id: 'f3_s1', x: 20, y: 48, w: 234, h: 316, r: 12, colorKey: 'blue',
+      desc: f3Path === 'acc'
+        ? `<strong>① 源片上缓冲（L0C 累加器）：</strong>Cube 矩阵乘累加在 L0C 形成天然的 <code>16×16</code> 物理分形（4B 元素时每块占 <code>1024 B</code>），写出前无需经 UB 中转。`
+        : `<strong>① 源片上缓冲（UB / L1）：</strong>普通 MTE2/MTE3 DMA 按 <strong>32 Bytes</strong> 原子行宽切块，<code>C0 = 32 / sizeof(T)</code>，因此 4B→<code>C0=8</code>、2B→<code>C0=16</code>、1B→<code>C0=32</code>。` },
+    { id: 'f3_s2', x: 292, y: 48, w: 236, h: 316, r: 12, colorKey: 'violet',
+      desc: spec ? spec.info : '' },
+    { id: 'f3_s3', x: 566, y: 48, w: 334, h: 316, r: 12, colorKey: spec && spec.ok ? 'green' : 'rose',
+      desc: `<strong>③ GM NZ 落盘结果：</strong>${spec ? `${spec.dstTitle} · ${spec.brickSize}（${spec.dstRowBytes}）。` : ''}` }
+  ];
+  if (f3Path === 'acc') {
+    boxes.push(
+      { id: 'f3_xt_cs', action: 'toggle_cs', x: 318, y: 260, w: 184, h: 24, r: 6, colorKey: 'teal', desc: '' },
+      { id: 'f3_xt_pq', action: 'toggle_pq', x: 318, y: 290, w: 184, h: 24, r: 6, colorKey: 'amber', desc: '' }
+    );
+  }
+  return boxes;
+}
 
 const F3_SPECS = {
   acc: {
@@ -813,11 +922,11 @@ function drawF3(ctx, t) {
     txt(ctx, 'FixPipe 描述符 Xt 关键位', s2.x + s2.w / 2, s2.y + 196, th.muted, 9.8, 'center', '700', true);
     const csOn = f3Case === 'f32_c8';
     const pqOn = f3Case === 'f32_f16';
-    rrect(ctx, s2.x + 26, s2.y + 212, s2.w - 52, 24, 6, csOn ? th.tealFill : (!spec.ok ? th.roseFill : th.panel), csOn ? th.teal : (!spec.ok ? th.rose : th.panelBorder), 1.2);
-    txt(ctx, !spec.ok ? 'Xt[42] i32 不支持 ❌' : `Xt[42] channelSplitEn = ${csOn ? '1' : '0'}`, s2.x + s2.w / 2, s2.y + 224.5, csOn ? th.tealText : (!spec.ok ? th.roseText : th.ink2), 9.6, 'center', '700', true);
+    rrect(ctx, s2.x + 26, s2.y + 212, s2.w - 52, 24, 6, csOn ? th.tealFill : (!spec.ok ? th.roseFill : th.panel), csOn ? th.teal : (!spec.ok ? th.rose : th.panelBorder), f3Hover === 'f3_xt_cs' ? 2.1 : 1.3);
+    txt(ctx, !spec.ok ? 'Xt[42] i32 不支持 ❌ ⇄' : `Xt[42] channelSplit=${csOn ? '1' : '0'} ⇄`, s2.x + s2.w / 2, s2.y + 224.5, csOn ? th.tealText : (!spec.ok ? th.roseText : th.ink2), 9.4, 'center', '700', true);
 
-    rrect(ctx, s2.x + 26, s2.y + 242, s2.w - 52, 24, 6, pqOn ? th.amberFill : th.panel, pqOn ? th.amber : th.panelBorder, 1.2);
-    txt(ctx, pqOn ? 'Xt[38:34] = F322F16 / BF16' : 'Xt[38:34] pre_quant = 0', s2.x + s2.w / 2, s2.y + 254.5, pqOn ? th.amberText : th.muted, 9.4, 'center', '700', true);
+    rrect(ctx, s2.x + 26, s2.y + 242, s2.w - 52, 24, 6, pqOn ? th.amberFill : th.panel, pqOn ? th.amber : th.panelBorder, f3Hover === 'f3_xt_pq' ? 2.1 : 1.3);
+    txt(ctx, pqOn ? 'Xt[38:34]=F322F16 ⇄' : 'Xt[38:34] pre_quant=0 ⇄', s2.x + s2.w / 2, s2.y + 254.5, pqOn ? th.amberText : th.muted, 9.3, 'center', '700', true);
   } else {
     txt(ctx, '消费端通路粒度规则', s2.x + s2.w / 2, s2.y + 198, th.muted, 9.8, 'center', '700', true);
     txt(ctx, 'shape[4] == 32 / sizeof(T)', s2.x + s2.w / 2, s2.y + 225, th.ink, 10.6, 'center', '800', true);
@@ -888,41 +997,241 @@ function drawF3(ctx, t) {
     drawArrow(ctx, s2.x + s2.w + 2, s2.y + s2.h / 2, s3.x - 10, s3.y + s3.h / 2, th.rose, 2.2, true);
   }
 
-  drawStageNote(ctx, '记住两套粒度：普通 DMA 看 32 字节（C0 = 32/sizeof(T)）；L0C Acc 看 16×16 物理砖（f32 额外支持 Xt[42]=1 拆成 16×8）', th.muted);
+  drawStageNote(ctx, f3Path === 'acc' ? '交互提示：直接点击中间的 Xt[42] / Xt[38:34] 控制位可实时翻转拆列与随路量化，点击三段硬件卡片查详情' : '交互提示：点击三段硬件卡片查看 32B DMA 原子块粒度说明，或切换上方 Acc / DMA 路径对照', th.muted);
+
+  const colOf = key => (key === 'blue' ? th.blue : key === 'green' ? th.green : key === 'amber' ? th.amber : key === 'teal' ? th.teal : key === 'violet' ? th.violet : th.rose);
+  getF3Boxes().forEach(b => {
+    const isSel = b.id === f3Sel;
+    const isHov = b.id === f3Hover && !isSel;
+    if (isSel || isHov) drawInteractiveBoxHalo(ctx, b, colOf(b.colorKey), isSel, isHov);
+  });
 }
 
 // =========================================================================
-// SIM F4: MULTI-CORE PARTITIONING & STRIDE[1] MECHANICS (3 PURE TECH MODES)
+// SIM F4: INTERACTIVE MULTI-CORE PARTITIONING & FIXPIPE WRITEBACK SIMULATOR
 // =========================================================================
-let f4Mode = 'correct'; // 'correct' | 'wrong' | 'colsplit'
-const F4_CYCLE = 6.8;
+let f4Mode = 'correct';   // 'correct' | 'wrong' | 'colsplit'
+let f4Core = 'both';      // 'both' | 'c0' | 'c1'
+let f4LockStep = null;    // null = auto cycle, 0..4 = locked step
+let f4Lang = 'pto';       // 'pto' | 'cpp'
+let f4Hover = null;       // hovered hitbox id
+let f4HoverBrick = -1;    // hovered brick 0..7
+let f4PinnedBrick = -1;   // clicked brick 0..7
+let f4CodePanel = null;
+let f4LastAutoStep = -1;
+const F4_STEP_DUR = 2.0;
+
+const F4_STEPS_META = [
+  { title: '① partition_view', sub: '切分子视图' },
+  { title: '② Xm 步长编码', sub: 'dstStride' },
+  { title: '③ 写第 0 列块', sub: '首列落盘' },
+  { title: '④ 跨列跳转', sub: '+1024/+512' },
+  { title: '⑤ 落盘核查', sub: '多核验收' }
+];
 
 const F4_META = {
   correct: {
     shape: 'shape=[1,2,2,16,16] · stride[1]=1024',
     stride: '1024（直接透传父 stride[1] ✅）',
     strideCls: 'ok',
-    outcome: '✅ 精准落盘 #4,#5 · Core 1 (#2,#3) 完好',
+    outcome: '✅ C0 落 #0,#1/#4,#5 · C1 落 #2,#3/#6,#7 零冲突',
     outcomeCls: 'ok',
-    info: '<strong>✅ 正确方式（按行切分 + 透传父 <code>stride[1] = 1024</code>）：</strong><code>partition_view</code> 保持父矩阵列块跨度 <code>1024</code>，写入硬件描述符 <code>Xm[63:32]</code> 后，Core 0 写完第 0 列块 <code>#0, #1</code> 会精准跳过 Core 1 的 <code>#2, #3</code>，准确落盘到第 1 列块 <code>#4, #5</code>。'
+    info: '<strong>✅ 正确方式（按行切分 + 透传父 <code>stride[1] = 1024</code>）：</strong><code>partition_view</code> 保持父矩阵列块跨度 <code>1024</code>，写入硬件描述符 <code>Xm[63:32]</code> 后，Core 0 写完 <code>#0,#1</code> 跳 <code>+1024</code> 精准落盘 <code>#4,#5</code>；Core 1 从基址 <code>+512</code> 写完 <code>#2,#3</code> 同样跳 <code>+1024</code> 落盘 <code>#6,#7</code>，双核完全互不干扰。'
   },
   wrong: {
     shape: 'shape=[1,2,2,16,16] · stride[1]=1024',
     stride: '512（误按子块 d2=2 重算 ❌）',
     strideCls: 'err',
-    outcome: '💥 覆盖 Core 1 (#2,#3) · 漏写 #4,#5',
+    outcome: '💥 Core 0 覆写 Core 1 (#2,#3) · 漏写 #4,#5',
     outcomeCls: 'err',
-    info: '<strong>⚠️ 反面对照（若误按子块大小重算紧凑步长）：</strong>如果忽略父视图 <code>stride[1] = 1024</code>，仅按子分区 <code>d2 = 2</code> 算出紧凑步长 <code>2 × 16 × 16 = 512</code>，Core 0 写完第 0 列块 <code>#0, #1</code> 后只跳 <code>+512</code>，会直接覆盖 Core 1 的 <code>#2, #3</code>，而真正的 <code>#4, #5</code> 彻底漏写！'
+    info: '<strong>⚠️ 反面对照（误按子块大小重算紧凑步长 512）：</strong>若忽略父视图 <code>stride[1] = 1024</code>，仅按子分区 <code>d2 = 2</code> 重算紧凑步长 <code>2×16×16 = 512</code>，Core 0 写完第 0 列块 <code>#0,#1</code> 后只跳 <code>+512</code>，会直接覆盖 Core 1 正在写回的 <code>#2,#3</code>，且真正的 <code>#4,#5</code> 彻底漏写！'
   },
   colsplit: {
     shape: 'shape=[1,1,4,16,16] · stride[1]=1024',
     stride: '单列块 d1=1（不触发跨列跳转 ✅）',
     strideCls: 'ok',
-    outcome: '✅ Core 0 连续写 #0..#3，内存完全连续',
+    outcome: '✅ C0 连续写 #0..#3 · C1 连续写 #4..#7',
     outcomeCls: 'ok',
-    info: '<strong>🔵 对比：按列切分（<code>d1: 2 → 1</code>）的内存访问模式：</strong>Core 0 拿左半 <code>[1,1,4,16,16]</code>（<code>#0..#3</code>），Core 1 拿右半（<code>#4..#7</code>）。由于 NZ 本身是列优先排布，每个核分到的砖块在显存里<strong>完全连续</strong>，只有 1 个列块，不会发生跨列跳转。'
+    info: '<strong>🔵 对比：按列切分（<code>d1: 2 → 1</code>）的内存访问模式：</strong>Core 0 拿左半 <code>#0..#3</code>（基址 0），Core 1 拿右半 <code>#4..#7</code>（基址 +1024）。由于 NZ 列优先排布，每个核分到的砖块在一维显存里<strong>完全连续</strong>，只有 1 个列块，不会发生跨列跳转。'
   }
 };
+
+function getF4LayoutBoxes() {
+  const boxes = [
+    { id: 'f4_pipe0', stepIdx: 0, x: 20, y: 42, w: 264, h: 84, r: 11, colorKey: 'blue' },
+    { id: 'f4_pipe1', stepIdx: 1, x: 328, y: 42, w: 264, h: 84, r: 11, colorKey: f4Mode === 'wrong' ? 'rose' : 'green' },
+    { id: 'f4_pipe2', stepIdx: 3, x: 636, y: 42, w: 264, h: 84, r: 11, colorKey: f4Mode === 'wrong' ? 'rose' : 'green' }
+  ];
+  const lp = { x: 20, y: 144, w: 280, h: 300 };
+  const rp = { x: 316, y: 144, w: 584, h: 300 };
+  const ox2 = lp.x + 24, oy2 = lp.y + 52, bw2 = 108, bh2 = 42, gx2 = 16, gy2 = 9;
+  for (let i = 0; i < 8; i++) {
+    const c = Math.floor(i / 4), r = i % 4;
+    const extraY = (f4Mode !== 'colsplit' && r >= 2) ? 25 : 0;
+    boxes.push({
+      id: `f4_2d_${i}`, brickIdx: i, d1: c, d2: r,
+      x: ox2 + c * (bw2 + gx2), y: oy2 + r * (bh2 + gy2) + extraY, w: bw2, h: bh2, r: 7, colorKey: 'teal'
+    });
+  }
+  const bw1 = 63, bh1 = 64, gx1 = 6;
+  const ox1 = rp.x + (rp.w - (8 * bw1 + 7 * gx1)) / 2;
+  const oy1 = rp.y + 178;
+  for (let i = 0; i < 8; i++) {
+    const c = Math.floor(i / 4), r = i % 4;
+    boxes.push({
+      id: `f4_1d_${i}`, brickIdx: i, d1: c, d2: r,
+      x: ox1 + i * (bw1 + gx1), y: oy1, w: bw1, h: bh1, r: 7, colorKey: 'teal'
+    });
+  }
+  boxes.push(...getCanvasStepRects(F4_STEPS_META, 454, F4_W, { padX: 20, h: 38 }));
+  return boxes;
+}
+
+function getF4CodeDef() {
+  const isC1Only = f4Core === 'c1';
+  const coreTag = f4Core === 'both' ? 'Core 0 + Core 1' : (isC1Only ? 'Core 1 (+512)' : 'Core 0');
+  if (f4Lang === 'cpp') {
+    if (f4Mode === 'wrong') {
+      return {
+        title: `FixPipe Xm · 误算 512`,
+        lang: 'cpp',
+        lines: [
+          ['// ❌ 错误：按子分区 d2=2 重算紧凑步长！', -1],
+          ['// ① Core 0 分区 shape=[1,2,2,16,16]', 0],
+          ['uint32_t mSize = 32, nSize = 32;', 0],
+          ['// ② 丢弃父 stride[1]=1024，误算为 512 ❌', 1],
+          ['uint32_t badStride = 2 * 16 * 16; // = 512!', 1],
+          ['uint64_t xm = (uint64_t(badStride)<<32)|(nSize<<4);', 1],
+          ['// ③ 写第 0 列块 #0,#1 (offset 0..511)', 2],
+          ['copy_matrix_cc_to_gm(gmBase, l0c, xm, xt);', 2],
+          ['// ④ 写完 #0,#1 仅跳 +512 → 撞进 Core 1!', 3],
+          ['// ⑤ 结果：💥 覆写 #2,#3，且 #4,#5 漏写！', 4]
+        ]
+      };
+    }
+    if (f4Mode === 'colsplit') {
+      return {
+        title: `FixPipe Xm · 按列切 d1=1`,
+        lang: 'cpp',
+        lines: [
+          ['// 按列切分 d1: 2 -> 1，单核显存连续', -1],
+          [`// ① ${isC1Only ? 'Core 1 基址 +1024 (d1=1)' : 'Core 0 基址 +0 (d1=0)'}，shape=[1,1,4,16,16]`, 0],
+          [`auto dstPtr = gmBase + ${isC1Only ? '1024' : '0'}; // 偏移元素`, 0],
+          ['// ② 单列块 d1=1，不触发跨列步长跳转', 1],
+          ['uint64_t xm = (1024ULL<<32)|(64ULL<<16)|(16ULL<<4);', 1],
+          ['// ③ 顺序写出前两块砖（连续 +256）', 2],
+          ['copy_matrix_cc_to_gm(dstPtr, l0c, xm, xt);', 2],
+          ['// ④ 紧接着顺序写出后两块砖（零跨核交错）', 3],
+          ['// ⑤ 验收：C0 (#0..#3) 与 C1 (#4..#7) 完全隔离 ✓', 4]
+        ]
+      };
+    }
+    return {
+      title: `FixPipe Xm · stride=1024`,
+      lang: 'cpp',
+      lines: [
+        ['// ✅ 正确：按行切 d2 透传父 stride[1] = 1024', -1],
+        [`// ① ${isC1Only ? 'Core 1 (d2=2,3 基址+512)' : 'Core 0 (d2=0,1 基址+0)'}`, 0],
+        [`auto dst = gmBase + ${isC1Only ? '512 /*#2*/' : '0 /*#0*/'};`, 0],
+        ['// ② Xm[63:32] 直接编入父 stride[1] = 1024 ✓', 1],
+        ['uint32_t dstStride = gStride1; // 1024 (非 512!)', 1],
+        ['uint64_t xm = (uint64_t(dstStride)<<32)|(32<<16)|(32<<4);', 1],
+        [`// ③ FixPipe 写第 0 列块 ${isC1Only ? '#2,#3' : '#0,#1'}`, 2],
+        ['copy_matrix_cc_to_gm(dst, l0c, xm, xt);', 2],
+        [`// ④ 硬件按 Xm[63:32] 跳 +1024 跨过相邻核砖块`, 3],
+        [`// ⑤ 精准落盘 ${isC1Only ? '#6,#7' : '#4,#5'}，双核零踩踏 ✅`, 4]
+      ]
+    };
+  }
+  if (f4Mode === 'colsplit') {
+    return {
+      title: `PTO IR · 按列切 d1=1`,
+      lang: 'pto',
+      lines: [
+        ['// 父视图 64x32 NZ: strides=[2048,1024,256,16,1]', -1],
+        [`// ① partition_view 按列切 d1 (${isC1Only ? 'off d1=1' : 'off d1=0'})`, 0],
+        ['%part = pto.partition_view %tv,', 0],
+        [`    offsets = [0, ${isC1Only ? '1' : '0'}, 0, 0, 0], sizes = [1, 1, 4, 16, 16]`, 0],
+        ['// ② 仅 1 个列块 (d1=1)，无需跨列 stride[1]', 1],
+        ['// ③ FixPipe 顺序写回前 2 块砖', 2],
+        ['pto.tstore ins(%acc) outs(%part)', 2],
+        ['// ④ 顺序写完剩余 2 块砖（全程连续地址）', 3],
+        ['// ⑤ C0 (#0..#3) 与 C1 (#4..#7) 互不交错 ✓', 4]
+      ]
+    };
+  }
+  return {
+    title: `PTO IR · ${f4Mode === 'wrong' ? '误算 512' : 'stride[1]=1024'}`,
+    lang: 'pto',
+    lines: [
+      ['// 父矩阵 64x32 f32 NZ (strides=[2048,1024,256,16,1])', -1],
+      [`// ① ${isC1Only ? 'Core 1 切下半 d2=2,3 (off=+512)' : 'Core 0 切上半 d2=0,1 (off=0)'}`, 0],
+      ['%part = pto.partition_view %tv,', 0],
+      [`    offsets = [0, 0, ${isC1Only ? '2' : '0'}, 0, 0], sizes = [1, 2, 2, 16, 16]`, 0],
+      [f4Mode === 'wrong' ? '// ② ❌ 丢弃父 stride[1]，误按 d2=2 重算 512!' : '// ② ✅ 保留父 stride[1]=1024 编入 Xm[63:32]', 1],
+      ['// ③ L0C -> GM FixPipe 写回第 0 列块', 2],
+      ['pto.tstore ins(%acc) outs(%part)', 2],
+      [f4Mode === 'wrong' ? '// ④ 写头仅跳 +512 → 直接撞进 Core 1 (#2,#3)!' : '// ④ 写头跳 +1024 → 精准跨过相邻核砖块!', 3],
+      [f4Mode === 'wrong' ? '// ⑤ 💥 #2,#3 被覆写，#4,#5 漏写！' : '// ⑤ ✅ 双核各自精准落盘，零冲突！', 4]
+    ]
+  };
+}
+
+function getF4BrickStates(step) {
+  const bState = Array(8).fill('idle');
+  const showC0 = f4Core === 'both' || f4Core === 'c0';
+  const showC1 = f4Core === 'both' || f4Core === 'c1';
+  if (f4Mode === 'correct') {
+    if (step >= 2) {
+      if (showC0) { bState[0] = 'ok0'; bState[1] = 'ok0'; }
+      if (showC1) { bState[2] = 'ok1'; bState[3] = 'ok1'; }
+    }
+    if (step >= 4) {
+      if (showC0) { bState[4] = 'ok0'; bState[5] = 'ok0'; if (!showC1) { bState[2] = 'safe'; bState[3] = 'safe'; } }
+      if (showC1) { bState[6] = 'ok1'; bState[7] = 'ok1'; if (!showC0) { bState[4] = 'safe'; bState[5] = 'safe'; } }
+    }
+  } else if (f4Mode === 'wrong') {
+    if (step >= 2) {
+      if (showC0) { bState[0] = 'ok0'; bState[1] = 'ok0'; }
+      if (showC1) { bState[2] = 'ok1'; bState[3] = 'ok1'; }
+    }
+    if (step >= 4) {
+      bState[2] = 'crash'; bState[3] = 'crash';
+      bState[4] = 'miss'; bState[5] = 'miss';
+      if (showC1) { bState[6] = 'ok1'; bState[7] = 'ok1'; }
+    }
+  } else {
+    if (step >= 2) {
+      if (showC0) { bState[0] = 'ok0'; bState[1] = 'ok0'; }
+      if (showC1) { bState[4] = 'ok1'; bState[5] = 'ok1'; }
+    }
+    if (step >= 4) {
+      if (showC0) { bState[2] = 'ok0'; bState[3] = 'ok0'; }
+      if (showC1) { bState[6] = 'ok1'; bState[7] = 'ok1'; }
+    }
+  }
+  return bState;
+}
+
+function updateF4ProbeLabel(step) {
+  const lbl = document.getElementById('f4ProbeLbl');
+  const info = document.getElementById('f4Info');
+  const probe = f4HoverBrick >= 0 ? f4HoverBrick : f4PinnedBrick;
+  if (probe < 0) {
+    if (lbl) lbl.textContent = '悬停或点击砖块 #0~#7 查看核归属与字节偏移';
+    if (info && F4_META[f4Mode]) info.innerHTML = F4_META[f4Mode].info;
+    return;
+  }
+  const d1 = Math.floor(probe / 4), d2 = probe % 4;
+  const off = probe * 256;
+  const owner = f4Mode === 'colsplit' ? (probe < 4 ? 'Core 0' : 'Core 1') : ((probe === 0 || probe === 1 || probe === 4 || probe === 5) ? 'Core 0' : 'Core 1');
+  const st = getF4BrickStates(step !== undefined ? step : 4)[probe];
+  const stTxt = st === 'crash' ? '💥 被 Core 0 误跳 +512 覆写！' : (st === 'miss' ? '⚠️ 因误跳而漏写！' : (st === 'ok0' || st === 'ok1' ? `✅ 由 ${owner} 正确写回` : (st === 'safe' ? `🛡 ${owner} 数据完好未受干扰` : '待写回')));
+  if (lbl) lbl.textContent = `砖 #${probe} (${owner}) · (d1=${d1},d2=${d2}) · off=${off} (${off * 4}B) · ${stTxt}`;
+  if (info) {
+    info.innerHTML = `<strong>砖块 <code>#${probe}</code> 探针详情（归属 <code>${owner}</code>）：</strong>位于 5D 坐标 <code>(d0=0, d1=${d1}, d2=${d2})</code>，一维 GM 起始偏移 <code>${off}</code> 元素（<code>${off * 4} B</code>）。当前状态：<strong>${stTxt}</strong>。`;
+  }
+}
 
 function syncF4Meta() {
   const m = F4_META[f4Mode];
@@ -930,25 +1239,45 @@ function syncF4Meta() {
   const sEl = document.getElementById('f4MetaShape');
   const stEl = document.getElementById('f4MetaStride');
   const oEl = document.getElementById('f4MetaOutcome');
-  const iEl = document.getElementById('f4Info');
-  if (sEl) sEl.textContent = m.shape;
+  if (sEl) sEl.textContent = f4Core === 'c1' && f4Mode !== 'colsplit' ? 'Core 1: off=[0,0,2,0,0] (+512) · stride[1]=1024' : m.shape;
   if (stEl) { stEl.textContent = m.stride; stEl.className = 'fnz-metric-val ' + m.strideCls; }
   if (oEl) { oEl.textContent = m.outcome; oEl.className = 'fnz-metric-val ' + m.outcomeCls; }
-  if (iEl) iEl.innerHTML = m.info;
+  document.querySelectorAll('[data-f4-step]').forEach(b => {
+    const v = b.getAttribute('data-f4-step');
+    b.classList.toggle('active', f4LockStep === null ? v === 'auto' : v === String(f4LockStep));
+  });
+  if (f4CodePanel) {
+    f4CodePanel.render(getF4CodeDef());
+    f4CodePanel.syncStep(f4LockStep !== null ? f4LockStep : Math.max(0, f4LastAutoStep));
+  }
+  updateF4ProbeLabel(f4LockStep !== null ? f4LockStep : Math.max(0, f4LastAutoStep));
 }
 
 function drawF4(ctx, t) {
   const th = T();
   drawGridBg(ctx, F4_W, F4_H);
-  const p = (t % F4_CYCLE) / F4_CYCLE;
 
-  txt(ctx, 'SIM F4 · 多核分块切分（Core 0 vs Core 1）与 FixPipe 写回步长轨迹', 22, 22, th.blueText, 12, 'left', '800', true);
+  const totalDur = F4_STEP_DUR * 5;
+  const ct = t % totalDur;
+  const step = f4LockStep !== null ? f4LockStep : Math.floor(ct / F4_STEP_DUR);
+  const localU = f4LockStep !== null ? ((t * 0.55) % 1) : (ct - step * F4_STEP_DUR) / F4_STEP_DUR;
+  if (f4LockStep === null && step !== f4LastAutoStep) {
+    f4LastAutoStep = step;
+    if (f4HoverBrick < 0 && f4PinnedBrick < 0) updateF4ProbeLabel(step);
+  }
+  if (f4CodePanel) f4CodePanel.syncStep(step);
+
+  const probe = f4HoverBrick >= 0 ? f4HoverBrick : f4PinnedBrick;
+  const showC0 = f4Core === 'both' || f4Core === 'c0';
+  const showC1 = f4Core === 'both' || f4Core === 'c1';
+
+  txt(ctx, 'SIM F4 · 多核分块切分与 FixPipe 写回步长轨迹（悬停/点砖块 #0~#7 联动查偏移）', 22, 22, th.blueText, 11.6, 'left', '800', true);
   const modeTag = {
-    correct: '模式：按行切分 · 保留父 stride[1] = 1024',
-    wrong: '模式：反面示范 · 误按子块重算 512',
-    colsplit: '模式：按列切分 d1 = 1 连续写回'
+    correct: `步骤 ${step + 1}/5 · 父 stride[1] = 1024`,
+    wrong: `步骤 ${step + 1}/5 · ⚠️ 误算紧凑步长 512`,
+    colsplit: `步骤 ${step + 1}/5 · 按列切 d1 = 1 连续写`
   }[f4Mode];
-  txt(ctx, modeTag, F4_W - 22, 22, f4Mode === 'wrong' ? th.rose : th.green, 10.8, 'right', '800', true);
+  txt(ctx, modeTag, F4_W - 22, 22, f4Mode === 'wrong' ? th.rose : th.green, 10.4, 'right', '800', true);
 
   // ================= TOP LAYER: 3-STAGE PIPELINE =================
   const nY = 42, nW = 264, nH = 84;
@@ -956,18 +1285,18 @@ function drawF4(ctx, t) {
   const n1 = { x: 328, y: nY, w: nW, h: nH };
   const n2 = { x: 636, y: nY, w: nW, h: nH };
 
-  const s1Active = p >= 0.0;
-  const s2Active = p >= 0.18;
-  const s3Active = p >= 0.36;
+  const s1Active = step >= 0;
+  const s2Active = step >= 1;
+  const s3Active = step >= 2;
 
   // Node 0: Partition View
-  rrect(ctx, n0.x, n0.y, n0.w, n0.h, 11, s1Active ? th.blueFill : th.panel, s1Active ? th.blue : th.panelBorder, 1.7);
+  rrect(ctx, n0.x, n0.y, n0.w, n0.h, 11, s1Active ? th.blueFill : th.panel, s1Active ? th.blue : th.panelBorder, step === 0 ? 2.2 : 1.5);
   txt(ctx, '1. 逻辑分区 (partition_view)', n0.x + n0.w / 2, n0.y + 22, th.blueText, 11.4, 'center', '800', true);
   txt(ctx, f4Mode === 'colsplit' ? 'shape = [1, 1, 4, 16, 16]' : 'shape = [1, 2, 2, 16, 16]', n0.x + n0.w / 2, n0.y + 46, th.ink, 10.6, 'center', '700', true);
-  txt(ctx, '父视图保留 stride[1] = 1024', n0.x + n0.w / 2, n0.y + 66, th.blue, 10.2, 'center', '700', true);
+  txt(ctx, f4Core === 'c1' ? 'Core 1 基址 +512 · 保留 stride[1]=1024' : '父视图保留 stride[1] = 1024', n0.x + n0.w / 2, n0.y + 66, th.blue, 9.8, 'center', '700', true);
 
   // Node 1: Stride Encoding
-  let n1Col = th.panelBorder, n1Fill = th.panel, n1Title = '2. 列块步长编码', n1L1 = '解析中...', n1L2 = '';
+  let n1Col = th.panelBorder, n1Fill = th.panel, n1Title = '2. 列块步长编码', n1L1 = '待解析...', n1L2 = '';
   if (f4Mode === 'correct') {
     n1Title = '2. 透传父列块步长';
     if (s2Active) { n1Col = th.green; n1Fill = th.greenFill; n1L1 = 'dst_stride = stride[1] = 1024 ✅'; n1L2 = '编入硬件寄存器 Xm[63:32]'; }
@@ -978,7 +1307,7 @@ function drawF4(ctx, t) {
     n1Title = '2. 单列块模式 (d1 = 1)';
     if (s2Active) { n1Col = th.blue; n1Fill = th.blueFill; n1L1 = '仅 1 个列块，顺序连续写 ✅'; n1L2 = '无需跨列跳转，不依赖 stride[1]'; }
   }
-  rrect(ctx, n1.x, n1.y, n1.w, n1.h, 11, n1Fill, n1Col, s2Active ? 1.9 : 1.2);
+  rrect(ctx, n1.x, n1.y, n1.w, n1.h, 11, n1Fill, n1Col, step === 1 ? 2.2 : (s2Active ? 1.7 : 1.2));
   txt(ctx, n1Title, n1.x + n1.w / 2, n1.y + 22, s2Active ? th.ink : th.muted, 11.2, 'center', '800', true);
   txt(ctx, n1L1, n1.x + n1.w / 2, n1.y + 46, s2Active ? n1Col : th.muted, 10.6, 'center', '800', true);
   if (n1L2) txt(ctx, n1L2, n1.x + n1.w / 2, n1.y + 66, th.ink2, 9.6, 'center', '600', true);
@@ -988,37 +1317,32 @@ function drawF4(ctx, t) {
   if (f4Mode === 'correct') {
     if (s3Active) {
       n2Col = th.green; n2Fill = th.greenFill;
-      n2L1 = p >= 0.78 ? '✅ 精准写入 #4, #5！' : 'Xm[63:32] = dstStride = 1024';
-      n2L2 = p >= 0.78 ? '完整跨过 Core 1 的 #2, #3' : '写完 #0,#1 后真跳 +1024';
+      n2L1 = step >= 4 ? '✅ 双核精准落盘零冲突！' : (step === 3 ? '跳 +1024 跨过相邻核砖块' : 'Xm[63:32] = dstStride = 1024');
+      n2L2 = step >= 4 ? 'C0:#0,#1/#4,#5 · C1:#2,#3/#6,#7' : '正在执行 FixPipe 写回...';
     }
   } else if (f4Mode === 'wrong') {
     if (s3Active) {
-      n2Col = p >= 0.78 ? th.rose : th.blue;
-      n2Fill = p >= 0.78 ? th.roseFill : th.blueFill;
-      n2L1 = p >= 0.78 ? '💥 覆盖 Core 1 (#2, #3)!' : 'Xm[63:32] = dstStride = 512';
-      n2L2 = p >= 0.78 ? '且 Core 0 的 #4, #5 漏写' : '写完 #0,#1 后仅跳 +512';
+      n2Col = step >= 3 ? th.rose : th.blue;
+      n2Fill = step >= 3 ? th.roseFill : th.blueFill;
+      n2L1 = step >= 4 ? '💥 Core 0 覆写 Core 1 (#2,#3)!' : 'Xm[63:32] = dstStride = 512';
+      n2L2 = step >= 4 ? '且 Core 0 的 #4,#5 彻底漏写' : '写完 #0,#1 后仅跳 +512';
     }
   } else {
     if (s3Active) {
       n2Col = th.green; n2Fill = th.greenFill;
-      n2L1 = p >= 0.72 ? '✅ 连续写满 #0,#1,#2,#3' : '顺序写出第 0 列块';
-      n2L2 = 'Core 1 的 #4..#7 完全隔离';
+      n2L1 = step >= 4 ? '✅ 双核各自连续写满 4 砖' : '顺序写出单列块';
+      n2L2 = 'C0:#0..#3 与 C1:#4..#7 完全隔离';
     }
   }
-  rrect(ctx, n2.x, n2.y, n2.w, n2.h, 11, n2Fill, n2Col, s3Active ? 1.9 : 1.2);
+  rrect(ctx, n2.x, n2.y, n2.w, n2.h, 11, n2Fill, n2Col, step >= 2 ? 2.0 : 1.2);
   txt(ctx, n2Title, n2.x + n2.w / 2, n2.y + 22, th.ink, 11.2, 'center', '800', true);
   txt(ctx, n2L1, n2.x + n2.w / 2, n2.y + 46, n2Col === th.panelBorder ? th.muted : n2Col, 10.6, 'center', '800', true);
   if (n2L2) txt(ctx, n2L2, n2.x + n2.w / 2, n2.y + 66, th.ink2, 9.6, 'center', '600', true);
 
-  // Pipeline arrows & packets
   drawArrow(ctx, n0.x + n0.w + 2, n0.y + n0.h / 2, n1.x - 4, n1.y + n1.h / 2, th.blue, 2.2);
-  if (p < 0.22) {
-    drawPacket(ctx, { x: n0.x + n0.w, y: n0.y + n0.h / 2 }, { x: (n0.x + n0.w + n1.x) / 2, y: n0.y + 18 }, { x: n1.x, y: n1.y + n1.h / 2 }, p / 0.22, th.blue, 'IR');
-  }
+  if (step === 0) drawPacket(ctx, { x: n0.x + n0.w, y: n0.y + n0.h / 2 }, { x: (n0.x + n0.w + n1.x) / 2, y: n0.y + 18 }, { x: n1.x, y: n1.y + n1.h / 2 }, localU, th.blue, 'IR');
   drawArrow(ctx, n1.x + n1.w + 2, n1.y + n1.h / 2, n2.x - 4, n2.y + n2.h / 2, f4Mode === 'wrong' ? th.rose : th.green, 2.2);
-  if (p >= 0.18 && p < 0.42) {
-    drawPacket(ctx, { x: n1.x + n1.w, y: n1.y + n1.h / 2 }, { x: (n1.x + n1.w + n2.x) / 2, y: n1.y + 18 }, { x: n2.x, y: n2.y + n2.h / 2 }, (p - 0.18) / 0.24, f4Mode === 'wrong' ? th.rose : th.green, f4Mode === 'wrong' ? '512' : '1024');
-  }
+  if (step === 1) drawPacket(ctx, { x: n1.x + n1.w, y: n1.y + n1.h / 2 }, { x: (n1.x + n1.w + n2.x) / 2, y: n1.y + 18 }, { x: n2.x, y: n2.y + n2.h / 2 }, localU, f4Mode === 'wrong' ? th.rose : th.green, f4Mode === 'wrong' ? '512' : '1024');
 
   // ================= BOTTOM LAYER: 2D SPLIT (LEFT) + 1D GM (RIGHT) =================
   const lp = { x: 20, y: 144, w: 280, h: 300 };
@@ -1029,23 +1353,11 @@ function drawF4(ctx, t) {
   txt(ctx, f4Mode === 'colsplit' ? '2D 切分：按列切 d1 (2→1)' : '2D 切分：多核按行切 d2 (4→2)', lp.x + 14, lp.y + 20, th.ink, 11.4, 'left', '800');
   txt(ctx, 'GM 一维显存条与 FixPipe 写头跳跃轨迹', rp.x + 14, rp.y + 20, th.ink, 11.4, 'left', '800');
 
-  const bState = Array(8).fill('idle');
-  if (f4Mode === 'correct') {
-    if (p >= 0.36) { bState[0] = 'ok'; bState[1] = 'ok'; }
-    if (p >= 0.78) { bState[4] = 'ok'; bState[5] = 'ok'; bState[2] = 'safe'; bState[3] = 'safe'; }
-  } else if (f4Mode === 'wrong') {
-    if (p >= 0.36) { bState[0] = 'ok'; bState[1] = 'ok'; }
-    if (p >= 0.78) { bState[2] = 'crash'; bState[3] = 'crash'; bState[4] = 'miss'; bState[5] = 'miss'; }
-  } else {
-    if (p >= 0.34) bState[0] = 'ok';
-    if (p >= 0.48) bState[1] = 'ok';
-    if (p >= 0.62) bState[2] = 'ok';
-    if (p >= 0.76) bState[3] = 'ok';
-  }
-
+  const bState = getF4BrickStates(step);
   const stateColors = st => {
-    if (st === 'ok') return { fill: th.greenFill, stroke: th.green, tc: th.greenText, lw: 2.0 };
-    if (st === 'crash') return { fill: th.roseFill, stroke: th.rose, tc: th.roseText, lw: 2.3 };
+    if (st === 'ok0') return { fill: th.greenFill, stroke: th.green, tc: th.greenText, lw: 2.0 };
+    if (st === 'ok1') return { fill: th.violetFill, stroke: th.violet, tc: th.violetText, lw: 2.0 };
+    if (st === 'crash') return { fill: th.roseFill, stroke: th.rose, tc: th.roseText, lw: 2.4 };
     if (st === 'miss') return { fill: th.amberFill, stroke: th.amber, tc: th.amberText, lw: 1.9 };
     if (st === 'safe') return { fill: th.tealFill, stroke: th.teal, tc: th.tealText, lw: 1.6 };
     return { fill: th.panel2, stroke: th.panelBorder, tc: th.ink2, lw: 1.1 };
@@ -1056,19 +1368,19 @@ function drawF4(ctx, t) {
   ctx.save();
   ctx.setLineDash([5, 3]);
   if (f4Mode === 'colsplit') {
-    rrect(ctx, ox2 - 7, oy2 - 20, bw2 + 14, 4 * bh2 + 3 * gy2 + 30, 9, null, th.blue, 1.8);
-    rrect(ctx, ox2 + bw2 + gx2 - 7, oy2 - 20, bw2 + 14, 4 * bh2 + 3 * gy2 + 30, 9, null, th.panelBorder, 1.4);
+    rrect(ctx, ox2 - 7, oy2 - 20, bw2 + 14, 4 * bh2 + 3 * gy2 + 30, 9, null, showC0 ? th.blue : th.panelBorder, showC0 ? 1.8 : 1.1);
+    rrect(ctx, ox2 + bw2 + gx2 - 7, oy2 - 20, bw2 + 14, 4 * bh2 + 3 * gy2 + 30, 9, null, showC1 ? th.violet : th.panelBorder, showC1 ? 1.8 : 1.1);
     ctx.setLineDash([]);
-    txt(ctx, 'Core 0 (d1=0)', ox2 + bw2 / 2, oy2 - 9, th.blue, 9.6, 'center', '800');
-    txt(ctx, 'Core 1 (d1=1)', ox2 + bw2 + gx2 + bw2 / 2, oy2 - 9, th.muted, 9.6, 'center', '700');
+    txt(ctx, 'Core 0 (d1=0)', ox2 + bw2 / 2, oy2 - 9, showC0 ? th.blue : th.muted, 9.6, 'center', '800');
+    txt(ctx, 'Core 1 (d1=1)', ox2 + bw2 + gx2 + bw2 / 2, oy2 - 9, showC1 ? th.violet : th.muted, 9.6, 'center', '800');
   } else {
     const halfH = 2 * bh2 + gy2;
-    rrect(ctx, ox2 - 8, oy2 - 18, 2 * bw2 + gx2 + 16, halfH + 26, 9, null, th.blue, 1.8);
+    rrect(ctx, ox2 - 8, oy2 - 18, 2 * bw2 + gx2 + 16, halfH + 26, 9, null, showC0 ? th.blue : th.panelBorder, showC0 ? 1.8 : 1.1);
     const c1Top = oy2 + halfH + 16;
-    rrect(ctx, ox2 - 8, c1Top, 2 * bw2 + gx2 + 16, halfH + 26, 9, null, th.panelBorder, 1.4);
+    rrect(ctx, ox2 - 8, c1Top, 2 * bw2 + gx2 + 16, halfH + 26, 9, null, showC1 ? th.violet : th.panelBorder, showC1 ? 1.8 : 1.1);
     ctx.setLineDash([]);
-    txt(ctx, 'Core 0 负责上半 (d2=0,1)', lp.x + lp.w / 2, oy2 - 8, th.blue, 9.6, 'center', '800');
-    txt(ctx, 'Core 1 负责下半 (d2=2,3)', lp.x + lp.w / 2, c1Top + 10, th.muted, 9.6, 'center', '700');
+    txt(ctx, 'Core 0 负责上半 (d2=0,1)', lp.x + lp.w / 2, oy2 - 8, showC0 ? th.blue : th.muted, 9.6, 'center', '800');
+    txt(ctx, 'Core 1 负责下半 (d2=2,3 · +512)', lp.x + lp.w / 2, c1Top + 10, showC1 ? th.violet : th.muted, 9.4, 'center', '800');
   }
   ctx.restore();
 
@@ -1077,10 +1389,14 @@ function drawF4(ctx, t) {
     const extraY = (f4Mode !== 'colsplit' && r >= 2) ? 25 : 0;
     const x = ox2 + c * (bw2 + gx2), y = oy2 + r * (bh2 + gy2) + extraY;
     const sc = stateColors(bState[i]);
-    rrect(ctx, x, y, bw2, bh2, 7, sc.fill, sc.stroke, sc.lw);
-    const badge = bState[i] === 'crash' ? ' 💥被覆盖' : (bState[i] === 'miss' ? ' ⚠漏写' : (bState[i] === 'ok' ? ' ✓' : ''));
-    txt(ctx, `#${i}${badge}`, x + bw2 / 2, y + 15, sc.tc, 11, 'center', '800', true);
+    const isP = probe === i;
+    ctx.save();
+    if (probe >= 0 && !isP) ctx.globalAlpha = 0.45;
+    rrect(ctx, x, y, bw2, bh2, 7, isP ? th.tealFill : sc.fill, isP ? th.teal : sc.stroke, isP ? 2.5 : sc.lw);
+    const badge = bState[i] === 'crash' ? ' 💥覆写' : (bState[i] === 'miss' ? ' ⚠漏写' : ((bState[i] === 'ok0' || bState[i] === 'ok1') ? ' ✓' : ''));
+    txt(ctx, `#${i}${badge}`, x + bw2 / 2, y + 15, isP ? th.tealText : sc.tc, 11, 'center', '800', true);
     txt(ctx, `off ${i * 256}`, x + bw2 / 2, y + 31, th.muted, 8.8, 'center', '600', true);
+    ctx.restore();
   }
 
   // Right 1D GM Strip (8 bricks)
@@ -1092,81 +1408,109 @@ function drawF4(ctx, t) {
   for (let i = 0; i < 8; i++) {
     const x = ox1 + i * (bw1 + gx1);
     const sc = stateColors(bState[i]);
+    const isP = probe === i;
     const owner = f4Mode === 'colsplit' ? (i < 4 ? 'C0' : 'C1') : ((i === 0 || i === 1 || i === 4 || i === 5) ? 'C0' : 'C1');
-    rrect(ctx, x, oy1, bw1, bh1, 7, sc.fill, sc.stroke, sc.lw);
-    txt(ctx, `#${i}`, x + bw1 / 2, oy1 + 17, sc.tc, 12.2, 'center', '800', true);
-    txt(ctx, owner, x + bw1 / 2, oy1 + 35, owner === 'C0' ? th.blue : th.muted, 9.6, 'center', '800', true);
-    const tag = bState[i] === 'crash' ? '💥覆盖' : (bState[i] === 'miss' ? '⚠漏写' : (bState[i] === 'safe' ? '🛡完好' : (bState[i] === 'ok' ? '已写✓' : '')));
-    if (tag) txt(ctx, tag, x + bw1 / 2, oy1 + 52, sc.tc, 8.6, 'center', '700');
+    ctx.save();
+    if (probe >= 0 && !isP) ctx.globalAlpha = 0.45;
+    rrect(ctx, x, oy1, bw1, bh1, 7, isP ? th.tealFill : sc.fill, isP ? th.teal : sc.stroke, isP ? 2.5 : sc.lw);
+    txt(ctx, `#${i}`, x + bw1 / 2, oy1 + 17, isP ? th.tealText : sc.tc, 12.2, 'center', '800', true);
+    txt(ctx, owner, x + bw1 / 2, oy1 + 35, owner === 'C0' ? th.blue : th.violet, 9.6, 'center', '800', true);
+    const tag = bState[i] === 'crash' ? '💥覆盖' : (bState[i] === 'miss' ? '⚠漏写' : (bState[i] === 'safe' ? '🛡完好' : ((bState[i] === 'ok0' || bState[i] === 'ok1') ? '已写✓' : '')));
+    if (tag) txt(ctx, tag, x + bw1 / 2, oy1 + 52, isP ? th.tealText : sc.tc, 8.6, 'center', '700');
+    ctx.restore();
     txt(ctx, String(i * 256), x + bw1 / 2, oy1 + bh1 + 14, th.muted, 9.2, 'center', '600', true);
   }
 
-  const col0CenterX = (cx1(0) + cx1(1)) / 2;
-  const badCenterX = (cx1(2) + cx1(3)) / 2;
-  const goodCenterX = (cx1(4) + cx1(5)) / 2;
+  const c0Col0X = (cx1(0) + cx1(1)) / 2;
+  const c1Col0X = (cx1(2) + cx1(3)) / 2;
+  const c0Col1X = (cx1(4) + cx1(5)) / 2;
+  const c1Col1X = (cx1(6) + cx1(7)) / 2;
   const headY = oy1 - 24;
 
   const drawWriteHead = (hx, hy, label, bgCol) => {
-    const hw = 114, hh = 24;
-    rrect(ctx, hx - hw / 2, hy - hh / 2, hw, hh, 7, bgCol, null, 0);
-    txt(ctx, label, hx, hy + 0.5, '#ffffff', 9.8, 'center', '800');
+    const hw = 104, hh = 22;
+    rrect(ctx, hx - hw / 2, hy - hh / 2, hw, hh, 6, bgCol, null, 0);
+    txt(ctx, label, hx, hy + 0.5, '#ffffff', 9.2, 'center', '800');
     ctx.beginPath();
-    ctx.moveTo(hx - 6, hy + hh / 2);
-    ctx.lineTo(hx + 6, hy + hh / 2);
-    ctx.lineTo(hx, hy + hh / 2 + 8);
+    ctx.moveTo(hx - 5.5, hy + hh / 2);
+    ctx.lineTo(hx + 5.5, hy + hh / 2);
+    ctx.lineTo(hx, hy + hh / 2 + 7);
     ctx.closePath();
     ctx.fillStyle = bgCol;
     ctx.fill();
   };
 
   if (f4Mode === 'correct') {
-    if (p >= 0.34 && p < 0.54) {
-      drawWriteHead(col0CenterX, headY, 'Core0 写第0列', th.blue);
-    } else if (p >= 0.54) {
-      const jumpU = Math.min(1, (p - 0.54) / 0.24);
-      const p0 = { x: col0CenterX, y: headY - 12 };
-      const p2 = { x: goodCenterX, y: headY - 12 };
-      const p1 = { x: (p0.x + p2.x) / 2, y: rp.y + 42 };
-      fnzStrokeCurve(ctx, p0, p1, p2, th.green, 2.8, false, jumpU);
-      const curX = lerp(col0CenterX, goodCenterX, easeInOut(jumpU));
-      drawWriteHead(curX, headY, jumpU > 0.85 ? '✅ 准确写 #4,#5' : '跳 +1024...', th.green);
-      if (jumpU > 0.3) {
-        fnzPillBadge(ctx, (p0.x + p2.x) / 2, rp.y + 58, '透传 dst_stride = +1024 · 跨过 Core 1 (#2,#3) ✅', th.green, th.greenFill, 324, 24);
+    const jumpU = step < 3 ? 0 : (step === 3 ? localU : 1);
+    if (showC0 && step >= 2) {
+      if (step === 2) {
+        drawWriteHead(c0Col0X, headY, 'Core0 写 #0,#1', th.blue);
+      } else {
+        const p0 = { x: c0Col0X, y: headY - 11 };
+        const p2 = { x: c0Col1X, y: headY - 11 };
+        const p1 = { x: (p0.x + p2.x) / 2, y: rp.y + 42 };
+        fnzStrokeCurve(ctx, p0, p1, p2, th.green, 1.5, true, 1);
+        fnzStrokeCurve(ctx, p0, p1, p2, th.green, 2.7, false, Math.max(0.15, jumpU));
+        drawWriteHead(lerp(c0Col0X, c0Col1X, easeInOut(jumpU)), headY, step >= 4 ? 'C0 ✅ #4,#5' : 'C0 跳 +1024', th.green);
+        fnzPillBadge(ctx, (p0.x + p2.x) / 2, rp.y + 52, 'C0: +1024 跨过 #2,#3 ✅', th.green, th.greenFill, 174, 21);
+        if (step >= 4) drawRipple(ctx, c0Col1X, oy1 + 26, localU, th.green);
       }
-      if (p >= 0.78) {
-        drawRipple(ctx, goodCenterX, oy1 + 26, (p - 0.78) / 0.22, th.green);
+    }
+    if (showC1 && step >= 2) {
+      if (step === 2) {
+        drawWriteHead(c1Col0X, headY - (showC0 ? 30 : 0), 'Core1 写 #2,#3', th.violet);
+      } else {
+        const p0 = { x: c1Col0X, y: headY - 11 };
+        const p2 = { x: c1Col1X, y: headY - 11 };
+        const p1 = { x: (p0.x + p2.x) / 2, y: rp.y + 84 };
+        fnzStrokeCurve(ctx, p0, p1, p2, th.violet, 1.5, true, 1);
+        fnzStrokeCurve(ctx, p0, p1, p2, th.violet, 2.5, false, Math.max(0.15, jumpU));
+        drawWriteHead(lerp(c1Col0X, c1Col1X, easeInOut(jumpU)), headY - (showC0 ? 28 : 0), step >= 4 ? 'C1 ✅ #6,#7' : 'C1 跳 +1024', th.violet);
+        fnzPillBadge(ctx, (p0.x + p2.x) / 2 + 12, rp.y + 92, 'C1: +1024 跨过 #4,#5 ✅', th.violet, th.violetFill, 174, 21);
+        if (step >= 4) drawRipple(ctx, c1Col1X, oy1 + 26, localU, th.violet);
       }
     }
     txt(ctx, 'FixPipe 寄存器：Xm = (1024 << 32) | (32 << 16) | (32 << 4) = 4398048608768', rp.x + rp.w / 2, rp.y + 281, th.greenText, 10, 'center', '700', true);
   } else if (f4Mode === 'wrong') {
-    if (p >= 0.34 && p < 0.54) {
-      drawWriteHead(col0CenterX, headY, 'Core0 写第0列', th.blue);
-    } else if (p >= 0.54) {
-      const jumpU = Math.min(1, (p - 0.54) / 0.24);
-      const p0 = { x: col0CenterX, y: headY - 12 };
-      const p2 = { x: badCenterX, y: headY - 12 };
+    const jumpU = step < 3 ? 0 : (step === 3 ? localU : 1);
+    if (step === 2) {
+      drawWriteHead(c0Col0X, headY, 'Core0 写 #0,#1', th.blue);
+      if (showC1) drawWriteHead(c1Col0X, headY - 28, 'Core1 写 #2,#3', th.violet);
+    } else if (step >= 3) {
+      const p0 = { x: c0Col0X, y: headY - 11 };
+      const p2 = { x: c1Col0X, y: headY - 11 };
       const p1 = { x: (p0.x + p2.x) / 2, y: rp.y + 52 };
       fnzStrokeCurve(ctx, p0, p1, p2, th.rose, 2.8, false, jumpU);
-      const curX = lerp(col0CenterX, badCenterX, easeInOut(jumpU));
-      drawWriteHead(curX, headY, jumpU > 0.85 ? '💥误落 #2,#3!' : '误跳 +512...', th.rose);
-      if (jumpU > 0.35) {
-        fnzPillBadge(ctx, (p0.x + p2.x) / 2 + 24, rp.y + 62, '误跳 +512 → 覆盖 Core 1 的 #2,#3! 💥', th.rose, th.roseFill, 248, 24);
-      }
-      if (p >= 0.78) {
-        drawRipple(ctx, badCenterX, oy1 + 26, (p - 0.78) / 0.22, th.rose);
-      }
+      drawWriteHead(lerp(c0Col0X, c1Col0X, easeInOut(jumpU)), headY, step >= 4 ? '💥误落 #2,#3!' : 'C0 误跳 +512', th.rose);
+      if (jumpU > 0.3) fnzPillBadge(ctx, (p0.x + p2.x) / 2 + 34, rp.y + 62, 'Core 0 误跳 +512 → 直接覆盖 Core 1 (#2,#3)! 💥', th.rose, th.roseFill, 290, 23);
+      if (step >= 4) drawRipple(ctx, c1Col0X, oy1 + 26, localU, th.rose);
     }
     txt(ctx, '误用紧凑公式：d2×16×C0 = 2×16×16 = 512  ≠  真实父 stride[1] = 1024', rp.x + rp.w / 2, rp.y + 281, th.roseText, 10, 'center', '700', true);
   } else {
-    const sweepU = Math.max(0, Math.min(1, (p - 0.30) / 0.52));
-    const curX = lerp(cx1(0), cx1(3), easeInOut(sweepU));
-    drawArrow(ctx, cx1(0), rp.y + 110, cx1(3), rp.y + 110, th.green, 2.5);
-    fnzPillBadge(ctx, (cx1(0) + cx1(3)) / 2, rp.y + 78, '单列块顺序写 #0→#1→#2→#3（每次 +256，不跨列）', th.green, th.greenFill, 320, 24);
-    if (p >= 0.30) drawWriteHead(curX, headY, 'Core0 顺序写', th.green);
-    txt(ctx, '因为 d1 = 1，整个 tstore 只有 1 个列块，永远不会用到列块步长 stride[1]', rp.x + rp.w / 2, rp.y + 281, th.greenText, 10, 'center', '700', true);
+    const sweepU = step < 2 ? 0 : (step === 2 ? localU * 0.5 : (step === 3 ? 0.5 + localU * 0.5 : 1));
+    if (showC0) {
+      drawArrow(ctx, cx1(0), rp.y + 104, cx1(3), rp.y + 104, th.green, 2.5);
+      fnzPillBadge(ctx, (cx1(0) + cx1(3)) / 2, rp.y + 66, 'C0 顺序写 #0→#3 (连续)', th.green, th.greenFill, 178, 22);
+      if (step >= 2) drawWriteHead(lerp(cx1(0), cx1(3), easeInOut(sweepU)), headY, 'Core0 顺序写', th.green);
+    }
+    if (showC1) {
+      drawArrow(ctx, cx1(4), rp.y + 104, cx1(7), rp.y + 104, th.violet, 2.5);
+      fnzPillBadge(ctx, (cx1(4) + cx1(7)) / 2, rp.y + 66, 'C1 顺序写 #4→#7 (连续)', th.violet, th.violetFill, 178, 22);
+      if (step >= 2) drawWriteHead(lerp(cx1(4), cx1(7), easeInOut(sweepU)), headY, 'Core1 顺序写', th.violet);
+    }
+    txt(ctx, '按列切 d1 = 1 时，单核写回只有 1 个列块，全程连续不触发跨列 stride[1]', rp.x + rp.w / 2, rp.y + 281, th.greenText, 10, 'center', '700', true);
   }
 
-  drawStageNote(ctx, '核心规律：NZ 按列优先存储——按列切 (d1) 内存连续，按行切 (d2) 且 d1>1 时各核砖块交错排布，必须透传父 stride[1]', th.muted);
+  // Clickable bottom 5-step bar
+  drawCanvasStepBar(ctx, 454, F4_W, F4_STEPS_META, step, localU, f4Mode === 'wrong' ? th.rose : th.teal, f4Mode === 'wrong' ? th.roseFill : th.tealFill, f4Mode === 'wrong' ? th.roseText : th.tealText, { padX: 20, h: 38, hoverId: f4Hover, lockedStep: f4LockStep });
+  drawStageNote(ctx, '交互提示：悬停/点击砖块 #0~#7 查看多核归属与偏移，点击顶部流水卡片、底部步骤条或右侧代码行跳阶段', th.muted);
+
+  // Hover halo on top pipeline cards
+  getF4LayoutBoxes().forEach(b => {
+    if (b.id && b.id.startsWith('f4_pipe') && b.id === f4Hover) {
+      drawInteractiveBoxHalo(ctx, b, b.colorKey === 'rose' ? th.rose : (b.colorKey === 'green' ? th.green : th.blue), false, true);
+    }
+  });
 }
 
 // =========================================================================
@@ -1255,10 +1599,30 @@ document.addEventListener('DOMContentLoaded', () => {
       pauseId: 'pauseF2', speedGroup: true, modeAttr: 'data-f2-mode',
       onMode: val => {
         f2Mode = val;
+        f2HoverCoord = null;
+        f2PinnedCoord = null;
         const info = document.getElementById('f2Info');
         if (info) info.innerHTML = F2_INFOS[val] || '';
+        updateF2ProbeLabel();
       }
     });
+    attachCanvasInteractive('cF2', F2_W, F2_H, getF2Boxes, {
+      onHover: hit => {
+        f2HoverCoord = hit ? { r: hit.r, c: hit.c } : null;
+        updateF2ProbeLabel();
+      },
+      onClick: hit => {
+        if (!hit) {
+          f2PinnedCoord = null;
+        } else if (f2PinnedCoord && f2PinnedCoord.r === hit.r && f2PinnedCoord.c === hit.c) {
+          f2PinnedCoord = null;
+        } else {
+          f2PinnedCoord = { r: hit.r, c: hit.c };
+        }
+        updateF2ProbeLabel();
+      }
+    });
+    updateF2ProbeLabel();
   }
 
   // --- Init SIM F3 ---
@@ -1268,10 +1632,43 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('[data-f3-path]').forEach(btn => {
       btn.addEventListener('click', () => {
         f3Path = btn.getAttribute('data-f3-path');
+        f3Sel = null;
         document.querySelectorAll('[data-f3-path]').forEach(b => b.classList.toggle('active', b === btn));
         rebuildF3CaseButtons();
         redrawAllCanvases();
       });
+    });
+    attachCanvasInteractive('cF3', F3_W, F3_H, getF3Boxes, {
+      onHover: hit => { f3Hover = hit ? hit.id : null; },
+      onClick: hit => {
+        if (!hit) {
+          f3Sel = null;
+          syncF3Readout();
+          return;
+        }
+        if (hit.action === 'toggle_cs') {
+          f3Sel = null;
+          if (f3Case === 'f32_c16') f3Case = 'f32_c8';
+          else if (f3Case === 'f32_c8') f3Case = 'f32_c16';
+          else if (f3Case === 'i32_c16') f3Case = 'i32_c8';
+          else if (f3Case === 'i32_c8') f3Case = 'i32_c16';
+          else f3Case = 'f32_c8';
+          rebuildF3CaseButtons();
+          return;
+        }
+        if (hit.action === 'toggle_pq') {
+          f3Sel = null;
+          f3Case = (f3Case === 'f32_f16') ? 'f32_c16' : 'f32_f16';
+          rebuildF3CaseButtons();
+          return;
+        }
+        f3Sel = (f3Sel === hit.id) ? null : hit.id;
+        const iEl = document.getElementById('f3Info');
+        if (iEl) {
+          if (f3Sel && hit.desc) iEl.innerHTML = hit.desc;
+          else syncF3Readout();
+        }
+      }
     });
     rebuildF3CaseButtons();
   }
@@ -1280,19 +1677,82 @@ document.addEventListener('DOMContentLoaded', () => {
   const cF4Entry = initCanvas('cF4', F4_W, F4_H, drawF4);
   if (cF4Entry) {
     visObs.observe(cF4Entry.el);
+    initDraggableSimSplit('f4Split', 'ptoas-fnz-split-f4', 62);
+    f4CodePanel = createSyncCodePanel({
+      bodyId: 'f4CodeBody',
+      titleId: 'f4CodeTitle',
+      copyId: 'f4CodeCopy',
+      onSelectStep: st => {
+        f4LockStep = st;
+        f4PinnedBrick = -1;
+        syncF4Meta();
+      }
+    });
+
     bindSimControls('cF4', {
       pauseId: 'pauseF4', speedGroup: true, modeAttr: 'data-f4-mode',
       onMode: val => {
         f4Mode = val;
+        f4PinnedBrick = -1;
         syncF4Meta();
       }
     });
+    document.querySelectorAll('[data-f4-core]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        f4Core = btn.getAttribute('data-f4-core') || 'both';
+        document.querySelectorAll('[data-f4-core]').forEach(b => b.classList.toggle('active', b === btn));
+        syncF4Meta();
+        redrawAllCanvases();
+      });
+    });
+    document.querySelectorAll('[data-f4-lang]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        f4Lang = btn.getAttribute('data-f4-lang') || 'pto';
+        document.querySelectorAll('[data-f4-lang]').forEach(b => b.classList.toggle('active', b === btn));
+        syncF4Meta();
+      });
+    });
+    document.querySelectorAll('[data-f4-step]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const v = btn.getAttribute('data-f4-step');
+        f4LockStep = v === 'auto' ? null : parseInt(v, 10);
+        f4PinnedBrick = -1;
+        syncF4Meta();
+        redrawAllCanvases();
+      });
+    });
     document.getElementById('f4ReplayBtn')?.addEventListener('click', () => {
+      f4LockStep = null;
+      f4PinnedBrick = -1;
       cF4Entry.t = 0;
       cF4Entry.paused = false;
       const pb = document.getElementById('pauseF4');
       if (pb) { pb.textContent = '⏸ 暂停'; pb.classList.remove('active'); }
+      syncF4Meta();
       redrawAllCanvases();
+    });
+
+    attachCanvasInteractive('cF4', F4_W, F4_H, getF4LayoutBoxes, {
+      onHover: hit => {
+        f4Hover = hit ? hit.id : null;
+        f4HoverBrick = (hit && typeof hit.brickIdx === 'number') ? hit.brickIdx : -1;
+        updateF4ProbeLabel(f4LockStep !== null ? f4LockStep : Math.max(0, f4LastAutoStep));
+      },
+      onClick: hit => {
+        if (!hit) {
+          f4PinnedBrick = -1;
+          updateF4ProbeLabel(f4LockStep !== null ? f4LockStep : Math.max(0, f4LastAutoStep));
+          return;
+        }
+        if (typeof hit.brickIdx === 'number') {
+          f4PinnedBrick = (f4PinnedBrick === hit.brickIdx) ? -1 : hit.brickIdx;
+          updateF4ProbeLabel(f4LockStep !== null ? f4LockStep : Math.max(0, f4LastAutoStep));
+        } else if (typeof hit.stepIdx === 'number') {
+          f4LockStep = (f4LockStep === hit.stepIdx) ? null : hit.stepIdx;
+          f4PinnedBrick = -1;
+          syncF4Meta();
+        }
+      }
     });
     syncF4Meta();
   }
