@@ -172,7 +172,7 @@ pto.tadd ins(%ub_x, %ub_y) outs(%ub_z)            // 压入 PIPE_V 队列`,
     linkLabel: '查看存储层级拓扑',
     specs: [
       { k: '容量层级', v: '数十 GB 级（片外堆叠 HBM），全核共享可见' },
-      { k: '访问通路', v: '经 Shared L2 Cache 与 MTE2（读）/ MTE3 或 FixPipe（写）搬运' },
+      { k: '访问通路', v: '大块张量经 L2 与 MTE2（读）/ MTE3 或 FixPipe（写）；标量控制数据经 Scalar↔DCache（dcci/dsb）双向读写；A5 另支持 SIMT __ldg/__stg 直访' },
       { k: '典型格式', v: 'ND Row-Major 连续张量，由 !pto.ptr<T> 与 !pto.tensor_view 描述' },
       { k: '性能特征', v: '高延迟、受限于显存带宽墙；需通过大突发长度 + Double Buffering 掩盖' }
     ],

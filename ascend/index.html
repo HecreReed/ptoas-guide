@@ -269,7 +269,7 @@
             </div>
           </div>
           <div class="sim-split a5-split" id="a5Split">
-            <div class="canvas-wrap"><canvas id="cAscendA5" class="sim" width="920" height="624"></canvas></div>
+            <div class="canvas-wrap"><canvas id="cAscendA5" class="sim" width="920" height="640"></canvas></div>
             <div class="sim-splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整 SIM A2 架构图与 IR 代码面板占比" tabindex="0" title="左右拖动调整占比 · 双击恢复默认">
               <span class="sim-splitter-grip" aria-hidden="true"></span>
               <span class="sim-splitter-badge" aria-hidden="true">60% / 40%</span>
@@ -302,9 +302,9 @@
             <tbody>
               <tr>
                 <td><strong>核拓扑与控制面</strong></td>
-                <td>1 AIC : 2 AIV；各核独立 Scalar (SU) + I/DCache + 指令序列</td>
-                <td>1 AIC : 2 AIV + <strong>SC (32 Semaphores)</strong>；各核独立 SU + 指令序列</td>
-                <td>AIC / AIV 各自独立取指发射，核间无隐式同步，必须显式同步。</td>
+                <td>1 AIC : 2 AIV；各核独立 Scalar (SU) + 双向 <code>DCache</code> (<code>dcci/dsb</code>) + ICache + 指令序列</td>
+                <td>1 AIC : 2 AIV + <strong>SC (32 Semaphores)</strong>；各核独立 SU + 双向 <code>DCache</code> + 指令序列</td>
+                <td>AIC / AIV 各自独立取指发射，标量核可通过 <code>DCache</code> 直接读写 L2/GM 小块控制数据（不经 UB）。</td>
               </tr>
               <tr>
                 <td><strong>UB（<code>loc=vec</code>）</strong></td>
@@ -332,9 +332,9 @@
               </tr>
               <tr>
                 <td><strong>数据通路演进</strong></td>
-                <td>有 <code>GM→L0A/L0B</code>、<code>L1→GM</code>；<strong>无</strong> <code>L0C→UB</code>、<strong>无</strong> <code>UB→L1</code></td>
-                <td><strong>新增</strong> <code>L0C→UB</code>（FixPipe Dual SplitM/N）与 <code>UB→L1</code>；<strong>裁剪</strong> <code>GM→L0A/B</code> 与 <code>L1→GM</code></td>
-                <td>A5 CV Mix 走 <strong>L2L 片上直通</strong>（零 GM 往返）；A3 须走 <strong>L2G2L</strong> 经 GM RingFIFO 中转。</td>
+                <td>AIV↔GM 走 <code>MTE2/MTE3</code>（大块张量）与双向 <code>Scalar↔DCache</code>；AIC 有 <code>GM→L0A/B</code>、<code>L1→GM</code>，<strong>无</strong> <code>L0C→UB</code> / <code>UB→L1</code></td>
+                <td><strong>新增</strong>片上 <code>L0C→UB</code>（FixPipe Dual SplitM/N）与 <code>UB→L1</code>，以及 <strong><code>SIMT LD/ST (__ldg/__stg)</code></strong> 直访 L2/GM；<strong>裁剪</strong> <code>GM→L0A/B</code> 与 <code>L1→GM</code></td>
+                <td>A5 CV Mix 走 <strong>L2L 片上直通</strong>（零 GM 往返）；AIV 写 GM 除 <code>MTE3</code> 外还可走 <code>Scalar↔DCache (dcci)</code> 与 A5 <code>SIMT __stg</code>。</td>
               </tr>
               <tr>
                 <td><strong>Cube 计算精度</strong></td>
