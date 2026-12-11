@@ -58,10 +58,10 @@
         vpto: `// A3 VPTO (--pto-arch=a3 / dav-c220): 折叠为 GM 基址 + 动态 stride 标量地址算术`
       },
       a5: {
-        operands: '输入：GM 基址指针 `!pto.ptr<T, gm>`（在 A3 基础上新增 `f8E4M3FN` / `f8E5M2` / `f4E2M1` / `f8E8M0FNU`）+ shape/stride；输出：`!pto.tensor_view<...>`。',
+        operands: '输入：GM 基址指针 `!pto.ptr<T, gm>`（在 A3 基础上新增 `f8E4M3FN` / `f8E5M2` / `!pto.f4E2M1x2` / `!pto.f8E8M0`）+ shape/stride；输出：`!pto.tensor_view<...>`。',
         semantics: 'A5 上除常规 ND/NZ 视图外，还原生支持 OCP MX rank-2 缩放视图（shape/stride 按每 32 元素 1 字节的 E8M0 scale 元素计数）。',
         rules: [
-          'MX 缩放布局仅在 A5 合法，要求 rank-2 `!pto.tensor_view<...xf8E8M0FNU>`',
+          'MX 缩放布局仅在 A5 合法，要求 rank-2 `!pto.tensor_view<...x!pto.f8E8M0>`',
           '配合 A5 `tload` 支持超大 `gstride > uint16max` 与硬件边界自动补齐',
           '零拷贝元数据封装，不触发任何片上分配或 DMA'
         ],
@@ -77,7 +77,7 @@
         semantics: 'A3 上由 `PlanMemory` 在 **192 KB UB（16BG×3×4KB）**、**512 KB L1**、**128 KB L0C** 内静态分配 32B/512B 对齐字节偏移，EmitC 生成 `TASSIGN(tile, offset)`。',
         rules: [
           'A3 UB 上限仅 **192 KB**（比 A5 少 64 KB），L0C 上限 **128 KB**，BT 仅 **1 KB**、FP 仅 **2 KB**',
-          'A3 **无** `loc=scale_left` / `loc=scale_right` 缓存域，不支持 FP8/FP4/MX Tile',
+          'A3 **无** `ScaleLeft` / `ScaleRight` 硬件缓存，不支持 MXFP8/MXFP4 Tile',
           'A3 向量算子常需额外 `alloc_tile` 申请 `%tmp` 暂存块供 `trowsum`/`txor`/`tsel`/`ttrans` 使用'
         ],
         tip: '在 A3 上规划 Softmax 或双缓冲分块时，务必按 192 KB UB 与 128 KB L0C 核算峰值，并给 `%tmp` 留出缓冲。',
@@ -86,17 +86,17 @@
         vpto: `// A3 VPTO (VPTOUbOps): PlanMemory 在 192KB UB 内规划静态偏移，直接作为 pto.ub.* 操作数地址`
       },
       a5: {
-        operands: '除 A3 全部 `loc` 外，A5 扩容 UB 至 **256 KB**、L0C 至 **256 KB**、BT/FP 至 **4 KB**，并新增 `loc=scale_left` / `loc=scale_right`（各 4 KB，存 E8M0）。',
-        semantics: 'A5 上 `PlanMemory` 管理更大片上空间；AIV 256 KB UB 中最多 128 KB 可复用为 SIMT DCache，向量计算在 `vecscope` 内加载到 32×256B VReg 减少 UB 临时 Tile 需求。',
+        operands: '除 A3 全部 `loc` 外，A5 扩容 UB 至 **256 KB**（PlanMemory 可规划 248 KB / 253,952 B）、L0C 至 **256 KB**、BT/FP 至 **4 KB**，并在 `loc=scaling` 下新增 4 KB `ScaleLeft` / `ScaleRight` 硬件缓存。',
+        semantics: 'A5 上 `PlanMemory` 管理更大片上空间（UB 预留 8 KB，可规划上限 248 KB）；AIV 256 KB UB 中最多 128 KB 可复用为 SIMT DCache，向量计算在 `strict_vecscope` 内加载到 32×256B VReg 减少 UB 临时 Tile 需求。',
         rules: [
-          'A5 UB 达 **256 KB（8BG×2×16KB）**、L0C 翻倍至 **256 KB**，支持更大输出分块与双缓冲',
-          '新增 `loc=scale_left` / `loc=scale_right`（各 4 KB）专供 `tmatmul.mx` 的 `f8E8M0FNU` 缩放因子',
+          'A5 硬件 UB 达 **256 KB**（PlanMemory 可规划 248 KB）、L0C 翻倍至 **256 KB**',
+          'MX 缩放因子在 IR 中统一声明在 `loc=scaling`（`!pto.f8E8M0`, `fractal=32`），EmitC 按布局映射为 `TileType::ScaleLeft` / `ScaleRight`',
           '开启 SIMT DCache 时需扣除已划分容量（≤128 KB），避免 UB 越界'
         ],
-        tip: 'A5 的 256 KB L0C 允许 128×128×FP32 双缓冲同时驻留，且 32-VReg 融合使多数向量算子无需在 UB 中开辟大量中间缓冲。',
-        module: `module attributes {"pto.device-spec" = "Ascend950PR"} {\n  func.func @demo_alloc_a5() {\n    // A5: UB=256KB, L0C=256KB, BT=4KB, FP=4KB, 新增 ScaleL/R=4KB\n    %ub  = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %sa  = pto.alloc_tile : !pto.tile_buf<loc=scale_left, dtype=f8E8M0FNU, rows=64, cols=4, v_row=64, v_col=4, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc, dtype=f32, rows=128, cols=128, v_row=128, v_col=128, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    return\n  }\n}`,
-        cpp: `// Ascend A5 EmitC (--pto-arch=a5 / UB=256KB, L0C=256KB, ScaleL=4KB)\nTile<TileType::Vec, float, 64, 64, BLayout::RowMajor> ub;\nTile<TileType::ScaleLeft, uint8_t, 64, 4> sa;\nTile<TileType::Acc, float, 128, 128> l0c;\nTASSIGN(ub, 0x0); TASSIGN(sa, 0x0); TASSIGN(l0c, 0x0);`,
-        vpto: `// A5 VPTO: PlanMemory 在 256KB UB 分配偏移，经 tile_buf_addr 喂给 vlds/vsts 进入 32×256B VReg`
+        tip: 'A5 的 256 KB L0C 允许 128×128×FP32 双缓冲同时驻留；预算 A5 UB 时按 248 KB 可规划上限核算。',
+        module: `module attributes {"pto.device-spec" = "Ascend950PR"} {\n  func.func @demo_alloc_a5() {\n    // A5: UB=256KB(可规划248KB), L0C=256KB, BT=4KB, FP=4KB, ScaleL/R=4KB (loc=scaling)\n    %ub  = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %sa  = pto.alloc_tile : !pto.tile_buf<loc=scaling, dtype=!pto.f8E8M0, rows=64, cols=4, v_row=64, v_col=4, blayout=row_major, slayout=row_major, fractal=32, pad=0>\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc, dtype=f32, rows=128, cols=128, v_row=128, v_col=128, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    return\n  }\n}`,
+        cpp: `// Ascend A5 EmitC (--pto-arch=a5 / UB=256KB, L0C=256KB, ScaleL=4KB)\nTile<TileType::Vec, float, 64, 64, BLayout::RowMajor> ub;\nTile<TileType::ScaleLeft, float8_e8m0_t, 64, 4, BLayout::RowMajor, 64, 4, SLayout::RowMajor, 32> sa;\nTile<TileType::Acc, float, 128, 128> l0c;\nTASSIGN(ub, 0x0); TASSIGN(sa, 0x0); TASSIGN(l0c, 0x0);`,
+        vpto: `// A5 VPTO: PlanMemory 在 248KB 可规划 UB 分配偏移，经 tile_buf_addr 喂给 vlds/vsts 进入 32×256B VReg`
       }
     },
 
@@ -114,14 +114,14 @@
         vpto: `// A3 VPTO: 静态双槽 UB 偏移表 + EventID 交替保护`
       },
       a5: {
-        semantics: 'A5 上 UB 扩容至 256 KB 且内置 32 个硬件 BufID 令牌：配合 `--enable-bufid-sync`，双缓冲/多缓冲槽位通过 `get_buf`/`rls_buf` 自动闭环 RAW+WAR，无需繁琐的循环 Prime/Drain。',
+        semantics: 'A5 上 UB 扩容至 256 KB（可规划 248 KB）且内置 32 个硬件 BufID 令牌：配合 `--enable-bufid_sync`，双缓冲/多缓冲槽位通过 `get_buf`/`rls_buf` 自动闭环 RAW+WAR，无需循环 Prime/Drain。',
         rules: [
-          'A5 UB 达 256 KB、L0C 达 256 KB，可轻松支撑更大双缓冲甚至三缓冲（depth=3）',
-          '开启 `--enable-bufid-sync` 后每个缓冲槽绑定独立硬件 BufID（0..31），消除假依赖',
+          'A5 可规划 UB 达 248 KB（可容纳如 3 组 64×64 FP32 = 48 KB 三缓冲）、L0C 达 256 KB',
+          '开启 `--enable-bufid_sync` 后每个缓冲槽绑定独立硬件 BufID（0..31），消除假依赖',
           '无循环 Peeling/Prime/Drain 代码膨胀'
         ],
-        tip: '在 A5 上组合 `alloc_multi_tile` + `--enable-bufid-sync` 是隐藏 MTE2/MTE1 延迟最干净的工程写法。',
-        cpp: `// Ascend A5: 双缓冲 + 32-Slot 硬件 BufID 无锁轮转\nTile<TileType::Vec, half, 32, 64> mt[2];\nTASSIGN(mt[0], 0x0); TASSIGN(mt[1], 0x1000);\n// MTE2: get_buf(id) -> TLOAD -> rls_buf(id); V: get_buf(id) -> Compute -> rls_buf(id)`,
+        tip: '在 A5 上组合 `alloc_multi_tile` + `--enable-bufid_sync` 是隐藏 MTE2/MTE1 延迟最干净的工程写法。',
+        cpp: `// Ascend A5: 双缓冲 + 32-Slot 硬件 BufID 无锁轮转\nTile<TileType::Vec, half, 32, 64> mt[2];\nTASSIGN(mt[0], 0x0); TASSIGN(mt[1], 0x1000);\n// MTE2: get_buf(PIPE_MTE2, id, 0) -> TLOAD -> rls_buf(PIPE_MTE2, id, 0)`,
         vpto: `// A5 VPTO: 静态偏移表 + 硬件 BufID / VecScopeMemBar 协同`
       }
     },
@@ -134,7 +134,7 @@
         semantics: 'A3 `PIPE_MTE2` 支持 GM/L2→UB（行主序）、GM/L2→L1（随路 ND→NZ），并保留了 GM/L2 经 MTE2 直达 L0A/L0B 通路；完成后须 `set_flag(MTE2→V/MTE1)`。',
         rules: [
           'A3 不支持硬件 `pad=max/min` 自动极值填充，尾块归约前须手动加 `pto.tfillpad`',
-          'A3 不支持 `f8E4M3FN` / `f8E5M2` / `f4E2M1` / `f8E8M0FNU` 低比特微缩放类型',
+          'A3 不支持 `f8E4M3FN` / `f8E5M2` / `!pto.f4E2M1x2` / `!pto.f8E8M0` 低比特微缩放类型',
           '异步搬运完成后须插 `set_flag/wait_flag(MTE2→V/MTE1)`（8 EventID 之一）'
         ],
         tip: '虽然 A3 硬件保留了 GM 直连 L0A/L0B，但为保持 A3/A5 可移植性，建议矩阵始终经 GM → L1 → L0A/L0B。',
@@ -143,17 +143,17 @@
         vpto: `// A3 VPTO (--pto-arch=a3): copy_gm_to_ubuf (UB) / copy_gm_to_cbuf_multi_nd2nz (L1)`
       },
       a5: {
-        operands: '输入：`ins(%src : !pto.tensor_view | !pto.partition_tensor_view)`；输出：`outs(%dst : !pto.tile_buf<loc=vec|mat>)`（新增 `f8E4M3FN`/`f8E5M2`/`f4E2M1`/`f8E8M0FNU`）。',
+        operands: '输入：`ins(%src : !pto.tensor_view | !pto.partition_tensor_view)`；输出：`outs(%dst : !pto.tile_buf<loc=vec|mat>)`（新增 `f8E4M3FN`/`f8E5M2`/`!pto.f4E2M1x2`/`!pto.f8E8M0`）。',
         semantics: 'A5 取消了 GM 直连 L0A/L0B，统一走 L2→L1（再经 MTE1 进 L0A/L0B/ScaleL/R）或 L2→UB；原生支持硬件 `pad=0/max/min` 自动尾块填充、大跨度 `gstride > uint16max` 与 `BufID` 同步。',
         rules: [
           'A5 矩阵数据必须先 `tload` 进 L1 (`loc=mat`)，不可直接 `tload` 到 L0A/L0B',
           '原生支持 `pad=0/max/min` 边界自动填充与 `gstride > 65535` 超大步长',
-          '配合 `--enable-bufid-sync` 使用 `get_buf`/`rls_buf` 实现零 Prime/Drain 无锁轮转'
+          '配合 `--enable-bufid_sync` 使用 `get_buf`/`rls_buf` 实现零 Prime/Drain 无锁轮转'
         ],
         tip: '在 A5 上开启硬件 `pad=min`（填 `-∞`）或 `pad=0` 可直接省去一次独立 `tfillpad` 向量指令。',
         module: `module attributes {"pto.device-spec" = "Ascend950PR"} {\n  func.func @demo_tload_a5(%ptr: !pto.ptr<f8E4M3FN>) attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n    %v = pto.make_tensor_view %ptr, shape = [64, 128] strides = [128, 1] : !pto.tensor_view<64x128xf8E4M3FN>\n    %l1 = pto.alloc_tile : !pto.tile_buf<loc=mat, dtype=f8E4M3FN, rows=64, cols=128, v_row=64, v_col=128, blayout=col_major, slayout=row_major, fractal=512, pad=0>\n    pto.tload ins(%v : !pto.tensor_view<64x128xf8E4M3FN>) outs(%l1 : !pto.tile_buf<loc=mat, dtype=f8E4M3FN, rows=64, cols=128, v_row=64, v_col=128, blayout=col_major, slayout=row_major, fractal=512, pad=0>)\n    return\n  }\n}`,
-        cpp: `// Ascend A5 EmitC (dav-c310 · 统一经 L2->L1/UB · 支持 FP8 & BufID)\nget_buf(PIPE_MTE2, 0);\nTLOAD(l1, v); // 支持 pad=0/max/min 与超大 gstride\nrls_buf(PIPE_MTE2, 0);`,
-        vpto: `// A5 VPTO (--pto-arch=a5): pto.vpto.mte_gm_ub / pto.vpto.mte_gm_l1 (配合 VecScopeMemBar)`
+        cpp: `// Ascend A5 EmitC (dav-c310 · 统一经 L2->L1/UB · 支持 FP8 & BufID)\nget_buf(PIPE_MTE2, 0, 0);\nTLOAD(l1, v); // 支持 pad=0/max/min 与超大 gstride\nrls_buf(PIPE_MTE2, 0, 0);`,
+        vpto: `// A5 VPTO (--pto-arch=a5): pto.mte_gm_ub / pto.mte_gm_l1 (配合 VecScopeMemBar)`
       }
     },
 
@@ -177,9 +177,9 @@
           'VPTO 路径针对连续短行写出自动插入 `continuous-short-store-membar` 保序',
           '若下游是同核组 AIV（如 FlashAttention），优先走片上 `tmov`/`TPipe` (L0C→UB) 免写 GM'
         ],
-        tip: '在 A5 上开启 `--enable-bufid-sync` 后，`tstore` 结束调用 `rls_buf` 即自动完成对下轮 `tload` 的 WAR 放行。',
-        cpp: `// Ascend A5 EmitC (BufID 自动闭环 WAR)\nget_buf(PIPE_MTE3, 0);\nTSTORE(v, ub); // PIPE_MTE3: 256KB UB -> GM (L0C->GM 走 4KB FP FixPipe)\nrls_buf(PIPE_MTE3, 0);`,
-        vpto: `// A5 VPTO: pto.vpto.mte_ub_gm (出口自动插 vpto.membar) 或 pto.vpto.mte_l0c_gm`
+        tip: '在 A5 上开启 `--enable-bufid_sync` 后，`tstore` 结束调用 `rls_buf` 即自动完成对下轮 `tload` 的 WAR 放行。',
+        cpp: `// Ascend A5 EmitC (BufID 自动闭环 WAR)\nget_buf(PIPE_MTE3, 0, 0);\nTSTORE(v, ub); // PIPE_MTE3: 256KB UB -> GM (L0C->GM 走 4KB FP FixPipe)\nrls_buf(PIPE_MTE3, 0, 0);`,
+        vpto: `// A5 VPTO: pto.mte_ub_gm (出口自动插 pto.mem_bar "VST_VLD") 或 pto.mte_l0c_gm`
       }
     },
 
@@ -203,27 +203,27 @@
         semantics: 'A5 彻底打通 AIC↔AIV 双向片上直通（L2L，0 次 GM 往返），并支持把 `tquant.mx` 产出的 E8M0 缩放矩阵经独立 `tmov` 转为 `ZZ` 分形后送入 `ScaleL`/`ScaleR`。',
         rules: [
           'A5 支持 `L0C→UB`（PIPE_FIX 直通至 AIV0/AIV1）与 `UB→L1`（MTE3 随路 ND→NZ 回流 AIC）',
-          'A5 支持将 `f8E8M0FNU` 缩放块经 `tmov` 完成 `X→ZZ` 重排并经 MTE1 载入 `ScaleL`/`ScaleR`',
+          'A5 支持将 `!pto.f8E8M0` 缩放块经 `tmov` 完成 `X→ZZ` 重排并经 MTE1 载入 `ScaleLeft`/`ScaleRight`',
           '恒等无意义 `tmov` 会在 `PTORemoveIdentityTMov` Pass 中自动消除'
         ],
         tip: '在 A5 FlashAttention 中，`L0C→UB` 与 `UB→L1` 片上直通配 SC 信号量可直接省去每轮 2 次 HBM 往返。',
         module: `module attributes {"pto.device-spec" = "Ascend950PR"} {\n  func.func @demo_tmov_a5() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n    // A5 新增通路示例: L0C(acc) -> UB(vec) 片上直通 (0 GM 往返!)\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    %ub  = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tmov ins(%l0c : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>)\n             outs(%ub  : !pto.tile_buf<loc=vec, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}`,
-        cpp: `// Ascend A5 EmitC: 支持 L1->L0A/Scale、L0C->UB 片上直通、UB->L1 回流\nTMOV_FP(ub, l0c); // PIPE_FIX: A5 L0C -> UB 直通 (Dual SplitM/N)`,
-        vpto: `// A5 VPTO: pto.vpto.mte_l1_l0a / mte_l0c_ub (L2L) / mte_ub_l1 / VMI layout copy`
+        cpp: `// Ascend A5 EmitC: 支持 L1->L0A/Scale、L0C->UB 片上直通、UB->L1 回流\nTMOV(ub, l0c); // PIPE_FIX: A5 L0C -> UB 直通（需带 fp 缩放时调用 TMOV_FP(ub, l0c, fp)）`,
+        vpto: `// A5 VPTO: pto.mte_l1_l0a / pto.mte_l0c_ub (L2L) / pto.mte_ub_l1 / VMI layout copy`
       }
     },
 
     tfillpad: {
-      diffSummary: 'A3 仅支持 UB (loc=vec) 向量填充；A5 同时支持 vec 与同构 mat (L1) 重载及硬件 tload 随路 pad',
+      diffSummary: 'A3 与 A5 均支持 UB (loc=vec) 与同构 L1 (loc=mat, NZ) 填充；A5 额外支持硬件 tload 随路 pad=0/max/min',
       a3: {
-        operands: '输入/输出均为 `loc=vec` (192KB UB) 的 `!pto.tile_buf` + 填充值（`0`/`-inf`/`+inf`/自定义标量）。',
+        operands: '支持 `loc=vec` (192KB UB) 及同构 `loc=mat` (L1 NZ, `PadValue::Zero/Null`) 的 `!pto.tile_buf`。',
         semantics: 'A3 上因 `tload` 缺少硬件 `pad=max/min`，尾块归约（`trowsum`/`trowmax`）前必须显式在 `PIPE_V` 调用 `tfillpad` 清理无效尾槽，并插入 `pipe_barrier(PIPE_V)` 后再归约。',
         rules: [
-          'A3 仅支持 UB (`loc=vec`) 尾块清理，不支持 L1 (`loc=mat`) 填充重载',
+          'A3 支持 UB (`loc=vec`) 尾块清理，同时也支持同构 L1 (`loc=mat` NZ, `Zero/Null`) 填充重载',
           '归约前须按数学幺元选值：Sum 填 `0.0`、Max 填 `-∞`、Min 填 `+∞`',
           'A3 同管道紧接归约算子时须插 `pipe_barrier(PIPE_V)`'
         ],
-        tip: 'A3 上忘记 `tfillpad` 是尾块精度抖动第一大元凶，因为 PlanMemory 复用后的 UB 尾槽常残留旧 NaN 或大值。'
+        tip: 'A3 上忘记 `tfillpad` 是尾块精度抖动的常见原因，因为 PlanMemory 复用后的 UB 尾槽可能残留旧数据。'
       },
       a5: {
         operands: '支持 `loc=vec` (256KB UB) 以及同构 `loc=mat` (L1) 重载（`12-fill-and-padding-ops.md`）。',
@@ -245,37 +245,37 @@
         semantics: 'A3 无 VReg 寄存器文件，必须借助 `%tmp` 在 192 KB UB 中执行多轮 UB-to-UB 块折半累加（repeat + stride），每步中间结果落 UB 并受 `pipe_barrier(PIPE_V)` 保序。',
         rules: [
           'A3 要求 `%tmp` 占用真实 UB 空间（通常与 `%src` 同尺寸），计入 192 KB UB 峰值',
-          'A3 支持 `f32`/`f16`（不支持 `bf16` 原生直接累加，须先 `tcvt` 转 `f32`）',
+          'A3 支持 `f32`/`f16`/`i16`/`i32`（不支持 `bf16` 原生行归约，须先 `tcvt` 转 `f32`）',
           '紧邻下游 `trowexpanddiv` 前须插 `pipe_barrier(PIPE_V)`'
         ],
-        tip: '在 A3 上核算 UB 峰值时千万别漏算 `trowsum` 所需的 `%tmp` Tile！',
-        module: `module attributes {"pto.device-spec" = "Ascend910B3"} {\n  func.func @demo_trowsum_a3() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %tmp = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    // A3 真实消耗 %tmp 做 UB-to-UB 树形归约\n    pto.trowsum ins(%src, %tmp : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}`,
+        tip: '在 A3 上核算 UB 峰值时需把 `trowsum` 所需的 `%tmp` Tile 计入 192 KB 预算。',
+        module: `module attributes {"pto.device-spec" = "Ascend910B3"} {\n  func.func @demo_trowsum_a3() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %tmp = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n    // A3 真实消耗 %tmp 做 UB-to-UB 树形归约\n    pto.trowsum ins(%src, %tmp : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}`,
         cpp: `// Ascend A3 EmitC: 真实占用 UB tmp 缓冲 + UB-to-UB 折半累加\nTROWSUM(dst, src, tmp); // 192KB UB 内读写 tmp\npipe_barrier(PIPE_V);`,
         vpto: `// A3 VPTO (--pto-arch=a3): 降级为 pto.ub.* 块归约指令，真实读写 UB tmp`
       },
       a5: {
-        operands: '输入：`ins(%src, %tmp)`（**A5 中 `%tmp` 仅作跨代际接口兼容占位，TileLib 模板不实际占用 UB 读写**）；输出：`outs(%dst)`。',
-        semantics: 'A5 将行数据载入 256B VReg 后，直接调用硬件 32B VCG 组归约指令 `vcgadd` 在寄存器堆内完成折叠，无需中间写回 UB，可与上游 `texp` / 下游 `trowexpanddiv` 深度融合在同一个 `vecscope` 内。',
+        operands: '输入：`ins(%src, %tmp)`（**A5 中 `%tmp` 仅作跨代际接口兼容占位，TileLib 模板不实际占用 UB 读写**）；输出：`outs(%dst : col_major Rx1)`。',
+        semantics: 'A5 将行数据载入 256B VReg 后，直接调用硬件 32B VCG 组归约指令 `vcgadd` 在寄存器堆内完成折叠，无需中间写回 UB，可与上游 `texp` / 下游 `trowexpanddiv` 深度融合在同一个 `strict_vecscope` 内。',
         rules: [
           'A5 保留 `%tmp` 参数仅为了与 A2/A3 保持同一份 `.pto` IR 签名，实际不触发 `%tmp` UB 访存',
           '在 VReg 内利用 8×32B VCG (`vcgadd`) 折叠，免除 `pipe_barrier(PIPE_V)`',
-          'VPTO 路径可与 `vmi.group_reduce` + `vmi.group_broadcast` 零重排衔接'
+          '基础 dtype 支持 `f32`/`f16`/`i16`/`i32`（`bf16` 须先 `tcvt` 转 `f32`）'
         ],
-        tip: '在 A5 上把 `texp → trowsum → trowexpanddiv` 放进同一 `vecscope` 融合链，可省去整块中间张量的 UB 往返！',
-        module: `module attributes {"pto.device-spec" = "Ascend950PR"} {\n  func.func @demo_trowsum_a5() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %tmp = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    // A5: %tmp 仅跨代际兼容占位，底层在 32×256B VReg 中用 vcgadd 归约\n    pto.trowsum ins(%src, %tmp : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}`,
+        tip: '在 A5 上把 `texp → trowsum → trowexpanddiv` 放进同一融合链，可省去整块中间张量的 UB 往返。',
+        module: `module attributes {"pto.device-spec" = "Ascend950PR"} {\n  func.func @demo_trowsum_a5() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %tmp = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n    // A5: %tmp 仅跨代际兼容占位，底层在 32×256B VReg 中用 vcgadd 归约\n    pto.trowsum ins(%src, %tmp : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}`,
         cpp: `// Ascend A5 EmitC: 32×256B VReg + 硬件 vcgadd 折叠 (%tmp 为兼容占位)\nTROWSUM(dst, src, tmp); // 零中间 UB 写回`,
-        vpto: `// A5 VPTO (--pto-arch=a5): vlds -> pto.vmi.group_reduce (pto.vpto.vcgadd) -> vsts`
+        vpto: `// A5 VPTO (--pto-arch=a5): vlds -> pto.vmi.group_reduce (pto.vcgadd) -> vsts`
       }
     },
 
     trowmax: {
-      diffSummary: 'A3 须真实 %tmp 且仅支持浮点；A5 %tmp 仅为兼容占位，在 VReg 内走 vcgmax 并新增支持 i8/si8/ui8 整数输入',
+      diffSummary: 'A3 须真实 %tmp（f32/f16/i16/i32）；A5 %tmp 仅为兼容占位，在 VReg 内走 vcgmax 并新增支持 i8/si8/ui8',
       a3: {
-        operands: '输入：`ins(%src, %tmp)`（**A3 须真实 UB `%tmp` 工作区**，dtype 支持 `f32`/`f16`）；输出：`outs(%dst : Rx1)`。',
+        operands: '输入：`ins(%src, %tmp)`（**A3 须真实 UB `%tmp` 工作区**，dtype 支持 `f32`/`f16`/`i16`/`i32`）；输出：`outs(%dst : col_major Rx1)`。',
         semantics: 'A3 在 192 KB UB 中用 `%tmp` 执行多轮 UB-to-UB 归约求行最大值，结束后须 `pipe_barrier(PIPE_V)` 再喂给 `trowexpandsub`。',
         rules: [
-          'A3 真实消耗 `%tmp` UB 空间，且不支持 8-bit 整数 (`i8`/`ui8`) 直接行最大归约',
-          '非对齐尾块归约前必须先 `tfillpad` 填 `-∞`（不可填 `0`！）',
+          'A3 真实消耗 `%tmp` UB 空间，且不支持 8-bit 整数 (`i8`/`ui8`) 与 `bf16` 原生行归约',
+          '非对齐尾块归约前必须先 `tfillpad` 填 `-∞`（不可填 `0`）',
           '与下游 `trowexpandsub` 之间须插 `pipe_barrier(PIPE_V)`'
         ],
         tip: 'A3 Softmax 必须严格保证 `tfillpad(-inf) → pipe_barrier(V) → trowmax → pipe_barrier(V) → trowexpandsub`。',
@@ -283,35 +283,35 @@
         vpto: `// A3 VPTO: pto.ub.* UB-to-UB 块最大值归约（使用 %tmp）`
       },
       a5: {
-        operands: '输入：`ins(%src, %tmp)`（`%tmp` 仅兼容占位；**A5 额外支持 `i8`/`si8`/`ui8` 8-bit 整数输入**）；输出：`outs(%dst : Rx1)`。',
-        semantics: 'A5 在 32×256B VReg 内经硬件 `vcgmax` 折叠；对于 8-bit 整数输入，A5 TileLib 模板无损宽化到 16-bit 归约后再落盘（`06-reduction-ops.md`）。',
+        operands: '输入：`ins(%src, %tmp)`（`%tmp` 仅兼容占位；支持 `f32`/`f16`/`i16`/`i32` 及 **A5 新增 `i8`/`si8`/`ui8`**）；输出：`outs(%dst : col_major Rx1)`。',
+        semantics: 'A5 在 32×256B VReg 内经硬件 `vcgmax` 折叠；对于 8-bit 整数输入，A5 TileLib 模板无损宽化到 16-bit 归约后再落盘（`bf16` 须先转 `f32`）。',
         rules: [
-          'A5 额外接受 `i8`/`si8`/`ui8` 源 Tile（硬件模板无损宽化至 16-bit 执行向量归约）',
+          'A5 额外接受 `i8`/`si8`/`ui8` 源 Tile（不支持 `bf16` 原生行归约）',
           '`%tmp` 仅作跨代际兼容占位，不实际消耗 UB 带宽',
           '与下游 `trowexpandsub`/`trowexpandexpdif` 在 VReg 内直接融合，免 `pipe_barrier`'
         ],
         tip: 'A5 上做 Per-Row 量化统计 absmax 时，配合 `i8` 支持与 VReg `vcgmax` 吞吐远超 A3。',
-        cpp: `// Ascend A5 EmitC: VReg vcgmax（支持 f32/f16/bf16 及新增 i8/ui8）\nTROWMAX(dst, src, tmp); // %tmp 为占位符，零中间 UB 往返`,
+        cpp: `// Ascend A5 EmitC: VReg vcgmax（支持 f32/f16/i16/i32 及新增 i8/ui8）\nTROWMAX(dst, src, tmp); // %tmp 为占位符，零中间 UB 往返`,
         vpto: `// A5 VPTO: vlds -> pto.vmi.group_reduce<max> (vcgmax) -> 驻留 VReg 供后续融合`
       }
     },
 
     trowmin: {
-      diffSummary: 'A3 须真实 %tmp；A5 %tmp 为占位符，走 VReg vcgmin 并额外支持 i8/si8/ui8 整数源 Tile',
+      diffSummary: 'A3 须真实 %tmp（f32/f16/i16/i32）；A5 %tmp 为占位符，走 VReg vcgmin 并额外支持 i8/si8/ui8',
       a3: {
-        operands: '输入：`ins(%src, %tmp)`（A3 真实消耗 `%tmp` UB 缓冲，支持 `f32`/`f16`）；输出：`outs(%dst : Rx1)`。',
+        operands: '输入：`ins(%src, %tmp)`（A3 真实消耗 `%tmp` UB 缓冲，支持 `f32`/`f16`/`i16`/`i32`）；输出：`outs(%dst : col_major Rx1)`。',
         semantics: 'A3 在 192 KB UB 中用 `%tmp` 做多轮 UB-to-UB 最小值折叠，归约前尾块须 `tfillpad(+∞)`。',
-        rules: ['A3 真实使用 `%tmp` 工作区，不支持 `i8`/`ui8` 输入', '尾块归约前必须填充 `+∞`', '相邻向量算子间须插 `pipe_barrier(PIPE_V)`'],
+        rules: ['A3 真实使用 `%tmp` 工作区，不支持 `i8`/`ui8` 与 `bf16` 输入', '尾块归约前必须填充 `+∞`', '相邻向量算子间须插 `pipe_barrier(PIPE_V)`'],
         tip: '注意求最小值时尾块填充安全值是 `+∞`（或 dtype 最大值），切勿误填 `0`。',
         cpp: `// Ascend A3 EmitC\nTROWMIN(dst, src, tmp);\npipe_barrier(PIPE_V);`,
         vpto: `// A3 VPTO: pto.ub.* UB-to-UB 块最小值归约`
       },
       a5: {
-        operands: '输入：`ins(%src, %tmp)`（`%tmp` 兼容占位；**A5 新增支持 `i8`/`si8`/`ui8`**）；输出：`outs(%dst : Rx1)`。',
-        semantics: 'A5 在 256B VReg 内经 `vcgmin` 折叠，8-bit 整数由 TileLib 无损宽化至 16-bit 归约。',
-        rules: ['A5 新增 `i8`/`si8`/`ui8` 支持', '`%tmp` 仅跨代际兼容占位，零 UB 临时写回', '可在 `vecscope` 内与后续算子直接融合'],
+        operands: '输入：`ins(%src, %tmp)`（`%tmp` 兼容占位；支持 `f32`/`f16`/`i16`/`i32` 及 **A5 新增 `i8`/`si8`/`ui8`**）；输出：`outs(%dst : col_major Rx1)`。',
+        semantics: 'A5 在 256B VReg 内经 `vcgmin` 折叠，8-bit 整数由 TileLib 无损宽化至 16-bit 归约（`bf16` 须先转 `f32`）。',
+        rules: ['A5 新增 `i8`/`si8`/`ui8` 支持（不支持 `bf16` 原生行归约）', '`%tmp` 仅跨代际兼容占位，零 UB 临时写回', '可在 `strict_vecscope` 内与后续算子直接融合'],
         tip: '在 A5 上可直接将 `trowmin` 与后续非对称量化 `zero_point` 计算留在 VReg 中完成。',
-        cpp: `// Ascend A5 EmitC: VReg vcgmin (支持 f32/f16/bf16/i8/ui8)\nTROWMIN(dst, src, tmp);`,
+        cpp: `// Ascend A5 EmitC: VReg vcgmin (支持 f32/f16/i16/i32/i8/ui8)\nTROWMIN(dst, src, tmp);`,
         vpto: `// A5 VPTO: vlds -> pto.vmi.group_reduce<min> (vcgmin)`
       }
     },
@@ -418,7 +418,7 @@
         operands: '输入：`ins(%src0, %src1, %tmp)`（**A3 必须提供真实 UB `%tmp` 暂存块**）；输出：`outs(%dst)`。',
         semantics: 'A3 向量单元无单拍 UB-to-UB 异或指令，底层借 `%tmp` 拆解为按位与/或/非组合完成，额外消耗一份 UB 空间与中间 `pipe_barrier`。',
         rules: ['A3 必须分配并传入与输入同形的 `%tmp` UB Tile', '仅支持整型位宽（`i16`/`u16`/`i32`/`u32`）', '计入 192 KB UB 峰值占用'],
-        tip: '看到 `pto.txor` 带第三个 `%tmp` 操作数别惊讶——正是为兼容 A2/A3 硬件的拆解暂存区！',
+        tip: '`pto.txor` 在 A5 保留第 3 个 `%tmp` 操作数以保持与 A2/A3 IR 签名兼容，不会触发 UB 读写。',
         module: `module attributes {"pto.device-spec" = "Ascend910B3"} {\n  func.func @demo_txor_a3() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %a = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %b = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %tmp = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %d = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    // A3 真实使用 %tmp 做按位组合拆解\n    pto.txor ins(%a, %b, %tmp : !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%d : !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}`,
         cpp: `// Ascend A3 EmitC: 真实消耗 UB tmp 拆解按位异或\nTXOR(d, a, b, tmp);`,
         vpto: `// A3 VPTO: UB-to-UB 按位指令序列（使用 %tmp）`
@@ -434,7 +434,7 @@
     },
 
     tsel: {
-      diffSummary: 'A3 须真实 %tmp 与 UB 压缩 bitmask；A5 %tmp 仅为占位，TileLib 特化于 i8 掩码与 7 个物理 Predicate 寄存器 P0..P6',
+      diffSummary: 'A3 须真实 %tmp 与 UB 压缩 bitmask；A5 %tmp 仅为占位，TileLib 特化于 i8 掩码与 7 个物理 Predicate 寄存器 P1..P7',
       a3: {
         operands: '输入：`ins(%mask, %src0, %src1, %tmp)`（**A3 需真实 `%tmp` 暂存块**，mask 为 UB 压缩位掩码）；输出：`outs(%dst)`。',
         semantics: 'A3 上从 UB 读取位掩码并借助 `%tmp` 在 192 KB UB 中完成条件选择写回，前后同流依赖须插 `pipe_barrier(PIPE_V)`。',
@@ -444,42 +444,42 @@
         vpto: `// A3 VPTO: pto.ub.* 条件选择（读 UB 位掩码）`
       },
       a5: {
-        operands: '输入：`ins(%mask, %src0, %src1, %tmp)`（`%tmp` 仅跨代际占位；**A5 TileLib 模板特化 `i8` 掩码**，VPTO 直连 7 个物理 `!pto.mask` P0..P6）。',
-        semantics: 'A5 在 `vecscope` 内可直接将 `tcmp` 结果保活在物理 Predicate 寄存器（P0..P6）中立即驱动 `vsel`，零 UB 掩码落地与 `%tmp` 消耗（`11-selection-ops.md`）。',
-        rules: ['A5 TileLib 模板特化于 `i8` mask 元素类型，`%tmp` 仅作跨代际占位', '物理 Predicate 寄存器上限 **7 个（P0..P6）**，由 VPTOScheduler 自动控压', '与 `tcmp` 同处 `vecscope` 时零 UB 写回'],
+        operands: '输入：`ins(%mask, %src0, %src1, %tmp)`（`%tmp` 仅跨代际占位；**A5 TileLib 模板特化 `i8` 掩码**，VPTO 直连 7 个物理 `!pto.mask` P1..P7）。',
+        semantics: 'A5 在 `vecscope` 内可直接将 `tcmp` 结果保活在物理 Predicate 寄存器（P1..P7）中立即驱动 `vsel`，零 UB 掩码落地与 `%tmp` 消耗（`11-selection-ops.md`）。',
+        rules: ['A5 TileLib 模板特化于 `i8` mask 元素类型，`%tmp` 仅作跨代际占位', '物理 Predicate 寄存器上限 **7 个（P1..P7）**，由 VPTOScheduler 自动控压', '与 `tcmp` 同处 `vecscope` 时零 UB 写回'],
         tip: 'A5 上如果单个融合块内条件选择太多（活跃 mask > 7），VPTOScheduler 会自动触发有界重算避免掩码溢出。',
-        cpp: `// Ascend A5 EmitC: 物理 Predicate 寄存器 P0..P6（%tmp 为占位）\nTSEL(dst, mask, src0, src1, tmp);`,
-        vpto: `// A5 VPTO: !pto.vmi.mask -> 物理 P0..P6 + VReg vsel（零 UB 掩码落地）`
+        cpp: `// Ascend A5 EmitC: 物理 Predicate 寄存器 P1..P7（%tmp 为占位）\nTSEL(dst, mask, src0, src1, tmp);`,
+        vpto: `// A5 VPTO: !pto.vmi.mask -> 物理 P1..P7 + VReg vsel（零 UB 掩码落地）`
       }
     },
 
     tsels: {
-      diffSummary: 'A3 须真实 %tmp；A5 %tmp 仅为兼容占位，支持直接由物理 Predicate P0..P6 选标量',
+      diffSummary: 'A3 须真实 %tmp；A5 %tmp 仅为兼容占位，支持直接由物理 Predicate P1..P7 选标量',
       a3: {
         operands: '输入：`ins(%mask, %src, %tmp, %scalar)`（A3 真实消耗 `%tmp` UB 工作区）；输出：`outs(%dst)`。',
         rules: ['A3 须分配真实 `%tmp` UB 缓冲', '与 `tcmps` 配对时须插 `pipe_barrier(PIPE_V)`']
       },
       a5: {
-        operands: '输入：`ins(%mask, %src, %tmp, %scalar)`（A5 `%tmp` 为兼容占位，特化 `i8` 掩码 / P0..P6）；输出：`outs(%dst)`。',
+        operands: '输入：`ins(%mask, %src, %tmp, %scalar)`（A5 `%tmp` 为兼容占位，特化 `i8` 掩码 / P1..P7）；输出：`outs(%dst)`。',
         rules: ['A5 `%tmp` 仅为兼容占位，零额外 UB 带宽', '常用于 A5 Softmax/ReLU 掩码置 `-∞` 或 `0` 并在 VReg 中直接融合']
       }
     },
 
     tcmp: {
-      diffSummary: 'A3 比较位掩码必须落回 UB；A5 可直接停留在 7 个物理 Predicate 寄存器 (P0..P6) 供后续 vsel/compress 消费',
+      diffSummary: 'A3 比较位掩码必须落回 UB；A5 可直接停留在 7 个物理 Predicate 寄存器 (P1..P7) 供后续 vsel/compress 消费',
       a3: {
         semantics: 'A3 逐元素比较后将紧凑 bitmask（1 byte = 8 lanes）写回 UB Mask Tile，下游 `tsel` 再经 `pipe_barrier(PIPE_V)` 从 UB 读出。',
         rules: ['A3 输出必须写入 32B 对齐的 UB Mask Tile', '下游 `tsel` 前须 `pipe_barrier(PIPE_V)`']
       },
       a5: {
-        semantics: 'A5 硬件内置 7 个物理 Predicate 寄存器（P0..P6）：在 `vecscope`/VPTO 路径下比较结果直接驻留 `!pto.mask` 寄存器，零 UB 写回即可驱动 `tsel` 或 `vmi.compress_store`。',
+        semantics: 'A5 硬件内置 7 个物理 Predicate 寄存器（P1..P7）：在 `vecscope`/VPTO 路径下比较结果直接驻留 `!pto.mask` 寄存器，零 UB 写回即可驱动 `tsel` 或 `vmi.compress_store`。',
         rules: ['A5 同时活跃掩码数受限于 7 个硬件 Predicate 寄存器', '支持与数据 VReg 保持 `deinterleaved=2` 等一致布局避免多余重排']
       }
     },
 
     // ---- 6. Gather / Scatter / Transpose ----
     tgather: {
-      diffSummary: 'A3 走 UB-to-UB 查表（无 vgather2）；A5 原生支持 256B VReg 硬件指令 pto.vpto.vgather2',
+      diffSummary: 'A3 走 UB-to-UB 查表（无 vgather2）；A5 原生支持 256B VReg 硬件指令 pto.vgather2',
       a3: {
         semantics: 'A3 在 192 KB UB 内执行 UB-to-UB 索引收集（`a2a3-vpto-tgather.md` 明确指出 A2/A3 无 `vreg`/`vgather2` 硬件指令，绝不可走 A5 路径）。',
         rules: [
@@ -494,13 +494,13 @@
       a5: {
         semantics: 'A5 硬件提供原生 256B VReg 查表指令 `vgather2`，在 256 KB UB 与 32-VReg 之间高速按索引聚集数据，延迟显著低于 A3。',
         rules: [
-          'A5 降级为原生 `pto.vpto.vgather2` 硬件指令',
+          'A5 降级为原生 `pto.vgather2` 硬件指令',
           'UB 容量达 256 KB，可容纳更大片上查表词表 / RoPE 缓存',
           '索引与数据可在 VReg 融合链内直接生成并消费'
         ],
         tip: 'A5 上 `vgather2` 与 `vmi.gather` 原生打通，适合 MoE 稀疏路由与片上 LUT 查表加速。',
         cpp: `// Ascend A5 EmitC / VPTO: 原生硬件 vgather2 指令\nTGATHER(dst, src, indices); // 底层发射 A5 vgather2`,
-        vpto: `// A5 VPTO (--pto-arch=a5): pto.vmi.gather -> pto.vpto.vgather2`
+        vpto: `// A5 VPTO (--pto-arch=a5): pto.vmi.gather -> pto.vgather2`
       }
     },
 
@@ -549,7 +549,7 @@
         ],
         tip: 'A5 上如果要量化到 OCP MXFP8/MXFP4 并同时生成 E8M0 块指数，请直接使用 `pto.tquant.mx`。',
         cpp: `// Ascend A5 EmitC: 支持 FP8 (E4M3FN/E5M2) 与 VReg 链式融合\nTCVT(dst_fp8, src_f32, RoundMode::CAST_RINT);`,
-        vpto: `// A5 VPTO: vmi.truncf / vmi.extf -> pto.vpto.vcvt + VMIPAT (vpack)`
+        vpto: `// A5 VPTO: vmi.truncf / vmi.extf -> pto.vcvt + VMIPAT (vpack)`
       }
     },
 
@@ -573,16 +573,16 @@
         semantics: 'A3 Cube 16×16×16 阵列清零并计算 `L0C = A × B`。受限于 128 KB L0C，FP32 输出块上限为 32K 元素（如 128×256 单缓冲或 128×128 双缓冲）；写回经 FixPipe + Unit Flag，但不支持直通 UB。',
         rules: [
           'A3 L0C 上限 **128 KB**，支持 FP16/BF16/INT8/FP32（**不支持原生 FP8/FP4**）',
-          'K 维首步用 `tmatmul`，后续用 `tmatmul.acc`；与 FixPipe 间用 1-bit Unit Flag 握手',
+          'K 维首步用 `tmatmul`，后续用 `tmatmul.acc`；与 FixPipe 间用 2-bit Unit Flag 握手',
           'L0A/L0B K 维循环复用须通过 `EventID(M→MTE1)` 保护 WAR'
         ],
         tip: 'A3 上若结果需要立刻交给 AIV 做 Softmax（如 FlashAttention），必须经 FixPipe 写回 GM RingFIFO（L2G2L）。',
-        module: `module attributes {"pto.device-spec" = "Ascend910B3"} {\n  func.func @demo_tmatmul_a3() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n    // A3: L0A=64KB, L0B=64KB, L0C=128KB (FP16/BF16/INT8)\n    %l0a = pto.alloc_tile : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>\n    %l0b = pto.alloc_tile : !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=512, pad=0>\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    pto.tmatmul ins(%l0a, %l0b : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>, !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=512, pad=0>) outs(%l0c : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>)\n    return\n  }\n}`,
-        cpp: `// Ascend A3 EmitC (L0C=128KB · Unit Flag M->FIX · EventID M->MTE1)\nTMATMUL(l0c, l0a, l0b); // AccPhase::Init -> 置位 Unit Flag`,
+        module: `module attributes {"pto.device-spec" = "Ascend910B3"} {\n  func.func @demo_tmatmul_a3() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n    // A3: L0A=64KB (ZZ), L0B=64KB (ZN), L0C=128KB (FP16/BF16/INT8)\n    %l0a = pto.alloc_tile : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>\n    %l0b = pto.alloc_tile : !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=col_major, fractal=512, pad=0>\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    pto.tmatmul ins(%l0a, %l0b : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>, !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=col_major, fractal=512, pad=0>) outs(%l0c : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>)\n    return\n  }\n}`,
+        cpp: `// Ascend A3 EmitC (L0C=128KB · Unit Flag M->FIX · EventID M->MTE1)\nTMATMUL(l0c, l0a, l0b); // 单 K 块直接以 AccPhase::Final 置位 Unit Flag`,
         vpto: `// A3 VPTO: cube mad (dav-c220-cube, L0C=128KB)`
       },
       a5: {
-        operands: '输入：`ins(%l0a, %l0b)`（除 FP16/BF16/INT8 外，**新增原生 FP8**）；输出：`outs(%l0c : acc, 256KB 上限)`。',
+        operands: '输入：`ins(%l0a, %l0b)`（A5 L0A 为 NZ `ColMajor/RowMajor`，L0B 为 ZN `RowMajor/ColMajor`，**新增原生 FP8**）；输出：`outs(%l0c : acc, 256KB 上限)`。',
         semantics: 'A5 L0C 容量翻倍至 **256 KB**，可承载更大 M×N 分块提升算术强度；完成后既可经 FixPipe (4KB FP) 写 GM，也可经 FixPipe 片上直通 AIV UB（L2L），配合 32-Slot BufID 无锁轮转。',
         rules: [
           'A5 L0C 扩容至 **256 KB**（支持 128×128×FP32 双缓冲），支持原生 FP8 乘加',
@@ -590,9 +590,9 @@
           '与 AIV 衔接时可经 FixPipe L0C→UB 直通，零 GM 往返'
         ],
         tip: 'A5 上充分利用 256 KB L0C 放大 M×N 输出块，可显著抬高 GEMM 算术强度逼近 Roofline 屋顶。',
-        module: `module attributes {"pto.device-spec" = "Ascend950PR"} {\n  func.func @demo_tmatmul_a5() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n    // A5: L0C=256KB (翻倍!), 原生支持 FP8 + FixPipe L0C->UB 直通\n    %l0a = pto.alloc_tile : !pto.tile_buf<loc=left, dtype=f8E4M3FN, rows=64, cols=128, v_row=64, v_col=128, blayout=row_major, slayout=row_major, fractal=512, pad=0>\n    %l0b = pto.alloc_tile : !pto.tile_buf<loc=right, dtype=f8E4M3FN, rows=128, cols=64, v_row=128, v_col=64, blayout=col_major, slayout=row_major, fractal=512, pad=0>\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    pto.tmatmul ins(%l0a, %l0b : !pto.tile_buf<loc=left, dtype=f8E4M3FN, rows=64, cols=128, v_row=64, v_col=128, blayout=row_major, slayout=row_major, fractal=512, pad=0>, !pto.tile_buf<loc=right, dtype=f8E4M3FN, rows=128, cols=64, v_row=128, v_col=64, blayout=col_major, slayout=row_major, fractal=512, pad=0>) outs(%l0c : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>)\n    return\n  }\n}`,
-        cpp: `// Ascend A5 EmitC (L0C=256KB · 原生 FP8 · 支持 BufID + L2L)\nTMATMUL(l0c, l0a, l0b); // 后续可经 TMOV_FP 直通 UB`,
-        vpto: `// A5 VPTO: pto.vpto.mad (dav-c310-cube, L0C=256KB)`
+        module: `module attributes {"pto.device-spec" = "Ascend950PR"} {\n  func.func @demo_tmatmul_a5() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n    // A5: L0A(NZ) / L0B(ZN), L0C=256KB (翻倍!), 原生支持 FP8 + FixPipe L0C->UB 直通\n    %l0a = pto.alloc_tile : !pto.tile_buf<loc=left, dtype=f8E4M3FN, rows=64, cols=128, v_row=64, v_col=128, blayout=col_major, slayout=row_major, fractal=512, pad=0>\n    %l0b = pto.alloc_tile : !pto.tile_buf<loc=right, dtype=f8E4M3FN, rows=128, cols=64, v_row=128, v_col=64, blayout=row_major, slayout=col_major, fractal=512, pad=0>\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    pto.tmatmul ins(%l0a, %l0b : !pto.tile_buf<loc=left, dtype=f8E4M3FN, rows=64, cols=128, v_row=64, v_col=128, blayout=col_major, slayout=row_major, fractal=512, pad=0>, !pto.tile_buf<loc=right, dtype=f8E4M3FN, rows=128, cols=64, v_row=128, v_col=64, blayout=row_major, slayout=col_major, fractal=512, pad=0>) outs(%l0c : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>)\n    return\n  }\n}`,
+        cpp: `// Ascend A5 EmitC (L0C=256KB · 原生 FP8 · 支持 BufID + L2L)\nTMATMUL(l0c, l0a, l0b); // 后续可经 TMOV(ub, l0c) 直通 UB`,
+        vpto: `// A5 VPTO: pto.mad (dav-c310-cube, L0C=256KB)`
       }
     },
 
@@ -614,7 +614,7 @@
       },
       a5: {
         operands: '输入：`ins(%l0a, %l0b, %bt)`，其中 `%bt` 位于 **4 KB BT Buffer**（扩容 4×，单次可存 1024 个 FP32 偏置）；输出：`outs(%l0c)`。',
-        rules: ['A5 BT Buffer 扩容至 **4 KB**，轻松覆盖大 N 分块单次 Bias 融合', '配合 256 KB L0C 进一步放大矩阵乘输出块']
+        rules: ['A5 BT Buffer 扩容至 **4 KB**（单次可容纳 1024 个 FP32 偏置），覆盖大 N 分块 Bias 融合', '配合 256 KB L0C 进一步放大矩阵乘输出块']
       }
     },
 
@@ -638,7 +638,7 @@
         rules: ['A3 仅支持 UB-to-UB SIMD，无 32-VReg 与 SIMT 单元', '同流相邻 UB 写后读依赖须插 `pipe_barrier(PIPE_V)`']
       },
       a5: {
-        semantics: 'A5 上标注 AIV 执行域（256 KB UB，32×256B 物理 VReg + 7 Mask + 可选 ≤128 KB SIMT DCache）。跨核等待 `wait_intra_core` 仅阻塞目标单管道，MTE2 可继续预取。',
+        semantics: 'A5 上标注 AIV 执行域（256 KB UB，32×256B 物理 VReg + 7 Mask + 可选 ≤128 KB SIMT DCache）。跨核等待 `wait_intra_block` 仅阻塞目标单管道，MTE2 可继续预取。',
         rules: ['A5 支持 `vecscope` 寄存器融合免去中间 UB 往返', '支持 32-Slot BufID 与 SC 单流精准阻塞']
       }
     },
@@ -651,7 +651,7 @@
       },
       a5: {
         semantics: 'A5 上保留 8-EventID 机制，同时 mode-0 底层同步扩展支持 `Pipe.S` 标量端点（`10-sync-ops.md`）；对于循环双缓冲，推荐升级使用 32-Slot 硬件 `get_buf`/`rls_buf` 减少假依赖。',
-        rules: ['A5 mode-0 同步额外支持 `Pipe.S` 端点', '循环缓冲区轮转优先开启 `--enable-bufid-sync` 自动升级为 BufID']
+        rules: ['A5 mode-0 同步额外支持 `Pipe.S` 端点', '循环缓冲区轮转可显式开启 `--enable-bufid_sync`（与 `--enable-insert-sync` 互斥）使用 BufID']
       }
     },
 
@@ -683,10 +683,10 @@
       '普通 INT8 缩放量化 pto.tquant（逐张量/逐通道）',
       'A3 硬件无 FP8/FP4 与 E8M0FNU 编码器；A3 上应使用 `pto.tquant ins(%src, %scale)` 量化为 `i8`/`u8`。',
       '在 A3 上用 Vector 单元执行 `trowmax(abs(x))` 计算行级缩放系数，再调用 `pto.tquant` 生成 INT8 Tile 送入 INT8 Cube。',
-      ['Ascend A2/A3 **不支持** `pto.tquant.mx` 及 `f8E4M3FN`/`f4E2M1`/`f8E8M0FNU`', 'A3 替代方案：使用 `pto.tquant` 执行 Per-Token / Per-Channel INT8 量化', '切回「Ascend A5」查看原生 OCP MXFP8/MXFP4 硬件块量化'],
+      ['Ascend A2/A3 **不支持** `pto.tquant.mx` 及 `f8E4M3FN`/`!pto.f4E2M1x2`/`!pto.f8E8M0`', 'A3 替代方案：使用 `pto.tquant` 执行 Per-Token / Per-Channel INT8 量化（输入为 `f32` + `%fp` scale）', '切回「Ascend A5」查看原生 OCP MXFP8/MXFP4 硬件块量化'],
       '若同一模型需同时部署 A3 与 A5，可在编译前端按 `--pto-arch` 分支：A5 走 `tquant.mx` (MXFP8/4)，A3 走 `tquant` (INT8) 或 BF16。',
-      `module attributes {"pto.device-spec" = "Ascend910B3"} {\n  func.func @fallback_quant_a3() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    // A3 不支持 tquant.mx -> 替代方案：普通 INT8 tquant\n    %x = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f16, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %q = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i8,  rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tquant ins(%x : !pto.tile_buf<loc=vec, dtype=f16, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%q : !pto.tile_buf<loc=vec, dtype=i8, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}`,
-      `// Ascend A3 替代方案（A3 无 MXFP8/MXFP4 硬件）\nTQUANT(q_int8, x_fp16, scale_fp16); // 退化为 INT8 量化`
+      `module attributes {"pto.device-spec" = "Ascend910B3"} {\n  func.func @fallback_quant_a3() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    // A3 不支持 tquant.mx -> 替代方案：普通 INT8 tquant (src 须为 f32)\n    %x  = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>\n    %fp = pto.alloc_tile : !pto.tile_buf<vec, 32x1xf32, blayout=col_major>\n    %q  = pto.alloc_tile : !pto.tile_buf<vec, 32x64xi8>\n    pto.tquant ins(%x, %fp : !pto.tile_buf<vec, 32x64xf32>, !pto.tile_buf<vec, 32x1xf32, blayout=col_major>) outs(%q : !pto.tile_buf<vec, 32x64xi8>) {quant_type = #pto<quant_type INT8_SYM>}\n    return\n  }\n}`,
+      `// Ascend A3 替代方案（A3 无 MXFP8/MXFP4 硬件）\nTQUANT<QuantType::INT8_SYM>(q_int8, x_f32, fp_scale); // 退化为 INT8 量化`
     ),
 
     'tmatmul.mx': makeA3Incompatible(
@@ -696,20 +696,24 @@
       '若权重以低比特存放，A3 需先在 AIV UB 中用 `tdequant` 反量化为 FP16/BF16，经 GM/L1 再送入 AIC 执行常规 `tmatmul`。',
       ['Ascend A2/A3 **无 ScaleL / ScaleR 缓存**，编译 `tmatmul.mx` 会直接报错', 'A3 替代方案：`tmatmul`（FP16/BF16/INT8），权重压缩需 AIV 先反量化', '切回「Ascend A5」查看 ScaleL/ScaleR 同步喂入 Cube MX 动图'],
       'A5 相对 A3 在低比特推理上的最大代际红利之一，正是 `tmatmul.mx` 免除了 A3 的 UB 反量化瓶颈。',
-      `module attributes {"pto.device-spec" = "Ascend910B3"} {\n  func.func @fallback_matmul_a3() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n    // A3 不支持 tmatmul.mx -> 退化为 FP16/BF16 常规 tmatmul\n    %l0a = pto.alloc_tile : !pto.tile_buf<loc=left,  dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>\n    %l0b = pto.alloc_tile : !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=512, pad=0>\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc,   dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    pto.tmatmul ins(%l0a, %l0b : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>, !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=512, pad=0>) outs(%l0c : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>)\n    return\n  }\n}`,
+      `module attributes {"pto.device-spec" = "Ascend910B3"} {\n  func.func @fallback_matmul_a3() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n    // A3 不支持 tmatmul.mx -> 退化为 FP16/BF16 常规 tmatmul (L0A=ZZ, L0B=ZN)\n    %l0a = pto.alloc_tile : !pto.tile_buf<loc=left,  dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>\n    %l0b = pto.alloc_tile : !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=col_major, fractal=512, pad=0>\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc,   dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    pto.tmatmul ins(%l0a, %l0b : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>, !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=col_major, fractal=512, pad=0>) outs(%l0c : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>)\n    return\n  }\n}`,
       `// Ascend A3 替代方案：FP16/BF16/INT8 常规矩阵乘（无 ScaleL/ScaleR）\nTMATMUL(l0c, l0a_fp16, l0b_fp16);`
     ),
 
-    tgemv: makeA3Incompatible(
-      { id: 'tgemv', purpose: 'A5 专用低 Batch 矩阵-向量乘（1×K × K×N）。' },
-      'M 维补齐至 16 的常规 pto.tmatmul 或 AIV 逐元素乘加归约',
-      'A3 无专用硬件 `tgemv` 模板；需将 1×K 向量补齐为 16×K 调用 `pto.tmatmul`，或在 AIV 用 `trowexpandmul` + `tcolsum`。',
-      'Decode 阶段 Batch=1 在 A3 上用 `tmatmul(M=16)` 会浪费 15/16 的 M 维槽位，小矩阵也可改由 AIV 向量核直接算点积。',
-      ['Ascend A2/A3 无专用 `pto.tgemv` 指令', 'A3 替代方案：M=16 补零走 `tmatmul`，或 AIV `tmul` + `trowsum`'],
-      'A5 针对大模型 Decode (Batch=1..8) 新增专用 `tgemv` / `tgemv.mx` 路径以提升有效带宽利用率。',
-      `module attributes {"pto.device-spec" = "Ascend910B3"} {\n  func.func @fallback_gemv_a3() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n    // A3 无专用 tgemv -> 向量补齐 M=16 后走 tmatmul\n    %l0a = pto.alloc_tile : !pto.tile_buf<loc=left,  dtype=f16, rows=16, cols=64, v_row=1,  v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>\n    %l0b = pto.alloc_tile : !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=512, pad=0>\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc,   dtype=f32, rows=16, cols=64, v_row=1,  v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    pto.tmatmul ins(%l0a, %l0b : !pto.tile_buf<loc=left, dtype=f16, rows=16, cols=64, v_row=1, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>, !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=512, pad=0>) outs(%l0c : !pto.tile_buf<loc=acc, dtype=f32, rows=16, cols=64, v_row=1, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>)\n    return\n  }\n}`,
-      `// Ascend A3 替代方案：M=16 补零后走 TMATMUL（或 AIV 向量点积）\nTMATMUL(l0c_16x64, l0a_16x64, l0b_64x64);`
-    ),
+    tgemv: {
+      diffSummary: 'A3 与 A5 均支持 pto.tgemv（FP16/BF16/INT8）；A5 额外提供 256KB L0C、原生 FP8 与低比特 tgemv.mx',
+      a3: {
+        operands: '输入：左向量/小 M Tile `%lhs`（L0A）+ 右矩阵 `%rhs`（L0B）；输出：`%dst`（L0C, 128KB 上限）。',
+        semantics: 'A3 上支持 `pto.tgemv` / `TGEMV`（FP16/BF16/INT8）面向小 batch Decode 乘加；不支持原生 FP8/FP4 或 `tgemv.mx`。',
+        rules: ['A3 支持 `tgemv`（FP16/BF16/INT8），L0C 上限 128 KB', '低比特 MX 推理需先反量化，无法直接用 `tgemv.mx`'],
+        tip: 'A3 上 Decode 阶段可直接用 `tgemv`；升级到 A5 后可切 `tgemv.mx` 进一步省权重 HBM 带宽。'
+      },
+      a5: {
+        operands: '输入：`%lhs`（L0A）+ `%rhs`（L0B，新增 FP8）；输出：`%dst`（L0C, 256KB 上限）。',
+        semantics: 'A5 扩容 L0C 至 256 KB 并新增原生 FP8 及 `tgemv.mx` 微缩放块矩阵-向量乘。',
+        rules: ['A5 支持常规 `tgemv` 及低比特微缩放 `tgemv.mx`', '结合 32-Slot BufID 隐藏 K 维预取延迟']
+      }
+    },
 
     'tgemv.mx': makeA3Incompatible(
       { id: 'tgemv.mx', purpose: 'A5 OCP MXFP8/MXFP4 矩阵-向量乘，直接以压缩态加速 Decode。' },
@@ -739,7 +743,7 @@
       'A3 硬件 BufID 槽位数为 **0**，不支持 `get_buf`；跨管道等待须使用 `pto.wait_flag[<SRC>, <DST>, <EVENT_IDk>]`。',
       '在 A3 上由 `InsertSync` 分配 `EVENT_ID0..7`，循环双缓冲需在循环前 Prime 反向 WAR 事件并在循环后 Drain。',
       ['Ascend A2/A3 **无硬件 BufID（0 Slots）**，`get_buf` 仅合法于 `--pto-arch=a5`', 'A3 替代方案：`pto.wait_flag` + `pto.set_flag`（每流对 8 个 EventID）'],
-      '只要保持高层 Tile IR 不手写同步，由 PTOAS `InsertSync` 自动按 `--pto-arch=a3` 生成 EventID、按 `--pto-arch=a5 --enable-bufid-sync` 生成 BufID 即可一套 IR 通吃两代！',
+      '只要保持高层 Tile IR 不手写同步，由 PTOAS 在 `--pto-arch=a3` 下用 `--enable-insert-sync`、在 `--pto-arch=a5` 下显式切 `--enable-bufid_sync` 即可适配两代。',
       `// Ascend A3 替代方案（使用 8-EventID wait_flag）\npto.wait_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]`,
       `// Ascend A3 替代方案 (无硬件 BufID)\nwait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);`
     ),
@@ -755,49 +759,55 @@
       `// Ascend A3 替代方案 (无硬件 BufID)\nset_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);`
     ),
 
-    talloc: makeA3Incompatible(
-      { id: 'talloc', purpose: 'A5 跨核片上环形队列 TPipe 申请空槽（配合 L0C→UB / UB→L1 L2L 直通与 SC 信号量）。' },
-      'GM RingFIFO 槽位索引（slot = iter % N）+ FFTS+ 跨核等待',
-      'A3 无片上 L2L 直通与 SC 信号量，跨核队列需在 GM 预分配 RingFIFO 缓冲，并通过 `FFTS+ mode2` 同步空槽可用状态。',
-      '在 A3 上 AIC 通过 `wait_flag_dev` 等待 AIV 释放 GM RingFIFO 槽位（注意会整核阻塞 AIC/AIV Scalar SU）。',
-      ['A3 无硬件片上 TPipe L2L 通路，须走 GM RingFIFO (`L2G2L`) + `FFTS+`', '注意 A3 `wait_flag_dev` 会冻结整个 Scalar SU，降低队列并行度'],
-      '高层编写 FlashAttention 时可用统一跨核抽象，编译到 A3 降级为 L2G2L + FFTS+，编译到 A5 自动升级为片上 L2L + SC！',
-      `// Ascend A3 跨核替代：在 GM 开辟 RingFIFO[DEPTH] + FFTS+ 同步\n%gm_slot = pto.partition_view %gm_fifo, offsets = [%slot_off, %c0], sizes = [32, 64]`,
-      `// Ascend A3 替代方案 (L2G2L GM RingFIFO + FFTS+)\nwait_flag_dev(1); // 等对端释放 GM FIFO 槽位（阻塞整核 SU）`
-    ),
+    talloc: {
+      diffSummary: 'A3 与 A5 均支持统一 TPipe 抽象：A3 下落为 GM RingFIFO (L2G2L) + FFTS+；A5 下落为片上 L2L 直通 + SC 信号量',
+      a3: {
+        operands: '属性 `{id = ..., split = ...}`；返回指向 GM RingFIFO 槽位的 `!pto.tensor_view<...>`。',
+        semantics: 'A3 无片上 L2L 直通，同一套 `pto.talloc_to_aiv` / `TALLOC` 抽象自动下落为 GM RingFIFO 槽位申请 + `FFTS+ mode2` 跨核等待（`wait_flag_dev`）。',
+        rules: ['A3 走 GM RingFIFO (`L2G2L`) + `FFTS+` 同步，会占用一次 GM 往返并冻结等待核 SU', '与 `tpush`/`tpop`/`tfree` 四步严格配对']
+      },
+      a5: {
+        operands: '属性 `{id = ..., split = ...}`；返回片上 L2L 槽位视图。',
+        semantics: 'A5 同一套 `TALLOC` 抽象直接映射为片上 L0C→UB / UB→L1 直通槽位 + SC 32 信号量，0 次 GM 往返。',
+        rules: ['A5 走片上 L2L 直通 + SC 信号量（`wait_intra_block` 单流阻塞）', '与 `tpush`/`tpop`/`tfree` 四步严格配对']
+      }
+    },
 
-    tpush: makeA3Incompatible(
-      { id: 'tpush', purpose: 'A5 TPipe 推入数据并触发 SC 跨核信号（片上 L0C→UB 或 UB→L1，0 GM 往返）。' },
-      'pto.tstore 写回 GM RingFIFO + ffts_cross_core_sync(mode=2)',
-      'A3 需先将 L0C/UB 数据通过 `tstore` 写回 GM RingFIFO，再发送 `ffts_cross_core_sync(mode=2, id)` 广播唤醒对端核。',
-      '每轮跨核交换必然经历一次 GM 写出与一次 GM 读回（L2G2L），由 L2 Cache 尽可能兜底带宽。',
-      ['A3 无片上 L0C→UB 直通，须经 `tstore` 落 GM RingFIFO', '发送前须确保 `set_ffts_base_addr` 已初始化'],
-      'A5 的 `tpush` 结合 FixPipe `SubBlockId` 可一次把 L0C 拆成上下半块直推两颗 AIV 的 UB，性能提升显著。',
-      `// Ascend A3 替代方案：FixPipe 写 GM RingFIFO + FFTS+ 广播\npto.tstore ins(%l0c_s) outs(%gm_fifo_slot)\n// EmitC: ffts_cross_core_sync<PIPE_FIX>(0x2, 0);`,
-      `// Ascend A3 替代方案 (L2G2L + FFTS+)\nTSTORE(gm_fifo[slot], l0c_s);\nffts_cross_core_sync<PIPE_FIX>(0x2, 0); // 广播唤醒 AIV0 + AIV1`
-    ),
+    tpush: {
+      diffSummary: 'A3 下落为写 GM RingFIFO + ffts_cross_core_sync(mode=2)；A5 下落为片上 L2L 直推 + SC set_intra_block',
+      a3: {
+        semantics: 'A3 上将结果经 FixPipe/MTE3 写入 GM RingFIFO 后触发 `ffts_cross_core_sync(mode=2)` 广播唤醒对端核。',
+        rules: ['A3 跨核传输经过 GM RingFIFO（L2G2L）', '推入后生产者不可再修改该槽位']
+      },
+      a5: {
+        semantics: 'A5 上经 FixPipe `L0C→UB`（支持 Dual SplitM/N 直推两颗 AIV）或 `UB→L1` 片上直推并触发 `set_intra_block`。',
+        rules: ['A5 0 次 GM 往返（L2L 片上直通）', '推入后生产者不可再修改该槽位']
+      }
+    },
 
-    tpop: makeA3Incompatible(
-      { id: 'tpop', purpose: 'A5 TPipe 消费者取出片上直通数据（仅阻塞目标单条流水线，SC 信号量门控）。' },
-      'wait_flag_dev(id) + pto.tload 从 GM RingFIFO 读入 UB/L1',
-      'A3 消费者核先调用 `wait_flag_dev(id)`（冻结整个 SU）等待 FFTS+ 信号，解冻后再发 `tload` 从 GM FIFO 搬入片上。',
-      '相比 A5 SC 单流挂起，A3 消费者在等数据时无法同时让 MTE2/MTE3 并行工作。',
-      ['A3 无片上 L2L 弹出队列，须先 `wait_flag_dev` 再 `tload`', '须与生产者 `ffts_cross_core_sync` 严格配对'],
-      '升级到 A5 后，`tpop` 直接拿到 FixPipe 刚送入 UB 的热数据，省去整次 MTE2 搬运。',
-      `// Ascend A3 替代方案：wait_flag_dev + tload(gm_fifo -> ub)\npto.tload ins(%gm_fifo_slot) outs(%ub_s)`,
-      `// Ascend A3 替代方案\nwait_flag_dev(0); // 冻结 AIV Scalar SU 直到 AIC 发 FFTS+\nTLOAD(ub_s, gm_fifo[slot]);`
-    ),
+    tpop: {
+      diffSummary: 'A3 走 wait_flag_dev (整核 SU 冻结) + 从 GM FIFO 读入；A5 走 wait_intra_block (单流阻塞) 直取片上热数据',
+      a3: {
+        semantics: 'A3 消费者经 `wait_flag_dev` 等待 FFTS+ 信号后从 GM RingFIFO 读回片上，等待期间整核 SU 暂停。',
+        rules: ['A3 `wait_flag_dev` 为 SU 级阻塞', '消费完毕须调用 `tfree` 归还槽位']
+      },
+      a5: {
+        semantics: 'A5 消费者经 `wait_intra_block` 仅阻塞目标单条流水线，其余队列继续并发，就绪后直接消费片上 L2L 数据。',
+        rules: ['A5 `wait_intra_block` 为流水线级阻塞', '消费完毕须调用 `tfree` 归还槽位']
+      }
+    },
 
-    tfree: makeA3Incompatible(
-      { id: 'tfree', purpose: 'A5 TPipe 消费者释放片上槽位并经 SC 信号量通知生产者。' },
-      'ffts_cross_core_sync(mode=2, ack_id) 归还 GM FIFO 槽位',
-      'A3 消费者算完后通过反向 `ffts_cross_core_sync` 归约唤醒生产者（如 2 AIV 全部消费完才通知 1 AIC 复用槽位）。',
-      '必须保证 1:2 核群中两颗 AIV 都发送释放信号，否则 AIC 会永久阻塞在 `wait_flag_dev`。',
-      ['A3 通过反向 FFTS+ 通知归还 GM RingFIFO 槽位', '1 AIC : 2 AIV 下两颗 AIV 均须归还以免死锁'],
-      '使用高层 TPipe 抽象可避免手写易错的 1:2 FFTS+ 计数配对。',
-      `// Ascend A3 替代方案：反向 FFTS+ 归还 GM FIFO 槽位`,
-      `// Ascend A3 替代方案\nffts_cross_core_sync<PIPE_MTE3>(0x2, 1); // 归约唤醒 AIC`
-    ),
+    tfree: {
+      diffSummary: 'A3 经反向 FFTS+ 归还 GM FIFO 槽位；A5 经 SC 信号量释放片上 L2L 槽位',
+      a3: {
+        semantics: 'A3 消费者通过反向 `ffts_cross_core_sync` 通知生产者复用 GM RingFIFO 槽位（1:2 核群下两颗 AIV 均须释放）。',
+        rules: ['`PTOVerifyTFreePass` 静态校验释放路径不遗漏', '须等待本核读完槽位后再释放']
+      },
+      a5: {
+        semantics: 'A5 消费者经 SC 信号量归还片上直通槽位，允许生产者立即复用。',
+        rules: ['`PTOVerifyTFreePass` 静态校验释放路径不遗漏', '须等待本核读完槽位后再释放']
+      }
+    },
 
     'comm.tput_async_gather': makeA3Incompatible(
       { id: 'comm.tput_async_gather', purpose: 'A5 URMA 多段 Gather 异步聚合直写远端显存（GatherSegment + AsyncSession）。' },
@@ -843,16 +853,19 @@
       `// Ascend A3 替代方案 (Scalar 统计)\nfor (int i = 0; i < N; ++i) bins[ids[i]] += 1;`
     ),
 
-    trowexpandexpdif: makeA3Incompatible(
-      { id: 'trowexpandexpdif', purpose: 'A5 Softmax 专用融合指令：一步计算 exp(src0[r,c] - src1[r,0])。' },
-      'pto.trowexpandsub + pipe_barrier(PIPE_V) + pto.texp 两步组合',
-      'A3 无融合 `trowexpandexpdif`；必须拆成 `trowexpandsub` 与 `texp` 两条指令，并在中间插入 `pipe_barrier(PIPE_V)`。',
-      'A3 上中间差值 `x - rowmax` 必须先写回 192 KB UB 再被 `texp` 读出；而 A5 在 VReg 内单步融合零 UB 往返。',
-      ['Ascend A2/A3 无融合指令 `pto.trowexpandexpdif`', 'A3 替代方案：`trowexpandsub` → `pipe_barrier(PIPE_V)` → `texp`'],
-      '这是 A3 vs A5 Softmax 性能差距最直观的例子之一：A5 一条融合指令替代 A3 两次 UB 往返加一次栅栏。',
-      `module attributes {"pto.device-spec" = "Ascend910B3"} {\n  func.func @fallback_expdif_a3() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    // A3 替代方案：两步 UB-to-UB + pipe_barrier(PIPE_V)\n    %x = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %m = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1,  v_row=32, v_col=1,  blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.trowexpandsub ins(%x, %m : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%x : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    pto.barrier <PIPE_V>\n    pto.texp ins(%x : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%x : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}`,
-      `// Ascend A3 替代方案（两步 UB-to-UB + barrier）\nTROWEXPANDSUB(x, x, rowmax);\npipe_barrier(PIPE_V);\nTEXP(x, x);`
-    ),
+    trowexpandexpdif: {
+      diffSummary: 'A3 与 A5 均支持 pto.trowexpandexpdif：A3 走 UB-to-UB 执行；A5 在 32×256B VReg 内融合执行免中间 UB 往返',
+      a3: {
+        operands: '输入：`%src0`（`R×C`）+ `%rowmax`（`R×1 col_major`）；输出：`%dst`（`R×C`）。',
+        semantics: 'A3 通过 `pto-isa` `TRowExpandExpdif` 模板在 192 KB UB 中完成 `exp(src0 - rowmax)`，前后同流依赖须插 `pipe_barrier(PIPE_V)`。',
+        rules: ['A3 支持 `pto.trowexpandexpdif`，`%rowmax` 须用 `blayout=col_major` 满足 32B 对齐', '相邻向量指令间须插 `pipe_barrier(PIPE_V)`']
+      },
+      a5: {
+        operands: '输入：`%src0`（`R×C`）+ `%rowmax`（`R×1 col_major`）；输出：`%dst`（`R×C`）。',
+        semantics: 'A5 在 32×256B VReg 内直接融合行减法与指数运算，消除中间 UB 写回与 `pipe_barrier(PIPE_V)`。',
+        rules: ['A5 在 VReg 内融合执行，免中间 UB 写回', '与上游 `trowmax`、下游 `trowsum` 组成完整 Softmax 融合链']
+      }
+    },
 
     trandom: makeA3Incompatible(
       { id: 'trandom', purpose: 'A5 片上硬件伪随机数生成指令（Dropout / 采样）。' },
@@ -921,7 +934,7 @@
         : 'Ascend A5 (dav-c310)：UB 256KB · L0C 256KB · 32-VReg · 32-BufID · SC';
       extraRule = isA3
         ? 'Ascend A3 目标编译开关：`--pto-arch=a3`（`Ascend910B3`）'
-        : 'Ascend A5 目标编译开关：`--pto-arch=a5`（`Ascend950PR`，可开启 `--enable-bufid-sync`）';
+        : 'Ascend A5 目标编译开关：`--pto-arch=a5`（`Ascend950PR`，可显式开启 `--enable-bufid_sync`）';
       cppPrefix = isA3 ? `// [Ascend A3 · --pto-arch=a3]\n` : `// [Ascend A5 · --pto-arch=a5]\n`;
     }
 

@@ -43,7 +43,7 @@ let m1Mode = 'axis1'; // 'axis1' | 'axis0' | 'axis0_pad'
 
 const M1_INFOS = {
   axis1: '<strong>① <code>axis1</code>（沿列横切）：</strong>每一行横向每 32 列划为 1 组，算完后只写出 <strong>1 个标量</strong>（<code>max</code> 或 <code>scaling</code>）到右侧一维连续 UB 工作区；例如 <code>4×64</code> 共 8 组，依次连续落入第 <code>0~7</code> 格（<code>bf16</code> 占 <code>16B</code>，<code>f32</code> 占 <code>32B</code>）。',
-  axis0: '<strong>② <code>axis0</code>（沿行竖切 · 紧凑）：</strong>同一列竖着每 32 行划为 1 组，例如 <code>64×4</code> 分成上半（<code>组 0~3</code>）与下半（<code>组 4~7</code>），在 UB 内存中首尾紧挨构成连续 8 格——逻辑上按 <code>2×4</code> 或 <code>1×8</code> 视图描述的是<strong>同一段物理连续内存</strong>。',
+  axis0: '<strong>② <code>axis0</code>（沿行竖切 · 紧凑）：</strong>同列每 32 行 1 组（图示 <code>64×4</code> 为原理示意），物理上 <code>Ps == N</code> 时 <code>2×4</code> 与 <code>1×8</code> 字节布局一致；但 PTO IR 校验中 <code>axis0</code> 要求使用规范二维 <code>valid=[M/32, N]</code>。',
   axis0_pad: '<strong>③ <code>axis0</code>（含物理对齐空列）：</strong>当输入每行有 <code>2</code> 个有效列 + <code>2</code> 个空列（物理列宽 <code>Ps = 4</code>）时，第 1 段写入 <code>格 0, 1</code>，第 2 段必须跳过 <code>空列 2, 3</code> 从 <code>格 4</code> 写起！因此偏移公式为 <code>r_grp × Ps + c</code>，工作区须按物理列宽 <code>(M ÷ 32) × Ps</code> 预留。'
 };
 
@@ -72,7 +72,7 @@ function drawM1(ctx, t) {
   }[m1Mode];
   const rightTitle = {
     axis1: 'UB 工作区 max / scaling（每组只存 1 个数）',
-    axis0: 'UB 连续内存（2×4 与 1×8 为同一段 8 格）',
+    axis0: 'UB 连续内存（规范二维 2×4 · Ps==N 时物理紧凑）',
     axis0_pad: 'UB 寻址：按物理列宽 Ps=4 跳过空列写入'
   }[m1Mode];
 
@@ -185,8 +185,8 @@ function drawM1(ctx, t) {
     txt(ctx, '下半 r_grp=1 (组 4~7)', ox1 + 4 * (cw1 + gx1) + (4 * cw1 + 3 * gx1) / 2, oy1 + ch1 + 21, th.violetText, 9.4, 'center', '700');
 
     rrect(ctx, rp.x + 18, rp.y + 180, rp.w - 36, 76, 9, th.panel2, th.panelBorder, 1.1);
-    txt(ctx, '扁平 UB 内存等价性：2×4 ≡ 1×8（均为连续 8 格）', rp.x + rp.w / 2, rp.y + 204, th.greenText, 11, 'center', '800', true);
-    txt(ctx, '放大至 64×64：(64÷32) × 64 = 128 组 → 2×64 与 1×128 物理内存一致', rp.x + rp.w / 2, rp.y + 230, th.ink2, 10, 'center', '600', true);
+    txt(ctx, '物理紧凑布局：Ps == N 时无行间空列（2×4 占连续 8 格）', rp.x + rp.w / 2, rp.y + 204, th.greenText, 11, 'center', '800', true);
+    txt(ctx, '注：PTO IR 校验要求 axis0 使用规范二维 [M/32, N]（64×64 → 2×64 = 256B）', rp.x + rp.w / 2, rp.y + 230, th.ink2, 9.8, 'center', '600', true);
   } else {
     // Curved skip arc from cell 1 over 2,3 to cell 4
     mxCurveArrow(ctx, { x: cx1(1), y: oy1 - 4 }, { x: (cx1(1) + cx1(4)) / 2, y: rp.y + 38 }, { x: cx1(4), y: oy1 - 4 }, th.amber, 2.3, false);
@@ -207,9 +207,9 @@ function drawM1(ctx, t) {
     axis0_pad: 'axis0 含空列容量公式：Cap = (M ÷ 32) × Ps   （Ps 为每行物理对齐列宽，非有效列数）'
   }[m1Mode];
   const f2 = {
-    axis1: '示例：16×64 bf16 输入 → 每行 64÷32 = 2 组 → 共 16×2 = 32 组（max / scaling 各需 32 格 = 64B）',
-    axis0: '示例：64×64 bf16 输入 → 每列 64÷32 = 2 组 → 共 2×64 = 128 组（2×64 与 1×128 占相同 256B）',
-    axis0_pad: '示例：64 行、有效 20 列、32B 对齐物理列宽 Ps=32 → 须按 (64÷32)×32 = 64 格分配，而非 40 格'
+    axis1: '示例：16×64 bf16 → 32 组（有效 64B；PTOAS 1-VL 分配下限 256B）',
+    axis0: '示例：64×64 bf16 → 2×64 = 128 组（规范二维 2×64，占 256B）',
+    axis0_pad: '示意：Ps 含空列时按 (M÷32)×Ps 跨行偏移（实机 bf16 行须 32B 对齐，Ps ≥ 16）'
   }[m1Mode];
   txt(ctx, f1, M1_W / 2, by + 22, m1Mode === 'axis0_pad' ? th.amberText : th.blueText, 11.4, 'center', '800', true);
   txt(ctx, f2, M1_W / 2, by + 46, th.ink2, 10.4, 'center', '600', true);
@@ -295,7 +295,7 @@ function drawM2(ctx, t) {
   txt(ctx, 'x₀  x₁  …  x₃₁（共 32 数）', bSrc.x + bSrc.w / 2, barBaseY + 16, th.muted, 9.6, 'center', '600', true);
 
   rrect(ctx, bSrc.x + 14, bSrc.y + 246, bSrc.w - 28, 70, 8, th.blueFill, th.blue, 1.1);
-  txt(ctx, '比喻：32 名同学身高', bSrc.x + bSrc.w / 2, bSrc.y + 266, th.blueText, 10.6, 'center', '800');
+  txt(ctx, '32 个 bf16 输入：x₀..x₃₁ (64 B)', bSrc.x + bSrc.w / 2, bSrc.y + 266, th.blueText, 10.2, 'center', '800', true);
   txt(ctx, '含 32 个真实 bf16 数值', bSrc.x + bSrc.w / 2, bSrc.y + 286, th.ink2, 9.8, 'center', '600');
   txt(ctx, '总大小 32 × 2B = 64 B', bSrc.x + bSrc.w / 2, bSrc.y + 304, th.blue, 9.8, 'center', '700', true);
 
@@ -420,10 +420,12 @@ function syncM3Info() {
   const info = document.getElementById('m3Info');
   if (!info || !c) return;
   const tail = c.readG - c.G;
+  const allocB = Math.ceil(c.G / 128) * 256;
   info.innerHTML =
-    `<strong>${c.name}：</strong>Stage 2 绿色谓词写只落前 <code>${c.G}</code> 格（<code>${c.G * 2} B</code>），不越界踩写后方数据；` +
-    `Stage 3 硬件每条量化指令吞吐 <code>256</code> 个 <code>bf16</code>（= 8 组），蓝框固定以 <strong>8 格 = 16 B</strong> 读 <code>${c.iters}</code> 次` +
-    (tail > 0 ? `（含 <code>${tail}</code> 格黄色尾部凑整），因此 <code>scaling</code> 工作区至少预留 <code>${c.readG} 格 = ${c.readG * 2} B</code>。` : `（刚好整除，零浪费），总计精确占用 <code>${c.readG} 格 = ${c.readG * 2} B</code>。`);
+    `<strong>${c.name}：</strong>Stage 2 绿色谓词写落前 <code>${c.G}</code> 格（<code>${c.G * 2} B</code>）；` +
+    `Stage 3 FP8 蓝框以 <strong>8 格 = 16 B</strong> 读 <code>${c.iters}</code> 次覆盖 <code>${c.readG * 2} B</code>` +
+    (tail > 0 ? `（含 <code>${tail}</code> 格尾凑整）` : `（刚好整除）`) +
+    `；实际 UB 分配须满足 PTOAS 1-VL 下限 <code>alignTo(${c.G}, 128) × 2B = ${allocB} B</code>。`;
 }
 
 function drawM3(ctx, t) {
@@ -523,10 +525,11 @@ function drawM3(ctx, t) {
   const readB = c.readG * 2;
   const tailG = c.readG - c.G;
 
-  txt(ctx, `① Stage 2 写（谓词掩码 vsts）：${c.G} 个有效组 × 2B/格  =  精确写入前 ${c.G} 格（${writeB} 字节），绝不越界写后方 UB`, px + 34, ay + 24, th.greenText, 11, 'left', '800', true);
-  txt(ctx, `② Stage 3 读（8 组滑窗 E2B_B16）：每次固定读 8 格 (= 16B)，共读 ${c.iters} 次 → 共覆盖 ${c.readG} 格 = ${readB} 字节` + (tailG > 0 ? `（含 ${tailG} 格尾凑整）` : '（刚好整除）'), px + 34, ay + 54, th.blueText, 11, 'left', '800', true);
-  txt(ctx, '③ 为什么每次固定读 8 格？A5 向量量化每条指令一口气算 256 个 bf16 输入，256 ÷ 32(每组) = 8 组 → 顺手读 8 × 2B = 16B！', px + 34, ay + 84, th.ink2, 10.4, 'left', '700');
-  txt(ctx, `④ 最小工作区容量公式：scaling_bytes = ceil(G / 8) × 16B  （本例 ceil(${c.G} / 8) × 16B = ${readB} B）`, px + 34, ay + 114, th.violetText, 10.8, 'left', '800', true);
+  const allocB = Math.ceil(c.G / 128) * 256;
+  txt(ctx, `① Stage 2 写（谓词掩码 vsts）：${c.G} 个有效组 × 2B/格 = 精确写入前 ${c.G} 格（${writeB} B），不越界踩写`, px + 34, ay + 24, th.greenText, 10.8, 'left', '800', true);
+  txt(ctx, `② Stage 3 读（FP8 E2B_B16）：每次读 8 格 (16B)，共读 ${c.iters} 次 → 覆盖 ${c.readG} 格 = ${readB} B` + (tailG > 0 ? `（含 ${tailG} 格尾凑整）` : '（刚好整除）'), px + 34, ay + 54, th.blueText, 10.8, 'left', '800', true);
+  txt(ctx, '③ 原理：A5 向量量化每拍处理 256 个 bf16，256 ÷ 32 = 8 组 → 读 8 × 2B = 16B（FP4 尾组走逐组 tail）', px + 34, ay + 84, th.ink2, 10.2, 'left', '700');
+  txt(ctx, `④ PTOAS Verifier / 1-VL 分配下限：alignTo(G, 128) × 2B = ${allocB} B（因 Stage 2 无掩码 vlds NORM 读满 256B）`, px + 34, ay + 114, th.violetText, 10.6, 'left', '800', true);
 
   drawStageNote(ctx, '层级关系：蓝色读窗 (16B) = 8 格 | 1 格 (2B) = 1 个 bf16 最小单位 | 它负责缩放 src 里的 32 个 bf16 (64B)', th.muted);
 }
@@ -604,8 +607,8 @@ document.addEventListener('DOMContentLoaded', () => {
       { type: 'page', title: '昇腾 · 分形布局（NZ / ZZ）与步长精解（A3 / A5）', sub: '5D [E,N1,M1,16,C0] 折叠动图 · NZ vs ZZ · C0 / Channel Split · 多核切分 stride[1]', href: '../../fractal-nz/', pillCls: 'pill-ub', pillText: 'A3 / A5 共有' },
       { type: 'page', title: '昇腾 · 多卡通信与卸载引擎精解（A3 / A5）', sub: 'AIV / SDMA / URMA / RDMA / CCU · SMMU 寻址 · A5 灵衢与片上 MS 融合', href: '../../comm/', pillCls: 'pill-ascend', pillText: 'A3 / A5 共有' },
       { type: 'page', title: '返回：Ascend EmitC 完整指南（A3 / A5）', sub: 'A2/A3/A5 架构动图 · PlanMemory · InsertSync · 118 Ops', href: '../../', pillCls: 'pill-ascend', pillText: '昇腾 A3/A5' },
-      { type: 'page', title: '昇腾 · Ascend VPTO 原生后端（A3 / A5）', sub: 'TileLib/SoftOps · VMI/VMIPAT · 32-VReg 调度/Remat · 50 Ops', href: '../../../vpto/', pillCls: 'pill-vpto', pillText: '昇腾 VPTO' },
-      { type: 'page', title: '返回：总览页', sub: '昇腾 (A3/A5/VPTO) · WSE (Linx/pyCircuit) · Agentic Chip Design', href: '../../../', pillCls: 'pill-slate', pillText: '总览' },
+      { type: 'page', title: '昇腾 · Ascend VPTO（待更新）', sub: 'VPTO 章节内容整理与修订中', href: '../../../vpto/', pillCls: 'pill-vpto', pillText: '待更新' },
+      { type: 'page', title: '返回：总览页', sub: '昇腾 (A3/A5) · WSE (Linx/pyCircuit) · Agentic Chip Design', href: '../../../', pillCls: 'pill-slate', pillText: '总览' },
       { type: 'page', external: true, title: 'WSE · Linx Backend 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验', href: LINX_PRIVATE_SITE_URL, pillCls: 'pill-linx', pillText: 'WSE 私有站' },
       { type: 'page', external: true, title: 'WSE · pyCircuit 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验（与 Linx 同门禁）', href: PYCIRCUIT_PRIVATE_SITE_URL, pillCls: 'pill-pycircuit', pillText: 'WSE 私有站' },
       { type: 'page', title: 'Agentic Chip Design（暂时入口）', sub: 'AI Agent 驱动芯片设计专题 · 内容待补充', href: '../../../agentic-chip-design/', pillCls: 'pill-agentic', pillText: 'Agentic' },
@@ -616,36 +619,39 @@ document.addEventListener('DOMContentLoaded', () => {
       codeMxIr: {
         lang: 'pto',
         text: `// 1. 声明 UB 缓冲区：输入 16x64 bf16 (axis1 共 16×2 = 32 组)
-%src     = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=bf16, rows=16, cols=64>
-%dst     = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f8E4M3FN, rows=16, cols=64>
-%exp     = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f8E8M0FNU, rows=16, cols=2>
-// 临时工作区（每组 1 个 bf16 = 2B，32 组 = 64B，算完即可释放复用）
-%max     = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=bf16, rows=1, cols=32>
-%scaling = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=bf16, rows=1, cols=32>
+//    注意：tquant.mx 的 MXFP8 dst 与 exp 均为 ui8，B16 axis1 须用扁平 1xG exp，
+//    scaling 须满足 1-VL (256B = 128 bf16) 最小分配下限（v_col=32 标记有效组数）
+%src     = pto.alloc_tile : !pto.tile_buf<vec, 16x64xbf16>
+%dst     = pto.alloc_tile : !pto.tile_buf<vec, 16x64xui8>
+%exp     = pto.alloc_tile : !pto.tile_buf<vec, 1x32xui8>
+%max     = pto.alloc_tile : !pto.tile_buf<vec, 1x32xbf16>
+%scaling = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=bf16, rows=1, cols=128, v_row=1, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>
 
-// 2. A5 微缩放分组量化：每 32 列共享 1 个 E8M0 指数
-pto.tquant.mx ins(%src) outs(%dst, %exp, %max, %scaling)
-    {quant_type = #pto<quant_type MXFP8>, grpAxis = #pto<mx_grp_axis axis1>}
+// 2. A5 微缩放分组量化：每 32 列共享 1 个 E8M0 指数（注意属性名为 mx_group_axis）
+pto.tquant.mx ins(%src : !pto.tile_buf<vec, 16x64xbf16>)
+              outs(%dst, %exp, %max, %scaling : !pto.tile_buf<vec, 16x64xui8>, !pto.tile_buf<vec, 1x32xui8>, !pto.tile_buf<vec, 1x32xbf16>, !pto.tile_buf<loc=vec, dtype=bf16, rows=1, cols=128, v_row=1, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)
+              {quant_type = #pto<quant_type MXFP8>, grpAxis = #pto<mx_group_axis axis1>}
 
-// 3. 将量化结果与 E8M0 指数送入 Cube 执行块缩放矩阵乘（边乘边缩放）
-// %l0a (FP8) + %sa (scale_left E8M0)  ×  %l0b (FP8) + %sb (scale_right E8M0) -> %l0c (FP32)
-pto.tmatmul.mx ins(%l0a, %sa, %l0b, %sb) outs(%l0c)`
+// 3. 经 tmov / !pto.f8E8M0 缩放视图送入 Cube（loc=scaling, fractal=32 -> ScaleLeft/Right）
+pto.tmatmul.mx ins(%l0a, %sa, %l0b, %sb : !pto.tile_buf<left, 64x128xf8E4M3FN>, !pto.tile_buf<scaling, 64x4x!pto.f8E8M0, blayout=row_major, slayout=row_major, fractal=32>, !pto.tile_buf<right, 128x64xf8E4M3FN>, !pto.tile_buf<scaling, 4x64x!pto.f8E8M0, blayout=col_major, slayout=col_major, fractal=32>)
+               outs(%l0c : !pto.tile_buf<acc, 64x64xf32>)`
       },
       codeMxCpp: {
         lang: 'cpp',
         text: `// 对应 Ascend A5 pto-isa 调用（grp_axis = 1 表示沿列横切，每 32 列 1 组）
 // 内部三阶段自动流水：
 //   Stage 1: AbsReduceMax  -> 32 元素归约求 max (每组 2B)
-//   Stage 2: ExtractE8M0   -> shared_exp = floor(log2(max)) - emax
-//                             exp     = shared_exp + 127  (1B E8M0 正式输出)
-//                             scaling = 2^(-shared_exp)   (2B bf16 临时工作区)
-//   Stage 3: Scale & Cast  -> 每次滑窗读 8 组 scaling (16B) 缩放 256 个 bf16
-TQUANT<1, QuantScaleAlg::OCP>(dst, src, &exp, &max, &scaling);
+//   Stage 2: ExtractE8M0   -> 无掩码 vlds(NORM, 256B) 读 max；
+//                             谓词 vsts 写 exp (1B) 与 scaling (2B, 2^-shared_exp)
+//   Stage 3: Scale & Cast  -> FP8 按 E2B_B16 每次读 8 组 scaling (16B) 缩放 256 个 bf16
+TQUANT<1, pto::MxQuantAlg::OcpMxFp8E4M3>(dst, src, &exp, &max, &scaling);
 
-// UB 工作区最小容量速算（B16 OCP，axis1）：
-//   G             = M * (N / 32)         // 有效分组总数
-//   write_bytes   = G * 2                // Stage 2 谓词写精确字节数
-//   scaling_bytes = ((G + 7) / 8) * 16   // Stage 3 8-组 (16B) 读窗对齐字节数
+// UB 工作区容量三层口径（B16 OCP，axis1）：
+//   G             = M * (N / 32)             // 有效分组总数
+//   write_bytes   = G * 2                    // Stage 2 谓词写精确字节数
+//   read_window   = ((G + 7) / 8) * 16       // Stage 3 FP8 8-组 (16B) 滑窗覆盖字节
+//   alloc_floor   = ((G + 127) / 128) * 256  // PTOAS Verifier / 1-VL (256B) 分配下限
+//   (注：f32 触发 Unroll2 时需 2-VL = 512B 下限)
 
 // Cube 硬件原生块缩放乘加（零 UB 反量化开销）
 TMATMUL_MX(l0c, l0a, sa, l0b, sb);`

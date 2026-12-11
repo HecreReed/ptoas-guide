@@ -56,10 +56,10 @@ const GLOSSARY_TERMS = [
       title: 'PTO IR 中的 AIC Cube 执行域示例',
       lang: 'pto',
       code: `pto.section.cube {
-  %l1_a = pto.alloc_tile : !pto.tile_buf<mat, f16, 64x64>
-  %l0a  = pto.alloc_tile : !pto.tile_buf<left, f16, 64x64>
-  %l0b  = pto.alloc_tile : !pto.tile_buf<right, f16, 64x64>
-  %l0c  = pto.alloc_tile : !pto.tile_buf<acc, f32, 64x64>
+  %l1_a = pto.alloc_tile : !pto.tile_buf<mat, 64x64xf16>
+  %l0a  = pto.alloc_tile : !pto.tile_buf<left, 64x64xf16>
+  %l0b  = pto.alloc_tile : !pto.tile_buf<right, 64x64xf16>
+  %l0c  = pto.alloc_tile : !pto.tile_buf<acc, 64x64xf32>
   pto.tload ins(%gm_a) outs(%l1_a)
   pto.tmov  ins(%l1_a) outs(%l0a)
   pto.tmatmul ins(%l0a, %l0b) outs(%l0c)
@@ -104,10 +104,11 @@ const GLOSSARY_TERMS = [
       code: `pto.section.vector {
   pto.vecscope {
     %vx = pto.vlds %ub_x : !pto.vreg<64xf32>
-    %vm = pto.vmi.reduce_max %vx : !pto.vreg<64xf32>
-    %ve = pto.vmi.exp (pto.vsub %vx, %vm)
+    %vm = pto.vcgmax %vx : !pto.vreg<64xf32>
+    %vd = pto.vsub %vx, %vm : !pto.vreg<64xf32>
+    %ve = pto.vexp %vd : !pto.vreg<64xf32>
     pto.vsts %ve, %ub_y : !pto.vreg<64xf32>
-    pto.mem_bar <VST_VLD>
+    pto.mem_bar "VST_VLD"
   }
 }`,
       caption: '在 A5 上借助 VReg 与 vecscope，多步向量计算避免反复落回 UB，极大降低 UB 带宽争用。'
@@ -141,7 +142,7 @@ const GLOSSARY_TERMS = [
       },
       {
         title: '跨核等待时的代际差异',
-        body: '在 A2/A3 上执行 wait_flag_dev（FFTS+ 跨核等待）会直接卡住整个 Scalar SU，导致该核无法继续往 MTE2/MTE3 等空闲队列发射预取指令；在 A5 上 SC 的 wait_intra_core 仅阻塞单个目标流水线，Scalar SU 保持自由推进。'
+        body: '在 A2/A3 上执行 wait_flag_dev（FFTS+ 跨核等待）会直接卡住整个 Scalar SU，导致该核无法继续往 MTE2/MTE3 等空闲队列发射预取指令；在 A5 上 SC 的 wait_intra_block 仅阻塞单个目标流水线，Scalar SU 保持自由推进。'
       }
     ],
     example: {
@@ -273,9 +274,9 @@ pto.tload ins(%pv) outs(%ub_tile)`,
     example: {
       title: '分配 L1 矩阵 Tile 并从 GM 搬入',
       lang: 'pto',
-      code: `%l1_a = pto.alloc_tile : !pto.tile_buf<mat, f16, 128x64>
+      code: `%l1_a = pto.alloc_tile : !pto.tile_buf<mat, 128x64xf16>
 pto.tload ins(%gm_a_part) outs(%l1_a)   // MTE2: GM -> L1 (可随路 ND->NZ)
-pto.tmov  ins(%l1_a_sub)  outs(%l0a)    // MTE1: L1 -> L0A (NZ->ZZ)`,
+pto.tmov  ins(%l1_a_sub)  outs(%l0a)    // MTE1: L1 -> L0A (A2/A3 ZZ, A5 NZ)`,
       caption: 'PlanMemory 会根据所有 loc=mat Tile 的活跃区间静态规划 512 KB 内的字节偏移。'
     },
     pitfalls: [
@@ -291,19 +292,19 @@ pto.tmov  ins(%l1_a_sub)  outs(%l0a)    // MTE1: L1 -> L0A (NZ->ZZ)`,
     cat: 'hw',
     scope: 'Ascend A3 / A5',
     aliases: ['L0A / L0B', 'L0A', 'L0B', 'loc=left', 'loc=right'],
-    desc: '直接喂给 Cube 矩阵单元的左右输入片上缓存，各 64 KB、512B 对齐。左矩阵 L0A 为 ZZ 分形排布，右矩阵 L0B 为 ZN 分形排布。',
-    href: 'ascend/#sec-a3',
-    linkLabel: '查看 TMatmul 数据流',
+    desc: '直接喂给 Cube 矩阵单元的左右输入片上缓存，各 64 KB、512B 对齐。左矩阵 L0A 在 A2/A3 为 ZZ、在 A5 为 NZ 分形排布；右矩阵 L0B 统一为 ZN 分形排布。',
+    href: 'ascend/fractal-nz/',
+    linkLabel: '查看分形布局专题',
     specs: [
       { k: '物理容量', v: 'L0A = 64 KB，L0B = 64 KB（A3 / A5 相同）' },
       { k: 'PTO 空间标记', v: 'loc=left (__ca__) 与 loc=right (__cb__)' },
-      { k: '对齐与排布', v: '512 字节对齐；L0A 要求 ZZ 分形，L0B 要求 ZN 分形' },
+      { k: '对齐与排布', v: '512 字节对齐；L0A 在 A2/A3 为 ZZ、A5 为 NZ，L0B 为 ZN 分形' },
       { k: '搬运引擎', v: '由 PIPE_MTE1 执行 tmov（或 timg2col 卷积展开）从 L1 载入' }
     ],
     mechanics: [
       {
         title: '专为 16×16 脉动阵列设计的分形排布',
-        body: 'L0A 存放左操作数（M×K，ZZ 排布）与 L0B 存放右操作数（K×N，ZN 排布），使 Cube 硬件能以单周期最高位宽同时馈送整行与整列，避免任何 Bank 冲突或转置气泡。'
+        body: 'L0A 存放左操作数（M×K，A2/A3 ZZ / A5 NZ）与 L0B 存放右操作数（K×N，ZN 排布），使 Cube 硬件能以单周期最高位宽同时馈送整行与整列，避免 Bank 冲突或转置气泡。'
       },
       {
         title: 'K 维循环双缓冲复用',
@@ -313,11 +314,11 @@ pto.tmov  ins(%l1_a_sub)  outs(%l0a)    // MTE1: L1 -> L0A (NZ->ZZ)`,
     example: {
       title: 'L0A / L0B 声明与 K 维矩阵乘累加',
       lang: 'pto',
-      code: `%l0a = pto.alloc_tile : !pto.tile_buf<left, f16, 64x64>
-%l0b = pto.alloc_tile : !pto.tile_buf<right, f16, 64x64>
+      code: `%l0a = pto.alloc_tile : !pto.tile_buf<left, 64x64xf16>
+%l0b = pto.alloc_tile : !pto.tile_buf<right, 64x64xf16>
 pto.tmov ins(%l1_a) outs(%l0a)
 pto.tmov ins(%l1_b) outs(%l0b)
-pto.tmatmul.acc ins(%l0a, %l0b, %l0c) outs(%l0c)`,
+pto.tmatmul.acc ins(%l0c, %l0a, %l0b) outs(%l0c)`,
       caption: 'L0A 与 L0B 专供 Cube 只读消费，不能作为 Vector 或 MTE3 的源/目标。'
     },
     pitfalls: [
@@ -339,7 +340,7 @@ pto.tmatmul.acc ins(%l0a, %l0b, %l0c) outs(%l0c)`,
     specs: [
       { k: '物理容量', v: 'A2/A3：128 KB；A5：256 KB（容量翻倍）' },
       { k: 'PTO 空间标记', v: 'loc=acc（EmitC 对应 __cc__）' },
-      { k: '累加精度', v: 'FP32（浮点 GEMM）或 INT32（整型量化 GEMM），64B 对齐' },
+      { k: '累加精度', v: 'FP32（浮点 GEMM）或 INT32（整型量化 GEMM），硬件 512B 对齐（PlanMemory 规划 4096B）' },
       { k: '唯一读出通道', v: 'PIPE_FIX（FixPipe）：写出至 GM/L2/L1，A5 额外支持直通 AIV UB' }
     ],
     mechanics: [
@@ -349,17 +350,17 @@ pto.tmatmul.acc ins(%l0a, %l0b, %l0c) outs(%l0c)`,
       },
       {
         title: 'Unit Flag 零槽位握手与 A5 L0C→UB 直通',
-        body: 'Cube 与 FixPipe 通过硬件 1-bit Unit Flag 自动接力（Cube 写完 SET，FixPipe 读完 CLR）。在 A5 上，256 KB L0C 不仅允许更大的 M×N 输出分块或双缓冲，还能经 FixPipe Dual SplitM/SplitN 直接将结果分送两颗 AIV 的 UB。'
+        body: 'Cube 与 FixPipe 通过硬件 2-bit Unit Flag 控制域（X_t[33:32]）自动接力。在 A5 上，256 KB L0C 不仅允许更大的 M×N 输出分块或双缓冲，还能经 FixPipe Dual SplitM/SplitN 直接将结果分送两颗 AIV 的 UB。'
       }
     ],
     example: {
       title: 'K 维循环首步清零 + 后续累加 + FixPipe 写出',
       lang: 'pto',
-      code: `%l0c = pto.alloc_tile : !pto.tile_buf<acc, f32, 64x64>
+      code: `%l0c = pto.alloc_tile : !pto.tile_buf<acc, 64x64xf32>
 // K == 0：初始化累加器
 pto.tmatmul ins(%l0a_0, %l0b_0) outs(%l0c)
-// K > 0：原地高精度累加
-pto.tmatmul.acc ins(%l0a_k, %l0b_k, %l0c) outs(%l0c)
+// K > 0：原地高精度累加（acc 在首位）
+pto.tmatmul.acc ins(%l0c, %l0a_k, %l0b_k) outs(%l0c)
 // 经 FixPipe 随路降精度与 NZ->ND 写出
 pto.tstore ins(%l0c) outs(%gm_c)`,
       caption: 'L0C 不能被 MTE3 直接读取，所有写出操作都经过 FixPipe 硬件流水线。'
@@ -389,7 +390,7 @@ pto.tstore ins(%l0c) outs(%gm_c)`,
     mechanics: [
       {
         title: 'PlanMemory 静态片上地址规划',
-        body: 'UB 不存在运行期 malloc/free；PTOAS 的 PlanMemory Pass 在编译期分析所有 loc=vec 的 alloc_tile 活跃区间，采用 Largest-First-Fit 算法复用不重叠槽位，并在 EmitC 阶段生成确定性 TASSIGN(tile, byte_offset)。'
+        body: 'UB 不存在运行期 malloc/free；PTOAS 的 PlanMemory Pass 在编译期分析所有 loc=vec 的 alloc_tile 活跃区间，通过代价驱动的 ReuseGroup 复用不重叠槽位，将静态字节偏移写回 alloc_tile 的 addr 属性，并在 EmitC 阶段生成确定性 TASSIGN(tile, addr)。'
       },
       {
         title: 'Valid Shape 与 Physical Shape 分离',
@@ -399,15 +400,15 @@ pto.tstore ins(%l0c) outs(%gm_c)`,
     example: {
       title: '在 UB 声明 Tile 并通过 PlanMemory 复用偏移',
       lang: 'pto',
-      code: `%ub_x = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x64>
-%ub_y = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x64>
+      code: `%ub_x = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>
+%ub_y = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>
 pto.tload ins(%gm_x) outs(%ub_x)
 pto.texp  ins(%ub_x) outs(%ub_y)
 pto.tstore ins(%ub_y) outs(%gm_y)`,
       caption: '若 %ub_x 在 texp 后不再活跃，PlanMemory 可将其 UB 空间复用给后续不重叠的临时 Tile。'
     },
     pitfalls: [
-      'UB 溢出（超过 192 KB / 256 KB）会直接导致 PlanMemory 编译报错，需减小 Tiling 尺寸或消除不必要的长生命周期临时缓冲。',
+      'UB 溢出（A2/A3 超 192 KB，A5 PlanMemory 可分配上限 248 KB = 253,952 B）会直接导致 PlanMemory 编译报错，需减小 Tiling 尺寸或缩短临时缓冲生命周期。',
       '非 32B 对齐的列数如果不做 tfillpad，在执行 trowsum / trowmax 时会把 UB 尾部旧残留值一起算进结果。'
     ],
     related: ['aiv', 'alignment-32b', 'planmemory', 'bank-conflict', 'vreg', 'ub-to-ub-simd']
@@ -441,8 +442,8 @@ pto.tstore ins(%ub_y) outs(%gm_y)`,
     example: {
       title: '通过 loc=bias 加载 BT Buffer 并执行融合偏置矩阵乘',
       lang: 'pto',
-      code: `%l1_bias = pto.alloc_tile : !pto.tile_buf<mat, f32, 1x64>
-%bt      = pto.alloc_tile : !pto.tile_buf<bias, f32, 1x64>
+      code: `%l1_bias = pto.alloc_tile : !pto.tile_buf<mat, 1x64xf32>
+%bt      = pto.alloc_tile : !pto.tile_buf<bias, 1x64xf32>
 pto.tload ins(%gm_bias) outs(%l1_bias)
 pto.tmov  ins(%l1_bias) outs(%bt)
 pto.tmatmul.bias ins(%l0a, %l0b, %bt) outs(%l0c)`,
@@ -459,15 +460,15 @@ pto.tmatmul.bias ins(%l0a, %l0b, %bt) outs(%l0c)`,
     full: 'Microscaling Left / Right Scale Buffers',
     cat: 'hw',
     scope: 'Ascend A5',
-    aliases: ['ScaleL / ScaleR', 'ScaleL', 'ScaleR', 'loc=scale_left', 'loc=scale_right'],
-    desc: 'A5 新增的各 4 KB 专用片上缓存（loc=scale_left / scale_right），存放 OCP MXFP8 / MXFP4 的 E8M0 分组缩放因子，与 L0A/L0B 同步喂入 Cube MX 单元。',
-    href: 'ascend/#sec-a5-comm',
-    linkLabel: '查看 A5 MXFP8/4 详解',
+    aliases: ['ScaleL / ScaleR', 'ScaleL', 'ScaleR'],
+    desc: 'A5 新增的各 4 KB 专用片上缓存（PTO IR 统一使用 loc=scaling 空间与 fractal=32 布局，ScaleL 为 ZZ、ScaleR 为 NN），存放 OCP MXFP8 / MXFP4 的 !pto.f8E8M0 分组缩放因子，与 L0A/L0B 同步喂入 Cube MX 单元。',
+    href: 'ascend/a5/mx-quant/',
+    linkLabel: '查看 A5 MX 微缩放专题',
     specs: [
       { k: '硬件代数', v: 'Ascend A5 专属（A2/A3 无此缓存）' },
       { k: '物理容量', v: 'ScaleL = 4 KB，ScaleR = 4 KB' },
-      { k: 'PTO 空间标记', v: 'loc=scale_left 与 loc=scale_right' },
-      { k: '元素类型', v: 'f8E8M0FNU（每 32 个 FP8/FP4 元素共享 1 字节纯指数）' }
+      { k: 'PTO 空间标记', v: 'loc=scaling（ScaleL=ZZ、ScaleR=NN，fractal=32）' },
+      { k: '元素类型', v: '!pto.f8E8M0（OCP E8M0FNU，每 32 个 FP8/FP4 元素共享 1B 纯指数）' }
     ],
     mechanics: [
       {
@@ -480,12 +481,12 @@ pto.tmatmul.bias ins(%l0a, %l0b, %bt) outs(%l0c)`,
       }
     ],
     example: {
-      title: 'A5 tmatmul.mx 搭配 ScaleL / ScaleR',
+      title: 'A5 tmatmul.mx 搭配 loc=scaling（ScaleL / ScaleR）',
       lang: 'pto',
-      code: `%l0a = pto.alloc_tile : !pto.tile_buf<left, f8E4M3FN, 64x128>
-%sa  = pto.alloc_tile : !pto.tile_buf<scale_left, f8E8M0FNU, 64x4>
-%l0b = pto.alloc_tile : !pto.tile_buf<right, f8E4M3FN, 128x64>
-%sb  = pto.alloc_tile : !pto.tile_buf<scale_right, f8E8M0FNU, 4x64>
+      code: `%l0a = pto.alloc_tile : !pto.tile_buf<left, 64x128xf8E4M3FN>
+%sa  = pto.alloc_tile : !pto.tile_buf<loc=scaling, dtype=!pto.f8E8M0, rows=64, cols=4, blayout=row_major, slayout=row_major, fractal=32>
+%l0b = pto.alloc_tile : !pto.tile_buf<right, 128x64xf8E4M3FN>
+%sb  = pto.alloc_tile : !pto.tile_buf<loc=scaling, dtype=!pto.f8E8M0, rows=4, cols=64, blayout=col_major, slayout=col_major, fractal=32>
 pto.tmatmul.mx ins(%l0a, %sa, %l0b, %sb) outs(%l0c)`,
       caption: 'K=128 按 32 元素一组划分，因此 ScaleL 形状为 64×4，ScaleR 形状为 4×64。'
     },
@@ -502,11 +503,11 @@ pto.tmatmul.mx ins(%l0a, %sa, %l0b, %sb) outs(%l0c)`,
     scope: 'Ascend A5 / VPTO',
     aliases: ['32×256B VReg', '32-VReg', 'VReg'],
     desc: 'A5 AIV 新增的 32 个 256 字节物理向量寄存器（配 7 个 Mask 寄存器），支持 Softmax 等多步算子在寄存器内全程融合执行，彻底免去 A3 的中间 UB 反复读写与 pipe_barrier。',
-    href: 'vpto/#sec-sched',
-    linkLabel: '查看 32-VReg 调度动图',
+    href: 'vpto/',
+    linkLabel: 'VPTO 专题（待更新）',
     specs: [
       { k: '寄存器规模', v: '32 个物理向量寄存器 V0..V31（每个固定 256B = 2048-bit）' },
-      { k: '配套掩码寄存器', v: '7 个物理 Predicate Mask 寄存器（P0..P6）' },
+      { k: '配套掩码寄存器', v: '7 个物理 Predicate Mask 寄存器（P1..P7；P0 为常真无掩码）' },
       { k: '单寄存器元素数', v: '64 × FP32/INT32 · 128 × FP16/BF16 · 256 × FP8/INT8' },
       { k: '内部硬件分组', v: '每个 256B VReg 由 8 个 32B VCG（Vector Core Group）构成' }
     ],
@@ -528,7 +529,7 @@ pto.tmatmul.mx ins(%l0a, %sa, %l0b, %sb) outs(%l0c)`,
   %v1 = pto.vlds %ptr_y : !pto.vreg<64xf32>
   %v2 = pto.vadd %v0, %v1 : !pto.vreg<64xf32>
   pto.vsts %v2, %ptr_z : !pto.vreg<64xf32>
-  pto.mem_bar <VST_VLD>
+  pto.mem_bar "VST_VLD"
 }`,
       caption: 'VPTO 直接面向物理 256B VReg 生成机器码，由 LLVM 19 寄存器分配器完成最终着色。'
     },
@@ -569,13 +570,13 @@ pto.tmatmul.mx ins(%l0a, %sa, %l0b, %sb) outs(%l0c)`,
       lang: 'pto',
       code: `// AIC 侧推入 Q@K^T 分块 S
 pto.section.cube {
-  %slot = pto.talloc_to_aiv %c2v
+  pto.talloc_to_aiv {id = 0, split = 0}
   pto.tmatmul ins(%l0a_q, %l0b_k) outs(%l0c_s)
-  pto.tpush_to_aiv %c2v, %l0c_s   // A3 -> GM FIFO; A5 -> 片上 L0C->UB 直通!
+  pto.tpush_to_aiv %l0c_s {id = 0, split = 0}  // A3 -> GM FIFO; A5 -> 片上 L0C->UB 直通!
 }
 // AIV 侧取出算 Softmax
 pto.section.vector {
-  %ub_s = pto.tpop_from_aic %c2v : !pto.tile_buf<vec, f32, 32x64>
+  %ub_s = pto.tpop_from_aic {id = 0, split = 0} : !pto.tile_buf<vec, 32x64xf32>
   ...
 }`,
       caption: '使用高层 TPipe 抽象可让算子源码保持架构无关，由编译器按 --pto-arch 选择最优物理通路。'
@@ -612,13 +613,15 @@ pto.section.vector {
       }
     ],
     example: {
-      title: '通过对齐与寄存器融合降低 UB 端口冲突',
+      title: '步长错开与寄存器驻留规避 UB Bank Conflict',
       lang: 'pto',
-      code: `// 连续 256B 对齐访存，充分利用全部 Bank Group 并行带宽
+      code: `// 反例：A3 上 Src0=0x0000、Src1=0x1000(4KB)、Dst=0x2000(8KB) 恰好对齐同 Bank 周期 → 三口串行拆拍
+// 改善 1：错开偏移 (+256B) 或采用 RowPlusOne 补齐打破整周期同 Bank 碰撞
+// 改善 2（A5）：vlds 载入 VReg 后在寄存器内连算，大幅降低 UB 端口竞争
 %v0 = pto.vlds %ub_a[0]   : !pto.vreg<64xf32>
 %v1 = pto.vlds %ub_b[256] : !pto.vreg<64xf32>
 %v2 = pto.vmul %v0, %v1   : !pto.vreg<64xf32>`,
-      caption: '相比 A3 每拍三口同时打 UB，A5 将算术留在 VReg 可让 UB 端口压力成倍下降。'
+      caption: '错开 2 的大整数幂对齐步长并在 A5 将算术留在 VReg，可显著减少 UB Bank 串行停顿。'
     },
     pitfalls: [
       '2 的大整数幂步长（如恰好跨过所有 Bank 周期）容易造成所有线程/通道撞在同一个 Bank 上，必要时可检查 Tile 物理跨度。'
@@ -695,7 +698,7 @@ pto.section.vector {
       title: 'Cube Unit 矩阵乘指令家族',
       lang: 'pto',
       code: `pto.tmatmul      ins(%l0a, %l0b) outs(%l0c)           // 初始化累加 C = A * B
-pto.tmatmul.acc  ins(%l0a, %l0b, %l0c) outs(%l0c)     // 累加 C += A * B
+pto.tmatmul.acc  ins(%l0c, %l0a, %l0b) outs(%l0c)     // 累加 C += A * B（acc 在首位）
 pto.tmatmul.bias ins(%l0a, %l0b, %bt) outs(%l0c)      // 带偏置 C = A * B + b
 pto.tmatmul.mx   ins(%l0a, %sa, %l0b, %sb) outs(%l0c) // A5 OCP MX 微缩放乘加`,
       caption: '四条核心指令覆盖初始化、K 维累加、偏置融合与 A5 微缩放低比特矩阵乘。'
@@ -758,7 +761,7 @@ pto.ub.vexp %ub_out, %ub_dst {repeat = 4}`,
     specs: [
       { k: '硬件代数', v: 'Ascend A5 AIV 新增（A2/A3 无 SIMT 单元）' },
       { k: '缓存共享', v: '最多可从 256 KB UB 中划分 128 KB 作为 SIMT 数据缓存（DCache）' },
-      { k: 'PTO IR 原语', v: 'pto.section.simt / pto.vpto.simt_launch / pto.vpto.shuffle_bfly' },
+      { k: 'PTO IR 原语', v: 'pto.section.simt / pto.simt_launch / pto.shuffle_bfly' },
       { k: '擅长场景', v: '动态稀疏索引、复杂条件分支、不规则归约、Warp 蝶形寄存器 Shuffle' }
     ],
     mechanics: [
@@ -768,17 +771,17 @@ pto.ub.vexp %ub_out, %ub_dst {repeat = 4}`,
       },
       {
         title: 'Warp 内无内存寄存器交换（Shuffle）',
-        body: '通过 pto.vpto.shuffle_bfly 等蝶形交换指令，同一线程束内的相邻线程可在 log2(N) 步内直接交换寄存器数据完成快速归约，无需绕道共享 UB 内存。'
+        body: '通过 pto.shuffle_bfly 等蝶形交换指令，同一线程束内的相邻线程可在 log2(N) 步内直接交换寄存器数据完成快速归约，无需绕道共享 UB 内存。'
       }
     ],
     example: {
       title: 'A5 SIMT 执行域与蝶形 Shuffle 示例',
       lang: 'pto',
-      code: `pto.section.simt {
-  %peer = pto.vpto.shuffle_bfly %val, mask = 1 : f32
-  %sum1 = arith.addf %val, %peer : f32
-  %peer2 = pto.vpto.shuffle_bfly %sum1, mask = 2 : f32
-  %sum2 = arith.addf %sum1, %peer2 : f32
+      code: `pto.section.simt <<<32, 1, 1>>> {
+  %peer  = pto.shuffle_bfly %val, %c1 : f32
+  %sum1  = arith.addf %val, %peer : f32
+  %peer2 = pto.shuffle_bfly %sum1, %c2 : f32
+  %sum2  = arith.addf %sum1, %peer2 : f32
 }`,
       caption: 'Warp 内线程直接通过蝶形掩码 XOR 交换寄存器，零 UB 访存完成局部归约。'
     },
@@ -802,7 +805,7 @@ pto.ub.vexp %ub_out, %ub_dst {repeat = 4}`,
       { k: '流水线标识', v: 'PIPE_FIX（固定功能融合后处理管道）' },
       { k: '数据通路', v: 'L0C → GM/L2、L0C → L1；A5 新增 L0C → AIV UB 片上直通' },
       { k: '随路融合能力', v: 'FP32→FP16/BF16/INT8 转换、Per-Channel 量化（FP Buffer）、ReLU、NZ→ND' },
-      { k: '同步机制', v: '与 Cube (PIPE_M) 间使用 1-bit Unit Flag 硬件自动握手' }
+      { k: '同步机制', v: '与 Cube (PIPE_M) 间使用 2-bit Unit Flag 硬件控制域自动握手' }
     ],
     mechanics: [
       {
@@ -817,11 +820,11 @@ pto.ub.vexp %ub_out, %ub_dst {repeat = 4}`,
     example: {
       title: 'L0C 经 FixPipe 随路转换与写出',
       lang: 'pto',
-      code: `// Cube 写完 L0C 后置位 Unit Flag (SET)
-pto.tmatmul.acc ins(%l0a, %l0b, %l0c) outs(%l0c)
-// FixPipe 消费 Unit Flag，随路 FP32->FP16 + NZ->ND 写出并清零 (CLR)
+      code: `// Cube 写完 L0C 后置位 Unit Flag (acc 在首位)
+pto.tmatmul.acc ins(%l0c, %l0a, %l0b) outs(%l0c)
+// FixPipe 消费 Unit Flag，随路 FP32->FP16 + NZ->ND 写出
 pto.tstore ins(%l0c) outs(%gm_c)
-// VPTO 物理指令对应：pto.vpto.mte_l0c_gm`,
+// VPTO 物理指令对应：pto.mte_l0c_gm`,
       caption: 'FixPipe 把精度转换、激活与布局还原全部隐藏在 L0C 写回延迟中。'
     },
     pitfalls: [
@@ -836,19 +839,19 @@ pto.tstore ins(%l0c) outs(%gm_c)
     cat: 'compute',
     scope: 'Ascend Cube',
     aliases: ['FRACTAL_NZ', 'FRACTAL_ZZ', 'FRACTAL_ZN'],
-    desc: '按 16×16 硬件分形块组织的内存排布：NZ（L1 推荐格式，块间列主序、块内行主序）、ZZ（L0A 左矩阵格式）、ZN（L0B 右矩阵格式），匹配 Cube 取数带宽与 Bank 映射。',
-    href: 'ascend/#sec-a3',
-    linkLabel: '查看 L1/L0A/L0B 排布',
+    desc: '按 16×C0 硬件分形块组织的内存排布：NZ（L1、L0C 及 A5 L0A 格式，块间列主序、块内行主序）、ZZ（A2/A3 L0A 左矩阵及 MX ScaleL 格式）、ZN（L0B 右矩阵格式），匹配 Cube 取数带宽与 Bank 映射。',
+    href: 'ascend/fractal-nz/',
+    linkLabel: '查看分形布局专题',
     specs: [
-      { k: '基本分形粒度', v: 'FP16/BF16 为 16×16（512B/块）；FP8/INT8 为 16×32' },
-      { k: 'FRACTAL_NZ', v: 'L1 Buffer 推荐格式：大块间列主序（N）、块内行主序（Z）' },
-      { k: 'FRACTAL_ZZ', v: 'L0A 左矩阵输入格式：块间与块内均按行主序（Z）排布' },
+      { k: '基本分形粒度', v: '32B 规范块：f32 为 16×8、f16/bf16 为 16×16、fp8/i8 为 16×32（L0C 硬件原生 16×16）' },
+      { k: 'FRACTAL_NZ', v: 'L1 / L0C 与 A5 L0A 格式：大块间列主序（N）、块内行主序（Z）' },
+      { k: 'FRACTAL_ZZ', v: 'A2/A3 L0A 左矩阵与 MX ScaleL 格式：块间与块内均按行主序（Z）排布' },
       { k: 'FRACTAL_ZN', v: 'L0B 右矩阵输入格式：块间行主序（Z）、块内列主序（N）以适配转置乘' }
     ],
     mechanics: [
       {
         title: '硬件随路转换消除软件重排开销',
-        body: 'GM 中的张量通常是普通行优先 ND Layout。MTE2 搬入 L1 时硬件自动随路执行 ND→NZ；MTE1 搬入 L0A/L0B 时自动完成 NZ→ZZ / NZ→ZN；计算完毕后 FixPipe 写出时自动执行 NZ→ND，开发者无需手写重排循环。'
+        body: 'GM 中的张量通常是普通行优先 ND Layout。MTE2 搬入 L1 时硬件自动随路执行 ND→NZ；MTE1 搬入 L0A/L0B 时自动完成 NZ→ZZ(A2/A3)/NZ(A5) 与 NZ→ZN；计算完毕后 FixPipe 写出时自动执行 NZ→ND，开发者无需手写重排循环。'
       },
       {
         title: '为什么采用分形排布',
@@ -860,7 +863,7 @@ pto.tstore ins(%l0c) outs(%gm_c)
       lang: 'bash',
       code: `GM (ND Row-Major)
   ──[MTE2: ND→NZ]──▶ L1 Buffer (FRACTAL_NZ)
-  ──[MTE1: NZ→ZZ/ZN]──▶ L0A (ZZ) / L0B (ZN)
+  ──[MTE1: 随路转换]──▶ L0A (A2/A3: ZZ · A5: NZ) / L0B (ZN)
   ──[Cube PIPE_M]──▶ L0C (FRACTAL_NZ, FP32)
   ──[FixPipe: NZ→ND]──▶ GM (ND Row-Major)`,
       caption: '整条链路的布局转换均由搬运引擎在数据流动途中硬件完成。'
@@ -1094,7 +1097,7 @@ pto.tstore ins(%ub_y) outs(%gm_y)                 // PIPE_MTE3`,
     mechanics: [
       {
         title: '循环复用中最容易忽略的是 WAR',
-        body: '初学者常记得插入 RAW（先搬完再算），却容易忘记循环下一迭代的 WAR（必须等上一轮计算或写出读完该 UB/L0 槽位后，下一轮 MTE2/MTE1 才能覆盖写入）。'
+        body: '编写循环算子时，搬入后的 RAW 依赖直观易记，而跨迭代的 WAR（必须等上一轮计算或写出读完该 UB/L0 槽位后，下一轮 MTE2/MTE1 才能覆盖写入）最容易遗漏。'
       },
       {
         title: '消除假依赖的手段：双缓冲与 BufID',
@@ -1206,17 +1209,17 @@ pto.texp ins(%ub_x) outs(%ub_x)`,
   {
     slug: 'unit-flag',
     term: 'Unit Flag',
-    full: '1-Bit Hardware Handshake (PIPE_M ↔ PIPE_FIX)',
+    full: '2-Bit Hardware Control Field (PIPE_M ↔ PIPE_FIX)',
     cat: 'sync',
     scope: 'Ascend A3 / A5',
     aliases: ['Unit Flag'],
-    desc: 'Cube 与 FixPipe 之间专用的 1-bit 硬件状态机：Cube 累加完毕置位 SET 通知 FixPipe 读出，FixPipe 写完清零 CLR 放行下一块累加；单标记同时替代 RAW+WAR 两对 EventID，零事件槽占用。',
+    desc: 'Cube 与 FixPipe 之间专用的 2-bit 硬件控制域（位于 FixPipe Xt[33:32]）：Cube 累加完毕置位通知 FixPipe 读出，FixPipe 写完清零放行下一块累加；同时替代 RAW+WAR 两对 EventID，零事件槽占用。',
     href: 'ascend/#sec-sync',
     linkLabel: '切换 SIM A5 Unit Flag 模式',
     specs: [
       { k: '适用流水线对', v: '专用于 PIPE_M（Cube）↔ PIPE_FIX（FixPipe）之间的 L0C 接力' },
-      { k: '硬件开销', v: '1-bit 硬件内置标志位，0 个 EventID 槽位占用' },
-      { k: '状态机闭环', v: 'Cube 结束时置位 SET（RAW 通知）；FixPipe 读完清零 CLR（WAR 放行）' },
+      { k: '硬件开销', v: '2-bit 硬件控制域（X_t[33:32]），0 个 EventID 槽位占用' },
+      { k: '状态机闭环', v: 'Cube 结束时置位（RAW 通知）；FixPipe 读完清零（WAR 放行）' },
       { k: '适用代数', v: 'Ascend A3 与 A5 均支持，由 InsertSync 自动开启' }
     ],
     mechanics: [
@@ -1232,10 +1235,10 @@ pto.texp ins(%ub_x) outs(%ub_x)`,
     example: {
       title: 'Cube ↔ FixPipe 的 Unit Flag 握手示意',
       lang: 'pto',
-      code: `// K-loop 最后一拍：Cube 累加完成后硬件置位 Unit Flag (M->FIX SET)
-pto.tmatmul.acc ins(%l0a, %l0b, %l0c) outs(%l0c)   // unit_flag = SET
-// FixPipe 硬件自动等待 SET，读出写出完毕后清零 (FIX->M CLR)
-pto.tstore ins(%l0c) outs(%gm_c)                   // unit_flag = CLR`,
+      code: `// K-loop 最后一拍：Cube 累加完成后硬件置位 Unit Flag (acc 在首位)
+pto.tmatmul.acc ins(%l0c, %l0a, %l0b) outs(%l0c)   // unit_flag_ctrl = ENABLE_WAIT_SET
+// FixPipe 硬件自动等待并读出，写出完毕后清零放行下一轮
+pto.tstore ins(%l0c) outs(%gm_c)                   // Xt[33:32] 编码 unitFlagCtrl`,
       caption: '无需额外插入 set_flag/wait_flag，也不消耗稀缺的 8 个 EventID 槽位。'
     },
     pitfalls: [
@@ -1256,7 +1259,7 @@ pto.tstore ins(%l0c) outs(%gm_c)                   // unit_flag = CLR`,
     specs: [
       { k: '硬件代数', v: 'Ascend A5 专属硬件特性（A2/A3 为 0 槽位）' },
       { k: '令牌数量', v: '全核 32 个全局硬件缓冲区 ID 槽位（0 .. 31）' },
-      { k: '配对原语', v: 'pto.get_buf[<PIPE>, id]（申请所有权）与 pto.rls_buf[<PIPE>, id]（移交/归还）' },
+      { k: '配对原语', v: 'pto.get_buf[<PIPE>, <id>, <mode>]（申请所有权）与 pto.rls_buf[<PIPE>, <id>, <mode>]（移交/归还）' },
       { k: '核心收益', v: '天然闭环 RAW + WAR，消除跨迭代假依赖与繁琐的循环 Prime/Drain' }
     ],
     mechanics: [
@@ -1272,18 +1275,18 @@ pto.tstore ins(%l0c) outs(%gm_c)                   // unit_flag = CLR`,
     example: {
       title: 'A5 上用 BufID B0 串起 MTE2 → V → MTE3 无锁闭环',
       lang: 'pto',
-      code: `pto.get_buf[<PIPE_MTE2>, 0]
+      code: `pto.get_buf[<PIPE_MTE2>, <0>, <2>]
 pto.tload ins(%gm_x) outs(%ub_x)
-pto.rls_buf[<PIPE_MTE2>, 0]    // 移交 B0 给下一消费管道
+pto.rls_buf[<PIPE_MTE2>, <0>, <2>]  // 移交 B0 给下一消费管道
 
-pto.get_buf[<PIPE_V>, 0]
+pto.get_buf[<PIPE_V>, <0>, <2>]
 pto.texp ins(%ub_x) outs(%ub_y)
-pto.rls_buf[<PIPE_V>, 0]       // 移交 B0 给 MTE3
+pto.rls_buf[<PIPE_V>, <0>, <2>]     // 移交 B0 给 MTE3
 
-pto.get_buf[<PIPE_MTE3>, 0]
+pto.get_buf[<PIPE_MTE3>, <0>, <2>]
 pto.tstore ins(%ub_y) outs(%gm_y)
-pto.rls_buf[<PIPE_MTE3>, 0]    // 自动归还 B0，形成下轮 WAR 保护`,
-      caption: 'InsertSync 在 --pto-arch=a5 下会自动识别可升级为 BufID 的循环缓冲。'
+pto.rls_buf[<PIPE_MTE3>, <0>, <2>]  // 自动归还 B0，形成下轮 WAR 保护`,
+      caption: 'A5 下通过 --enable-bufid_sync 启用独立 BufID 同步 Pass（与 --enable-insert-sync 互斥）。'
     },
     pitfalls: [
       'A2/A3 硬件不存在 BufID，针对 A3 编译时切勿强制生成 get_buf / rls_buf。'
@@ -1338,8 +1341,8 @@ wait_flag_dev(0);`,
     full: 'Sub-Core Coordinator Semaphores · A5 核间信号量控制器',
     cat: 'sync',
     scope: 'Ascend A5',
-    aliases: ['Sub-Core Coordinator', 'wait_intra_core', 'set_intra_block', 'SC (32 Semaphores)', 'SC 信号量', 'SC 32'],
-    desc: 'A5 新增的 32 路细粒度核间信号量（0–15 归 AIV0、16–31 归 AIV1）。wait_intra_core 仅阻塞目标单条流水线（如 PIPE_V），允许 MTE2 等其他流水线继续并发预取。',
+    aliases: ['Sub-Core Coordinator', 'wait_intra_block', 'set_intra_block', 'SC (32 Semaphores)', 'SC 信号量', 'SC 32'],
+    desc: 'A5 新增的 32 路细粒度核间信号量（0–15 归 AIV0、16–31 归 AIV1）。wait_intra_block 仅阻塞目标单条流水线（如 PIPE_V），允许 MTE2 等其他流水线继续并发预取。',
     href: 'ascend/#sec-a5',
     linkLabel: '查看 A5 SC 单流阻塞动图',
     specs: [
@@ -1351,17 +1354,17 @@ wait_flag_dev(0);`,
     mechanics: [
       {
         title: '从“整核冻结”到“单流挂起”',
-        body: '当 AIC 还在计算 Q@K^T 时，AIV 仅让 PIPE_V 在 wait_intra_core(sem0) 上等待片上直通数据，而 Scalar SU 照常运行、MTE2 照常预取旁路偏置/掩码、MTE3 照常回写上一轮结果，极大压缩跨核同步气泡。'
+        body: '当 AIC 还在计算 Q@K^T 时，AIV 仅让 PIPE_V 在 wait_intra_block(PIPE_V, sem0) 上等待片上直通数据，而 Scalar SU 照常运行、MTE2 照常预取旁路偏置/掩码、MTE3 照常回写上一轮结果，极大压缩跨核同步气泡。'
       }
     ],
     example: {
       title: 'A5 上 TPipe 降级为 L2L + SC 信号量',
       lang: 'pto',
       code: `// AIC 侧：FixPipe L0C->UB 直通后释放 SC 信号量 sem0
-pto.tpush_to_aiv %c2v, %l0c_s   // 底层触发 set_intra_block(sem0)
+pto.tpush_to_aiv %l0c_s {id = 0, split = 0}   // 底层触发 set_intra_block(sem0)
 
 // AIV 侧：仅阻塞 PIPE_V 等待 sem0，MTE2 可继续并发预取！
-%ub_s = pto.tpop_from_aic %c2v  // 底层触发 wait_intra_core(PIPE_V, sem0)`,
+%ub_s = pto.tpop_from_aic {id = 0, split = 0} // 底层触发 wait_intra_block(PIPE_V, sem0)`,
       caption: 'SC 信号量把跨核等待的粒度从“整个 AI Core”细化到了“单条硬件执行管道”。'
     },
     pitfalls: [
@@ -1375,10 +1378,10 @@ pto.tpush_to_aiv %c2v, %l0c_s   // 底层触发 set_intra_block(sem0)
     full: 'Vector Store-to-Load Memory Barrier · 向量访存保序栅栏',
     cat: 'sync',
     scope: 'Ascend A5 / VPTO',
-    aliases: ['mem_bar', 'VST_VLD', 'VecScopeMemBar', 'vpto.membar'],
+    aliases: ['mem_bar', 'VST_VLD', 'VecScopeMemBar'],
     desc: 'A5 上在 vsts（VReg 写 UB）与后续 vlds（UB 读入 VReg）存在地址重叠时插入的轻量级访存保序指令，确保标量/向量访存一致性；VPTO 中由 VecScopeMemBar Pass 自动插入。',
-    href: 'vpto/#sec-sched',
-    linkLabel: '查看 VecScopeMemBar 详解',
+    href: 'vpto/',
+    linkLabel: 'VPTO 专题（待更新）',
     specs: [
       { k: '硬件代数', v: 'Ascend A5 VReg Load/Store 架构专属' },
       { k: '典型参数', v: 'VST_VLD（保证前序向量写 UB 对后续向量读 UB 可见）' },
@@ -1399,11 +1402,10 @@ pto.tpush_to_aiv %c2v, %l0c_s   // 底层触发 set_intra_block(sem0)
       title: 'pto.vecscope 边界自动插入 mem_bar',
       lang: 'pto',
       code: `pto.vecscope {
-  pto.vpto.membar {from = "mte2", to = "vec"}
   %v = pto.vlds %ptr_x : !pto.vreg<64xf32>
   %o = pto.vadd %v, %v : !pto.vreg<64xf32>
   pto.vsts %o, %ptr_y  : !pto.vreg<64xf32>
-  pto.mem_bar <VST_VLD>
+  pto.mem_bar "VST_VLD"
 }`,
       caption: '既保证 UB 内存一致性，又避免把不必要的全局屏障插进 vecscope 内部打断调度器交错。'
     },
@@ -1441,7 +1443,7 @@ pto.tpush_to_aiv %c2v, %l0c_s   // 底层触发 set_intra_block(sem0)
     example: {
       title: '使用 alloc_multi_tile 声明双缓冲槽',
       lang: 'pto',
-      code: `%mt_x = pto.alloc_multi_tile {depth = 2} : !pto.multi_tile_buf<vec, f16, 32x64>
+      code: `%mt_x = pto.alloc_multi_tile : !pto.multi_tile_buf<!pto.tile_buf<vec, 32x64xf16>, count=2>
 // 迭代 k 使用 slot = k % 2：MTE2 搬入 slot[k+1] 与 PIPE_V 计算 slot[k] 完全并发`,
       caption: '双缓冲是昇腾核内算子性能调优中投入产出比最高的通用优化手段。'
     },
@@ -1480,14 +1482,14 @@ pto.tpush_to_aiv %c2v, %l0c_s   // 底层触发 set_intra_block(sem0)
       title: 'TPipe 标准生产者-消费者四步闭环',
       lang: 'pto',
       code: `// 生产者 (AIC)
-%s_slot = pto.talloc_to_aiv %pipe_c2v
+pto.talloc_to_aiv {id = 0, split = 0}
 pto.tmatmul ins(%l0a, %l0b) outs(%l0c)
-pto.tpush_to_aiv %pipe_c2v, %l0c
+pto.tpush_to_aiv %l0c {id = 0, split = 0}
 
 // 消费者 (AIV)
-%ub_s = pto.tpop_from_aic %pipe_c2v : !pto.tile_buf<vec, f32, 32x64>
+%ub_s = pto.tpop_from_aic {id = 0, split = 0} : !pto.tile_buf<vec, 32x64xf32>
 // ... 在 UB/VReg 中计算 Softmax ...
-pto.tfree_from_aic %pipe_c2v`,
+pto.tfree_from_aic {id = 0, split = 0}`,
       caption: '四步原语必须严格成对调用：缺一次 tfree 会导致环形队列满载后永久死锁。'
     },
     pitfalls: [
@@ -1558,7 +1560,7 @@ pto-test-opt --pto-expand-tile-op --pto-vmi-layout-assignment --pto-vmi-to-vpto 
       title: '一条典型 MLIR Op 的构成解剖',
       lang: 'pto',
       code: `// 结果 SSA 值    方言.操作名       操作数            静态类型签名
-%res =           pto.vmi.addf     %a, %b          : !pto.vmi.vreg<64xf32>`,
+%res =           pto.vmi.vadd     %a, %b          : !pto.vmi.vreg<64xf32>`,
       caption: '每条 Op 自带强类型签名与 Verifier，编译期即可拦截非法的内存域或形状不匹配。'
     },
     pitfalls: [
@@ -1616,7 +1618,7 @@ pto.tadd ins(%ub_a, %ub_b) outs(%ub_dst)`,
     linkLabel: '进入 Ascend EmitC 指南',
     specs: [
       { k: '核心管线', v: 'PTO Tile IR → PlanMemory → InsertSync → EmitC → pto-isa C++ → BiSheng → .o' },
-      { k: '覆盖范围', v: '支持 118 个 Ascend Op（完整覆盖 Cube、Vector、TPipe 与多卡 Comm）' },
+      { k: '覆盖范围', v: '手册精选 118 个高频 Ascend Op（完整覆盖 Cube/Vector/TPipe/Comm；编译器支持 400+ Pattern）' },
       { k: '核心优势', v: '生成的 C++ 源码可读可调试、与成熟 pto-isa 模板生态完全兼容' },
       { k: '对比 VPTO', v: '无需等待 C++ 模板实例化耗时且需极深 VReg 融合时，可切换到 VPTO 或 Mixed Fatobj' }
     ],
@@ -1635,7 +1637,7 @@ pto.tadd ins(%ub_a, %ub_b) outs(%ub_dst)`,
       lang: 'bash',
       code: `# 编译到 Ascend A3 / A5 并输出可读 C++ 源码
 ptoas --pto-arch=a5 --pto-backend=emitc kernel.pto -o kernel.cpp`,
-      caption: 'EmitC 是昇腾算子最成熟稳定的生产路径，覆盖全量 118 个 Op。'
+      caption: 'EmitC 是昇腾算子成熟稳定的生产路径，本手册收录 118 个高频核心 Op（编译器支持 400+ Pattern）。'
     },
     pitfalls: [
       'C++ 模板深度展开在大型融合算子上会带来较长的后端编译时间；若遇到编译耗时瓶颈或 A5 寄存器调度需求，可评估 VPTO 路径。'
@@ -1651,7 +1653,7 @@ ptoas --pto-arch=a5 --pto-backend=emitc kernel.pto -o kernel.cpp`,
     aliases: ['VPTO'],
     desc: '跳过 C++ 源码层、经 ExpandTileOp → VMI → VMIPAT → VPTOScheduler 直接接入 LLVM 19（feature-vpto）输出设备端 .o 的原生后端，深度释放 A5 32-VReg 融合潜力。',
     href: 'vpto/',
-    linkLabel: '进入 Ascend VPTO 指南',
+    linkLabel: 'VPTO 专题（待更新）',
     specs: [
       { k: '核心管线 (A5)', v: 'Tile IR → ExpandTileOp → VMI → VMIPAT → VPTO → Scheduler/Remat → LLVM 19 → .o' },
       { k: 'A2/A3 兼容路径', v: '通过 VPTOUbOps（28 个 pto.ub.*）直接生成 A2/A3 UB-to-UB 原生机器码' },
@@ -1672,7 +1674,7 @@ ptoas --pto-arch=a5 --pto-backend=emitc kernel.pto -o kernel.cpp`,
       title: 'A5 VPTO 原生后端编译命令',
       lang: 'bash',
       code: `ptoas --pto-arch=a5 --pto-backend=vpto --emit-vpto-device-object \\
-      --vpto-scheduler=on --vpto-scheduler-remat=on kernel.pto -o kernel_a5.o`,
+      --vpto-scheduler=on --vpto-scheduler-remat=true kernel.pto -o kernel_a5.o`,
       caption: '直接输出可重定位设备目标文件 _mix_aiv.o / _mix_aic.o，跳过 C++ 编译环节。'
     },
     pitfalls: [
@@ -1688,8 +1690,8 @@ ptoas --pto-arch=a5 --pto-backend=emitc kernel.pto -o kernel.cpp`,
     scope: 'Ascend VPTO',
     aliases: ['VMI'],
     desc: 'VPTO 后端的逻辑向量表示层：允许在硬件无关的合法有限长度域上编写融合向量计算，延迟物理 256B VReg 切分与布局决策，交由 VMIPAT 统一求解。',
-    href: 'vpto/#sec-vmi',
-    linkLabel: '查看 VMI 布局映射动图',
+    href: 'vpto/',
+    linkLabel: 'VPTO 专题（待更新）',
     specs: [
       { k: '核心类型', v: '!pto.vmi.vreg<N×T, #pto.vmi.layout<...>> 与 !pto.vmi.mask<N>' },
       { k: '合法逻辑长度域', v: '1 / 2 / 4 / 8 / 64 / 128 / 256 等硬件友好长度' },
@@ -1708,7 +1710,7 @@ ptoas --pto-arch=a5 --pto-backend=emitc kernel.pto -o kernel.cpp`,
       code: `%vh = pto.vmi.load %ptr_h : !pto.vmi.vreg<128xf16>
 // extf 自然产出 deinterleaved=2 布局，后续 addf 直接沿用免重排！
 %vf = pto.vmi.extf %vh : !pto.vmi.vreg<128xf16> -> !pto.vmi.vreg<128xf32>
-%vo = pto.vmi.addf %vf, %vf : !pto.vmi.vreg<128xf32>
+%vo = pto.vmi.vadd %vf, %vf : !pto.vmi.vreg<128xf32>
 %vp = pto.vmi.ensure_layout %vo : !pto.vmi.vreg<128xf32, #pto.vmi.layout<contiguous>>`,
       caption: '前端和 ExpandTileOp 只需聚焦数学语义，布局优化全权交给 VMIPAT。'
     },
@@ -1725,8 +1727,8 @@ ptoas --pto-arch=a5 --pto-backend=emitc kernel.pto -o kernel.cpp`,
     scope: 'Ascend VPTO',
     aliases: ['VMIPAT'],
     desc: '对 VMI 计算图全局求解最优物理寄存器布局，以最小代价插入 ensure_layout 转换，并将逻辑向量精确切分为 256B 物理 !pto.vreg 与 !pto.mask 操作。',
-    href: 'vpto/#sec-vmi',
-    linkLabel: '查看 SIM V2 VMIPAT 求解',
+    href: 'vpto/',
+    linkLabel: 'VPTO 专题（待更新）',
     specs: [
       { k: '核心职责', v: '全局布局代价求解 + 最小化插入 ensure_layout + 256B 物理 VReg 切分' },
       { k: '对应 Pass', v: '--pto-vmi-layout-assignment 与 --pto-vmi-to-vpto' },
@@ -1762,19 +1764,19 @@ ptoas --pto-arch=a5 --pto-backend=emitc kernel.pto -o kernel.cpp`,
     cat: 'compiler',
     scope: 'Ascend EmitC',
     aliases: ['PlanMemory', 'TASSIGN'],
-    desc: '编译期分析所有 alloc_tile 的生命周期与活跃区间，利用 Largest-First-Fit 算法复用互不重叠的 UB/L1 空间，生成确定性的 TASSIGN 字节偏移。',
+    desc: '编译期分析所有 alloc_tile 的生命周期与活跃区间，通过代价驱动的 ReuseGroup 复用互不重叠的片上空间，将静态字节偏移写回 alloc_tile 的 addr 属性（EmitC 阶段降级为 TASSIGN）。',
     href: 'ascend/#sec-mem',
     linkLabel: '查看 SIM A4 内存复用动图',
     specs: [
-      { k: '规划对象', v: '全部片上内存域（UB / L1 / L0A / L0B / L0C / BT / FP / Scale）' },
-      { k: '核心算法', v: '活跃区间分析（Liveness）+ Largest-First-Fit 区间装箱复用' },
-      { k: '输出结果', v: '为每个 Tile 生成确定性的 32B/512B 对齐字节偏移（pto.tassign / TASSIGN）' },
+      { k: '规划对象', v: '全部片上内存域（UB / L1 / L0A / L0B / L0C / BT / FP / Scale；A5 UB 可分配上限 248 KB）' },
+      { k: '核心算法', v: '活跃区间分析（Liveness）+ 代价驱动的 ReuseGroup 区间复用' },
+      { k: '输出结果', v: '将确定性对齐字节偏移写回 alloc_tile 的 addr 属性，EmitC 输出 TASSIGN(tile, addr)' },
       { k: '运行期开销', v: '0 字节运行期堆管理开销（完全静态编译期确定）' }
     ],
     mechanics: [
       {
         title: '按生命周期错峰复用有限 SRAM',
-        body: '片上 UB 只有 192/256 KB，但一个复杂算子（如 LayerNorm + GeLU）可能声明十几个临时 Tile。PlanMemory 计算出每个 Tile 的首次写入与最后一次读取区间，把生命周期互不重叠的 Tile 放到同一段物理地址，显著压低峰值内存。'
+        body: '片上 UB 空间有限（A2/A3 192 KB，A5 物理 256 KB / PlanMemory 可分配上限 248 KB = 253,952 B），而复杂算子可能声明十几个临时 Tile。PlanMemory 计算出每个 Tile 的首次写入与最后一次读取区间，把生命周期互不重叠的 Tile 放到同一段物理地址，显著压低峰值内存。'
       },
       {
         title: '跟踪 subview 别名与 Multi-Tile 槽位',
@@ -1782,15 +1784,15 @@ ptoas --pto-arch=a5 --pto-backend=emitc kernel.pto -o kernel.cpp`,
       }
     ],
     example: {
-      title: 'PlanMemory 为三个 Tile 自动规划静态 UB 偏移',
+      title: 'PlanMemory 为 Tile 写回静态 addr 属性（EmitC 输出 TASSIGN）',
       lang: 'pto',
       code: `// PlanMemory 前：只声明逻辑 alloc_tile
-%t0 = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x64>  // 8 KB
-%t1 = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x64>  // 8 KB
-// PlanMemory 后：写入确定字节偏移（不重叠临时块复用 0x0000）
-pto.tassign %t0, 0x0000
-pto.tassign %t1, 0x2000`,
-      caption: '所有偏移严格满足目标硬件内存域的对齐约束（UB/L1 32B，L0A/L0B 512B）。'
+%t0 = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>  // 8 KB
+%t1 = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>  // 8 KB
+// PlanMemory 后：偏移写回 alloc_tile addr 属性（EmitC 降级为 TASSIGN）
+%t0_p = pto.alloc_tile addr = 0    : !pto.tile_buf<vec, 32x64xf32>
+%t1_p = pto.alloc_tile addr = 8192 : !pto.tile_buf<vec, 32x64xf32>`,
+      caption: '偏移严格满足硬件对齐约束（UB/L1 32B，L0A/L0B 512B，L0C 规划 4096B）。'
     },
     pitfalls: [
       '若不小心在循环末尾继续引用了一个原本只在前段使用的 Tile，会拉长它的 Liveness 区间，阻止 PlanMemory 复用其空间，进而造成 UB OOM。'
@@ -1804,12 +1806,12 @@ pto.tassign %t1, 0x2000`,
     cat: 'compiler',
     scope: 'Ascend EmitC',
     aliases: ['InsertSync'],
-    desc: '静态分析跨流水线 RAW/WAR 依赖与同流水线写后读冒险，自动插入最精简的 set_flag/wait_flag、pipe_barrier、Unit Flag 或 A5 BufID 同步指令。',
+    desc: '静态分析跨流水线 RAW/WAR 依赖与同流水线写后读冒险，自动插入最精简的 set_flag/wait_flag、pipe_barrier 与 Unit Flag（--enable-insert-sync，与 A5 独立 BufID Pass --enable-bufid_sync 及 --enable-unified-sync 互斥）。',
     href: 'ascend/#sec-sync',
-    linkLabel: '查看 InsertSync 四模式动图',
+    linkLabel: '查看同步机制动图',
     specs: [
       { k: '执行时机', v: '运行在 PlanMemory 之后（基于真实物理片上地址区间分析冒险）' },
-      { k: '支持四类同步', v: 'EventID (set/wait_flag)、pipe_barrier、Unit Flag (M↔FIX)、A5 BufID' },
+      { k: '同步 Pass 家族', v: '--enable-insert-sync（EventID / barrier / Unit Flag）、--enable-bufid_sync（A5 BufID）、--enable-unified-sync（互斥三选一）' },
       { k: '优化目标', v: '冗余消除（消除被传递依赖覆盖的多余同步）+ 最大化异步流水重叠' },
       { k: '循环处理', v: '自动插入跨迭代 WAR 保护以及循环前后的 Prime / Drain 边界配对' }
     ],
@@ -1842,10 +1844,10 @@ pto.tassign %t1, 0x2000`,
     scope: 'Ascend A5 / VPTO',
     aliases: ['pto.vecscope', 'strict_vecscope', 'vecscope'],
     desc: '界定一段完全在 32×256B VReg 内部执行的融合计算区域，明确进出 UB 的 vlds / vsts 边界，配合 VecScopeMemBar 与调度器最大化寄存器驻留。',
-    href: 'vpto/#sec-sched',
-    linkLabel: '查看 SIM V3 vecscope 调度',
+    href: 'vpto/',
+    linkLabel: 'VPTO 专题（待更新）',
     specs: [
-      { k: 'PTO IR 原语', v: 'pto.vecscope { ... } 与更严格的 pto.vpto.strict_vecscope' },
+      { k: 'PTO IR 原语', v: 'pto.vecscope { ... } 与更严格的 pto.strict_vecscope' },
       { k: '边界自动化', v: 'VecScopeMemBar 在出入口自动补齐 MTE2→V 与 V→MTE3 内存栅栏' },
       { k: '调度窗口', v: 'VPTOScheduler 以单个 vecscope 为 DAG 调度与压力监控窗口' },
       { k: '寄存器约束', v: '窗口内监控峰值活跃 VReg ≤ 32 与 Predicate Mask ≤ 7' }
@@ -1882,11 +1884,11 @@ pto.tassign %t1, 0x2000`,
     scope: 'Ascend VPTO / LLVM',
     aliases: ['Bounded Rematerialization', 'Rematerialization', 'Remat'],
     desc: '当活跃向量寄存器数逼近 32 VReg 上限时，不把低代价中间值溢出（Spill）到 UB，而是在使用点附近重新计算以节省片上访存带宽；若收益为负则自动回滚。',
-    href: 'vpto/#sec-sched',
-    linkLabel: '查看 VPTOScheduler & Remat',
+    href: 'vpto/',
+    linkLabel: 'VPTO 专题（待更新）',
     specs: [
       { k: '触发条件', v: 'vecscope 内活跃 256B VReg 峰值逼近/超过 32（或 Mask 超过 7）' },
-      { k: '编译开关', v: '--vpto-scheduler=on --vpto-scheduler-remat=on' },
+      { k: '编译开关', v: '--vpto-scheduler=on --vpto-scheduler-remat=true' },
       { k: '核心策略', v: '有界重算（Bounded）：优先重算廉价常量/掩码/简单算术，而非写回 UB 再读回' },
       { k: '安全回滚', v: '若重算后峰值压力未能下降或代价变差，自动完整回滚 IR 保证不劣化' }
     ],
@@ -1904,7 +1906,7 @@ pto.tassign %t1, 0x2000`,
       title: '开启 VPTOScheduler 与有界重算',
       lang: 'bash',
       code: `ptoas --pto-arch=a5 --pto-backend=vpto --emit-vpto-device-object \\
-      --vpto-scheduler=on --vpto-scheduler-remat=on softmax_a5.pto -o softmax_a5.o`,
+      --vpto-scheduler=on --vpto-scheduler-remat=true softmax_a5.pto -o softmax_a5.o`,
       caption: '在大型融合算子（如 RMSNorm+SwiGLU 或 Online Softmax）上常能将峰值 VReg 从 38~40 压回 ≤30，实现零 Spill。'
     },
     pitfalls: [
@@ -1920,8 +1922,8 @@ pto.tassign %t1, 0x2000`,
     scope: 'Ascend EmitC + VPTO',
     aliases: ['Mixed Fatobj', 'fatobj'],
     desc: '同一 .pto 模块内不同子函数可分别标注 emitc 与 vpto 后端（如 Cube/Comm 走 EmitC、融合 Vector 走 VPTO），最终通过 ld.lld -r 链接为单一设备目标文件。',
-    href: 'vpto/#sec-bridge',
-    linkLabel: '查看 Mixed Fatobj 管线',
+    href: 'vpto/',
+    linkLabel: 'VPTO 专题（待更新）',
     specs: [
       { k: '触发方式', v: '不强制传 --pto-backend，由子模块上的 pto.backend 属性自动分派' },
       { k: '链接打包', v: 'emitc.o + vpto.o 经 ObjectEmission 与 ld.lld -r 合并为单一 fatobj' },
@@ -1956,12 +1958,12 @@ ptoas --pto-arch=a5 mixed_kernel.pto -o mixed_fatobj.o`,
     full: 'Python Tile-Oriented DSL · Python 算子前端',
     cat: 'compiler',
     scope: 'Ascend 开发前端',
-    aliases: ['PTODSL', '@to_ir_module'],
-    desc: '基于 Python 装饰器（@to_ir_module）的声明式算子编程接口，可直接生成规范的 .pto Tile IR 模块，大幅降低手写 MLIR 文本的门槛。',
+    aliases: ['PTODSL', '@pto.jit'],
+    desc: '基于 Python 装饰器（@pto.jit）的声明式算子编程接口，可直接生成规范的 .pto Tile IR 模块，大幅降低手写 MLIR 文本的门槛。',
     href: 'ascend/#sec-lab',
     linkLabel: '查看 PTODSL 示例与 CLI',
     specs: [
-      { k: '宿主语言', v: 'Python（通过装饰器与类型注解描述 Tile 形状、内存域与循环）' },
+      { k: '宿主语言', v: 'Python（通过 @pto.jit 与类型注解描述 Tile 形状、内存域与循环）' },
       { k: '产出产物', v: '标准可验证的 .pto MLIR 模块，下游无缝对接 EmitC 与 VPTO 双后端' },
       { k: '核心优势', v: '支持 Python 元编程自动生成不同 Tiling / Dtype 变体，免去手拼冗长 MLIR 语法' },
       { k: '典型工作流', v: 'PTODSL (.py) → 导出 .pto → ptoas 编译（EmitC 或 VPTO）→ 设备 .o' }
@@ -1973,16 +1975,21 @@ ptoas --pto-arch=a5 mixed_kernel.pto -o mixed_fatobj.o`,
       }
     ],
     example: {
-      title: '使用 PTODSL 描述向量加法核（概念示例）',
+      title: '使用 PTODSL @pto.jit 描述向量加法核',
       lang: 'python',
-      code: `@to_ir_module
-def vec_add_kernel(gm_a: Ptr[f32], gm_b: Ptr[f32], gm_c: Ptr[f32]):
-    ub_a = alloc_tile(loc="vec", shape=(32, 64), dtype=f32)
-    ub_b = alloc_tile(loc="vec", shape=(32, 64), dtype=f32)
-    ub_c = alloc_tile(loc="vec", shape=(32, 64), dtype=f32)
-    tload(gm_a, ub_a); tload(gm_b, ub_b)
-    tadd(ub_a, ub_b, ub_c)
-    tstore(ub_c, gm_c)`,
+      code: `from ptodsl import pto, tile
+
+@pto.jit
+def vec_add(gm_a: pto.PtrType[pto.f32], gm_b: pto.PtrType[pto.f32], gm_c: pto.PtrType[pto.f32]):
+    tv_a = pto.as_tensor(pto.TensorType([32, 64], pto.f32), ptr=gm_a, shape=[32, 64], strides=[64, 1])
+    tv_b = pto.as_tensor(pto.TensorType([32, 64], pto.f32), ptr=gm_b, shape=[32, 64], strides=[64, 1])
+    tv_c = pto.as_tensor(pto.TensorType([32, 64], pto.f32), ptr=gm_c, shape=[32, 64], strides=[64, 1])
+    ub_a = tile.alloc(pto.TileType.vec([32, 64], pto.f32))
+    ub_b = tile.alloc(pto.TileType.vec([32, 64], pto.f32))
+    ub_c = tile.alloc(pto.TileType.vec([32, 64], pto.f32))
+    tile.load(tv_a[0:32, 0:64], ub_a); tile.load(tv_b[0:32, 0:64], ub_b)
+    tile.add(ub_a, ub_b, ub_c)
+    tile.store(ub_c, tv_c[0:32, 0:64])`,
       caption: 'PTODSL 既保留了对 Tile 内存域和硬件语义的精确控制，又大幅提升开发与搜索效率。'
     },
     pitfalls: [
@@ -2018,9 +2025,9 @@ def vec_add_kernel(gm_a: Ptr[f32], gm_b: Ptr[f32], gm_c: Ptr[f32]):
       title: '典型混合精度转换与高精度累加',
       lang: 'pto',
       code: `// 输入 BF16 经 Cube 在 L0C 以 FP32 累加
-%l0a = pto.alloc_tile : !pto.tile_buf<left, bf16, 64x64>
-%l0b = pto.alloc_tile : !pto.tile_buf<right, bf16, 64x64>
-%l0c = pto.alloc_tile : !pto.tile_buf<acc, f32, 64x64>
+%l0a = pto.alloc_tile : !pto.tile_buf<left, 64x64xbf16>
+%l0b = pto.alloc_tile : !pto.tile_buf<right, 64x64xbf16>
+%l0c = pto.alloc_tile : !pto.tile_buf<acc, 64x64xf32>
 pto.tmatmul ins(%l0a, %l0b) outs(%l0c)`,
       caption: '在 VPTO 上 f32→bf16 窄化（vmi.truncf）会自然产生 lane_stride=2，由 VMIPAT 自动用 vpack 压紧。'
     },
@@ -2054,8 +2061,8 @@ pto.tmatmul ins(%l0a, %l0b) outs(%l0c)`,
     example: {
       title: 'A5 上声明 FP8 E4M3FN 左/右输入 Tile',
       lang: 'pto',
-      code: `%l0a = pto.alloc_tile : !pto.tile_buf<left, f8E4M3FN, 64x128>
-%l0b = pto.alloc_tile : !pto.tile_buf<right, f8E4M3FN, 128x64>`,
+      code: `%l0a = pto.alloc_tile : !pto.tile_buf<left, 64x128xf8E4M3FN>
+%l0b = pto.alloc_tile : !pto.tile_buf<right, 128x64xf8E4M3FN>`,
       caption: 'Ascend A5 原生支持 FP8 计算，A2/A3 不支持原生 FP8 Cube 乘加。'
     },
     pitfalls: [
@@ -2071,8 +2078,8 @@ pto.tmatmul ins(%l0a, %l0b) outs(%l0c)`,
     scope: 'Ascend A5 / OCP MX',
     aliases: ['E2M1', 'FP4'],
     desc: '仅 1 位符号、2 位指数、1 位尾数，单字节可打包 2 个元素；单独使用动态范围极窄，通常必须搭配每 32 元素共享的 E8M0 缩放因子构成 MXFP4。',
-    href: 'ascend/#sec-a5-comm',
-    linkLabel: '查看 FP4 位宽交互解析',
+    href: 'ascend/a5/mx-quant/',
+    linkLabel: '查看 A5 MX 微缩放专题',
     specs: [
       { k: '位域结构', v: '1 符号 + 2 指数 + 1 尾数（共 16 个可表示离散值：±0, 0.5, 1, 1.5, 2, 3, 4, 6）' },
       { k: '存储密度', v: '0.5 字节/元素（1 字节打包 2 个 FP4），较 FP16 压缩 4 倍' },
@@ -2088,8 +2095,9 @@ pto.tmatmul ins(%l0a, %l0b) outs(%l0c)`,
     example: {
       title: 'A5 上用 tquant.mx 生成 FP4 数据 + E8M0 块指数',
       lang: 'pto',
-      code: `// 一次向量块量化同时产出 MXFP4 压缩数据 Tile 与共享 E8M0 Scale Tile
-pto.tquant.mx ins(%ub_bf16) outs(%ub_fp4, %ub_e8m0)`,
+      code: `// 一次向量块量化同时产出打包 FP4 (!pto.f4E2M1x2, Cols%64==0) 与共享 E8M0/max/scaling
+pto.tquant.mx ins(%ub_bf16) outs(%ub_fp4, %ub_exp, %ub_max, %ub_scaling)
+  {group_axis = #pto<mx_group_axis axis1>, quant_type = #pto<mx_quant_type mxfp4_e2m1>}`,
       caption: '2 个 FP4 元素紧密打包在 1 字节中，配合 E8M0 块指数后动态范围可扩展至 FP32 级别。'
     },
     pitfalls: [
@@ -2105,8 +2113,8 @@ pto.tquant.mx ins(%ub_bf16) outs(%ub_fp4, %ub_e8m0)`,
     scope: 'Ascend A5 / OCP 标准',
     aliases: ['MXFP8 / MXFP4', 'MXFP8', 'MXFP4', 'OCP MX', 'Microscaling'],
     desc: '由 Open Compute Project 制定的分组量化标准：每 32 个 FP8/FP4 元素共享 1 个 8-bit 共享指数缩放因子（E8M0），在保持接近 BF16 精度的同时将显存带宽与矩阵算力翻倍。',
-    href: 'ascend/#sec-a5',
-    linkLabel: '查看 A5 TMatmul.mx 动图',
+    href: 'ascend/a5/mx-quant/',
+    linkLabel: '查看 A5 MX 微缩放专题',
     specs: [
       { k: '标准来源', v: 'OCP Microscaling (MX) Formats Specification v1.0' },
       { k: '固定分组大小', v: 'k = 32 个连续元素共享 1 个 8-bit E8M0FNU 缩放因子' },
@@ -2126,10 +2134,11 @@ pto.tquant.mx ins(%ub_bf16) outs(%ub_fp4, %ub_e8m0)`,
     example: {
       title: 'A5 MXFP8 端到端量化与矩阵乘衔接',
       lang: 'pto',
-      code: `// Step 1 (AIV): BF16/FP32 块量化 -> FP8 数据 + 每 32 元素 1B E8M0
-pto.tquant.mx ins(%ub_x) outs(%ub_q, %ub_s)
+      code: `// Step 1 (AIV): BF16/FP32 块量化 -> 4 输出 (dst, exp, max, scaling)
+pto.tquant.mx ins(%ub_x) outs(%ub_q, %ub_exp, %ub_max, %ub_scaling)
+  {group_axis = #pto<mx_group_axis axis1>, quant_type = #pto<mx_quant_type mxfp8_e4m3>}
 
-// Step 2 (AIC): L0A/L0B 与 ScaleL/ScaleR 同步送入 Cube MX 累加到 FP32 L0C
+// Step 2 (AIC): L0A/L0B 与 loc=scaling (!pto.f8E8M0) 同步送入 Cube MX 累加到 FP32 L0C
 pto.tmatmul.mx ins(%l0a, %scale_l, %l0b, %scale_r) outs(%l0c)`,
       caption: '硬件在点积累加过程中直接将左右共享指数相加，零反量化带宽开销。'
     },
@@ -2144,10 +2153,10 @@ pto.tmatmul.mx ins(%l0a, %scale_l, %l0b, %scale_r) outs(%l0c)`,
     full: '8-bit Exponent-Only Unsigned Scale · 纯指数缩放因子',
     cat: 'dtype',
     scope: 'OCP MX / Ascend A5',
-    aliases: ['E8M0FNU', 'f8E8M0FNU', 'E8M0'],
-    desc: '无符号、无尾数的 8-bit 纯指数格式（代表 2^(e-127)），硬件在 Cube MX 乘加过程中仅需整数指数相加即可实时完成反缩放，几乎零额外面积与延迟开销。',
-    href: 'ascend/#sec-a5-comm',
-    linkLabel: '查看 tquant.mx / tmatmul.mx',
+    aliases: ['E8M0FNU', '!pto.f8E8M0', 'E8M0'],
+    desc: '无符号、无尾数的 8-bit 纯指数格式（PTOAS IR 类型为 !pto.f8E8M0，代表 2^(e-127)），硬件在 Cube MX 乘加过程中仅需整数指数相加即可实时完成反缩放，几乎零额外面积与延迟开销。',
+    href: 'ascend/a5/mx-quant/',
+    linkLabel: '查看 A5 MX 微缩放专题',
     specs: [
       { k: '位域组成', v: '0 符号位 + 8 指数位 + 0 尾数位（FNU = Finite, No negative, Unsigned）' },
       { k: '数值含义', v: '存储字节 e ∈ [0..254] 表示 2^(e - 127)；0xFF 保留为 NaN' },
@@ -2202,11 +2211,12 @@ pto.tmatmul.mx ins(%l0a, %scale_l, %l0b, %scale_r) outs(%l0c)`,
     example: {
       title: '尾块归约前用 tfillpad 填充安全值',
       lang: 'pto',
-      code: `// 假设物理宽度 16 个 f32 (64B)，当前尾块有效宽度仅 10 个 f32
-pto.tload ins(%gm_tail) outs(%ub_x)
-// Softmax 求 rowmax 前将无效尾区填 -inf，防止旧垃圾值拉高最大值
-pto.tfillpad ins(%ub_x) outs(%ub_x) {pad_value = -inf}
-pto.trowmax  ins(%ub_x) outs(%rmax)`,
+      code: `// 物理宽度 16 个 f32 (64B)，当前尾块有效宽度 10 个 f32
+// 填充值由目标 tile_buf 的 pad=min/zero/max 枚举配置（非 tfillpad 属性）
+%ub_pad = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=16, v_row=32, v_col=10, pad=min>
+pto.tload    ins(%gm_tail) outs(%ub_x)
+pto.tfillpad ins(%ub_x) outs(%ub_pad)   // 将无效尾区 [10..15] 填为 -inf (min)
+pto.trowmax  ins(%ub_pad, %tmp) outs(%rmax)`,
       caption: '用 tfillpad 搭配动态 Valid Shape，一套 Kernel 即可统一处理对齐主块与任意长度尾块。'
     },
     pitfalls: [

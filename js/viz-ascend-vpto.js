@@ -2418,11 +2418,11 @@ function vizAvVptoVecScope(ctx, t, op) {
   rrect(ctx, 214, 34, 330, 158, 12, stage === 1 ? th.violetFill : th.panel, th.violet, stage === 1 ? 2 : 1.5);
   txt(ctx, `${prm.mode || 'pto.vecscope'} { ... }`, 379, 56, th.violetText, 11.5, 'center', '800', true);
   rrect(ctx, 232, 74, 294, 26, 6, mbOn ? th.roseFill : th.amberFill, mbOn ? th.rose : th.amber, 1.3);
-  txt(ctx, mbOn ? 'entry: vpto.membar (MTE2 → V) ✓' : '⚠ 无入口 membar：可能读到未写完 UB', 379, 87, mbOn ? th.roseText : th.amberText, 9.6, 'center', '700', true);
+  txt(ctx, mbOn ? 'entry: pto.mem_bar (MTE2 → V) ✓' : '⚠ 无入口 mem_bar：可能读到未写完 UB', 379, 87, mbOn ? th.roseText : th.amberText, 9.6, 'center', '700', true);
   rrect(ctx, 232, 108, 294, 38, 6, th.panel, th.violet, 1.3);
   txt(ctx, 'VReg 计算域：vlds → vadd/vcvt → vsts', 379, 127, th.ink, 10, 'center', '700', true);
   rrect(ctx, 232, 154, 294, 26, 6, mbOn ? th.roseFill : th.amberFill, mbOn ? th.rose : th.amber, 1.3);
-  txt(ctx, mbOn ? 'exit: vpto.membar (V → MTE3) ✓' : '⚠ 无出口 membar：MTE3 可能提前写出旧值', 379, 167, mbOn ? th.roseText : th.amberText, 9.6, 'center', '700', true);
+  txt(ctx, mbOn ? 'exit: pto.mem_bar (V → MTE3) ✓' : '⚠ 无出口 mem_bar：MTE3 可能提前写出旧值', 379, 167, mbOn ? th.roseText : th.amberText, 9.6, 'center', '700', true);
 
   rrect(ctx, 570, 40, 162, 146, 10, stage === 2 ? th.greenFill : th.panel, th.green, stage === 2 ? 2 : 1.3);
   txt(ctx, 'MTE3 写回 GM', 651, 96, th.greenText, 11.5, 'center', '700');
@@ -2438,7 +2438,7 @@ function vizAvVptoBridge(ctx, t, op) {
   const prm = getAvVizP(op);
   const p = (t % 3.4) / 3.4;
   const enabled = ['pipe', 'print', 'cube'].filter(k => prm[k] === 'ON');
-  avHeader(ctx, 'pto.vpto.bridge.call', `--vpto-bridge-policy=${enabled.length ? enabled.join(',') : 'none'}`, th.amberText);
+  avHeader(ctx, 'pto.bridge.call', `--vpto-bridge-policy=${enabled.length ? enabled.join(',') : 'none'}`, th.amberText);
 
   drawMemBox(ctx, 28, 42, 224, 144, 'VPTO 原生 LLVM 路径', 'Vector / VMI 走原生代码生成', th.violet, th.panel);
   txt(ctx, 'vecscope { ... }', 140, 106, th.violetText, 11, 'center', '700', true);
@@ -2475,7 +2475,7 @@ function vizAvVregLdSt(ctx, t, op) {
   const col = isSt ? th.green : th.violet;
   const fill = isSt ? th.greenFill : th.violetFill;
   const instr = isSt ? (nReg === 2 ? 'vstsx2' : 'vsts') : (nReg === 2 ? 'vldsx2' : 'vlds');
-  avHeader(ctx, `pto.vpto.${instr}`, `UB@${hex(base)} ${isSt ? '←' : '→'} V${vIdx}${nReg === 2 ? '+V' + (vIdx + 1) : ''} (${nReg * 256}B)`, col);
+  avHeader(ctx, `pto.${instr}`, `UB@${hex(base)} ${isSt ? '←' : '→'} V${vIdx}${nReg === 2 ? '+V' + (vIdx + 1) : ''} (${nReg * 256}B)`, col);
 
   drawMemBox(ctx, 28, 40, 260, 146, `UB 片上内存 (base=${hex(base)})`, nReg === 2 ? '512B 连续跨两个 256B 段' : '256B 连续对齐块', th.blue, th.panel);
   for (let i = 0; i < nReg; i++) {
@@ -2506,7 +2506,7 @@ function vizAvFixPipe(ctx, t, op) {
   const cvt = prm.cvt || 'f32→f16';
   const reluOn = prm.relu !== 'OFF';
   const nzOn = prm.nz2nd !== 'OFF';
-  avHeader(ctx, 'pto.vpto.mte_l0c_gm', `FixPipe 随路融合 · ${cvt} · ReLU=${prm.relu} · NZ→ND=${prm.nz2nd}`, th.greenText);
+  avHeader(ctx, 'pto.mte_l0c_gm', `FixPipe 随路融合 · ${cvt} · ReLU=${prm.relu} · NZ→ND=${prm.nz2nd}`, th.greenText);
 
   drawMemBox(ctx, 24, 44, 152, 138, 'L0C Acc', 'FP32 累加结果', th.violet, th.panel);
   txt(ctx, '32×32×f32', 100, 122, th.violetText, 11, 'center', '700', true);
@@ -2576,7 +2576,7 @@ function vizAvSimtShuffle(ctx, t, op) {
   const p = (t % 3.6) / 3.6;
   const xorMask = prm.mask === 'auto' ? (p < 0.5 ? 1 : 2) : (parseInt(prm.mask, 10) || 1);
   const vals = parseNumList(prm.vals, [1, 2, 3, 4], 4);
-  avHeader(ctx, 'pto.vpto.shuffle_bfly', `A5 SIMT Warp 蝶形交换 (partner = lane ^ ${xorMask})`, th.tealText);
+  avHeader(ctx, 'pto.shuffle_bfly', `A5 SIMT Warp 蝶形交换 (partner = lane ^ ${xorMask})`, th.tealText);
 
   for (let i = 0; i < 4; i++) {
     const x = 96 + i * 150;

@@ -945,30 +945,66 @@ function initPageChrome(cfg) {
   backdrop?.addEventListener('click', closeDrawer);
   document.querySelectorAll('.nav-link').forEach(l => l.addEventListener('click', closeDrawer));
 
-  // Scroll progress + active TOC
+  // Scroll progress + single-active Markdown TOC highlight
   const bar = document.getElementById('topProgressBar');
-  const chapters = Array.from(document.querySelectorAll('section.chapter[id]'));
-  const navLinks = Array.from(document.querySelectorAll('.nav-link[href^="#"]'));
+  const tocLinks = Array.from(document.querySelectorAll('.nav-toc .nav-link[href^="#"], .nav-sublist .nav-link[href^="#"]'));
+  const navLinks = tocLinks.length ? tocLinks : Array.from(document.querySelectorAll('.nav-link[href^="#"]'));
+  const tocTargets = navLinks
+    .map(a => {
+      const id = (a.getAttribute('href') || '').slice(1);
+      const el = id ? document.getElementById(id) : null;
+      return el ? { a, id, el } : null;
+    })
+    .filter(Boolean);
+
+  let clickLockUntil = 0;
+  const setSingleActive = targetId => {
+    let matched = false;
+    navLinks.forEach(a => {
+      const hit = !matched && a.getAttribute('href') === '#' + targetId;
+      if (hit) matched = true;
+      a.classList.toggle('active', hit);
+    });
+  };
+
+  navLinks.forEach(a => {
+    a.addEventListener('click', () => {
+      const id = (a.getAttribute('href') || '').slice(1);
+      if (id) {
+        setSingleActive(id);
+        clickLockUntil = Date.now() + 1200;
+      }
+    });
+  });
+
+  const releaseClickLock = () => { clickLockUntil = 0; };
+  window.addEventListener('wheel', releaseClickLock, { passive: true });
+  window.addEventListener('touchstart', releaseClickLock, { passive: true });
+
   const onScroll = () => {
     const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
     if (bar) bar.style.width = Math.min(100, (window.scrollY / maxScroll) * 100) + '%';
-    let cur = chapters[0] ? chapters[0].id : '';
-    const off = window.scrollY + 130;
-    for (const sec of chapters) if (sec.offsetTop <= off) cur = sec.id;
-    let subCur = '';
-    if (cur === 'sec-hw') {
-      const a3El = document.getElementById('sec-a3');
-      const a5El = document.getElementById('sec-a5');
-      if (a5El && a5El.getBoundingClientRect().top <= 140) subCur = 'sec-a5';
-      else if (a3El && a3El.getBoundingClientRect().top <= 140) subCur = 'sec-a3';
+    if (!tocTargets.length || Date.now() < clickLockUntil) return;
+
+    let curId = tocTargets[0].id;
+    for (const item of tocTargets) {
+      if (item.el.getBoundingClientRect().top <= 140) curId = item.id;
     }
-    navLinks.forEach(a => {
-      const href = a.getAttribute('href');
-      a.classList.toggle('active', href === '#' + cur || (Boolean(subCur) && href === '#' + subCur));
-    });
+    if (window.scrollY > 40 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 16) {
+      curId = tocTargets[tocTargets.length - 1].id;
+    }
+    setSingleActive(curId);
   };
   window.addEventListener('scroll', onScroll, { passive: true });
-  window.addEventListener('hashchange', onScroll);
+  window.addEventListener('hashchange', () => {
+    const h = (window.location.hash || '').slice(1);
+    if (h && tocTargets.some(t => t.id === h)) {
+      setSingleActive(h);
+      clickLockUntil = Date.now() + 1200;
+    } else {
+      onScroll();
+    }
+  });
   onScroll();
 
   // Static code blocks

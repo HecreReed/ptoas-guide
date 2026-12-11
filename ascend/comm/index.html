@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../../styles.css?v=20261211d" />
+  <link rel="stylesheet" href="../../styles.css?v=20261212a" />
 </head>
 <body data-root="../../">
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -45,7 +45,7 @@
       </button>
 
       <div class="nav-tree-wrap">
-        <div class="nav-section-lbl">总览</div>
+        <div class="nav-section-lbl">目录</div>
 
         <details class="nav-tree" open>
           <summary>
@@ -53,44 +53,21 @@
             <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
           </summary>
           <div class="nav-tree-body">
-            <!-- A3 / A5 共有特性与通用后端 -->
             <ul class="nav-list">
-              <li><a class="nav-link" href="../"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend EmitC（A3 / A5）</span></a></li>
-              <li><a class="nav-link" href="../../vpto/"><span class="nav-num" style="color:var(--violet);">→</span><span>Ascend VPTO（A3 / A5）</span></a></li>
-              <li><a class="nav-link" href="../fractal-nz/"><span class="nav-num" style="color:var(--teal);">→</span><span>分形布局（NZ / ZZ）精解</span></a></li>
-              <li><a class="nav-link is-current-page" href="./"><span class="nav-num">●</span><span>多卡通信与卸载引擎精解</span></a></li>
+              <li><a class="nav-link" href="../../ascend/"><span class="nav-num">·</span><span>Ascend EmitC（A3 / A5）</span></a></li>
+              <li><a class="nav-link" href="../../ascend/fractal-nz/"><span class="nav-num">·</span><span>分形布局（NZ / ZZ）精解</span></a></li>
+              <li><a class="nav-link is-current-page has-toc" href="./" aria-current="page"><span class="nav-num">●</span><span>多卡通信与卸载引擎精解</span></a>
+                <ul class="nav-toc">
+                  <li><a class="nav-link active" href="#sec-models"><span class="nav-num">01</span><span>三大通信模型与句柄解剖</span></a></li>
+                  <li><a class="nav-link" href="#sec-sdma"><span class="nav-num">02</span><span>SDMA 异步搬运与跨卡寻址</span></a></li>
+                  <li><a class="nav-link" href="#sec-urma"><span class="nav-num">03</span><span>A5 URMA 灵衢高速直驱</span></a></li>
+                  <li><a class="nav-link" href="#sec-ccu"><span class="nav-num">04</span><span>A5 CCU 协处理器与 MS 融合</span></a></li>
+                  <li><a class="nav-link" href="#sec-compare"><span class="nav-num">05</span><span>五路径对比与 NVIDIA 对标</span></a></li>
+                </ul>
+              </li>
+              <li><a class="nav-link" href="../../ascend/a5/mx-quant/"><span class="nav-num">·</span><span>MX 微缩放分组量化</span><span class="nav-tag tag-a5">A5</span></a></li>
+              <li><a class="nav-link" href="../../vpto/"><span class="nav-num">·</span><span>Ascend VPTO</span><span class="nav-tag tag-wip">待更新</span></a></li>
             </ul>
-            <ul class="nav-sublist">
-              <li><a class="nav-link active" href="#sec-models"><span class="nav-num">01</span><span>三大通信模型与句柄解剖</span></a></li>
-              <li><a class="nav-link" href="#sec-sdma"><span class="nav-num">02</span><span>SDMA 异步搬运与跨卡寻址</span></a></li>
-              <li><a class="nav-link" href="#sec-urma"><span class="nav-num">03</span><span>A5 URMA 灵衢高速直驱</span></a></li>
-              <li><a class="nav-link" href="#sec-ccu"><span class="nav-num">04</span><span>A5 CCU 协处理器与 MS 融合</span></a></li>
-              <li><a class="nav-link" href="#sec-compare"><span class="nav-num">05</span><span>五路径对比与 NVIDIA 对标</span></a></li>
-            </ul>
-
-            <!-- Ascend A3 子目录 -->
-            <details class="nav-subtree">
-              <summary>
-                <span>Ascend A3</span>
-                <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
-              </summary>
-              <ul class="nav-list">
-                <li><a class="nav-link" href="../#sec-a3"><span class="nav-num" style="color:var(--amber);">→</span><span>A2 / A3 硬件架构与同步</span></a></li>
-              </ul>
-            </details>
-
-            <!-- Ascend A5 子目录 -->
-            <details class="nav-subtree" open>
-              <summary>
-                <span>Ascend A5</span>
-                <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
-              </summary>
-              <ul class="nav-list">
-                <li><a class="nav-link" href="../#sec-a5"><span class="nav-num" style="color:var(--violet);">→</span><span>A5 硬件架构与 VReg / BufID</span></a></li>
-                <li><a class="nav-link" href="../a5/mx-quant/"><span class="nav-num" style="color:var(--teal);">→</span><span>MX 微缩放分组量化精解</span></a></li>
-                <li><a class="nav-link" href="#sec-urma"><span class="nav-num" style="color:var(--emerald);">→</span><span>URMA 与 CCU 通信卸载</span></a></li>
-              </ul>
-            </details>
           </div>
         </details>
 
@@ -114,7 +91,7 @@
           </summary>
           <div class="nav-tree-body">
             <ul class="nav-list">
-              <li><a class="nav-link" href="../../agentic-chip-design/"><span class="nav-num" style="color:var(--emerald);">→</span><span>Agentic Chip Design</span></a></li>
+              <li><a class="nav-link" href="../../agentic-chip-design/"><span class="nav-num">·</span><span>Agentic Chip Design</span><span class="nav-tag tag-wip">待更新</span></a></li>
             </ul>
           </div>
         </details>
@@ -163,7 +140,7 @@
           <div class="hero-eyebrow"><span class="dot"></span><span>ASCEND A3 / A5 · MULTI-CARD COMMUNICATION · SDMA · URMA · RDMA · CCU</span></div>
           <h1>昇腾多卡通信与硬件卸载引擎精解</h1>
           <p class="lead">
-            系统拆解昇腾 NPU 从 <strong>AIV 同步中转</strong>、<strong>外置 DMA 异步搬运（SDMA / URMA / RDMA）</strong> 到 <strong>A5 片上通信协处理器（CCU）</strong> 的五条通信路径：通过 <strong>4 组实时交互动图</strong>讲透共享虚拟地址 SMMU 跨卡寻址、A3/A5 SDMA 读写行为差异、A5 灵衢 UB 总线 Jetty/Token 机制、CCU 微码与片上 MS 缓存多阶段融合，以及与 NVIDIA 通信生态的架构对标。
+            系统拆解昇腾 NPU 从 <strong>AIV 同步中转</strong>、<strong>外置 DMA 异步搬运（SDMA / URMA / RDMA）</strong> 到 <strong>A5 片上通信协处理器（CCU）</strong> 的五条路径：通过 <strong>5 组实时交互动图</strong>梳理 SMMU 共享 VA 寻址、A3/A5 SDMA 方向差异与 SIMT 同步边界、A5 灵衢 URMA Jetty/Token、CCU 微码与片上 MS 融合，以及与 NVIDIA 通信生态的对标。
           </p>
           <div class="hero-actions">
             <a class="cta-primary" href="#sec-models">从 01 · 三大通信模型开始 →</a>
@@ -434,12 +411,13 @@
         </div>
 
         <div class="callout info">
-          <div class="callout-title">四条同步原语的分工与 <code>syncId</code> 复用规则（新手必看）</div>
+          <div class="callout-title">四条同步原语分工、<code>syncId</code> 复用与 1D 连续性契约</div>
           <p style="margin:0;">
-            • <strong><code>set_flag / wait_flag(PIPE_V, PIPE_S, syncId)</code></strong>：仅在 A5 SIMT 路径触发（<code>iter_num &ge; 64</code>）。因为 <code>cce::async_invoke</code> 异步运行在 <code>PIPE_V</code> 上，<code>PIPE_S</code> 必须停等 SIMT 线程把 <code>__stg</code> 发完后，才能继续做 <code>dsb</code> 与敲门铃。<br/>
-            • <strong><code>set_flag / wait_flag(PIPE_MTE3, PIPE_S, syncId)</code></strong>：SIMT 与 Scalar 路径均会触发。敲 Doorbell 与持久化 <code>sq_tail</code> 通过 <code>SetValue</code> 走 <code>UB tmpBuf → MTE3 → GM/MMIO</code>（绕开 DCache），需等 <code>MTE3</code> 写完后再允许 <code>PIPE_S</code> 复用 <code>tmpBuf</code>。<br/>
-            • <strong>为什么两处传同一个 <code>syncId (0..7)</code> 不冲突？</strong><code>PIPE_V → PIPE_S</code> 与 <code>PIPE_MTE3 → PIPE_S</code> 在硬件上是两条独立的事件通道，各自拥有 <code>0..7</code> 号标志槽；但算子内若手动编写同方向流对的 <code>set_flag/wait_flag</code>，需避开传给 <code>BuildAsyncSession</code> 的 <code>syncId</code>。<br/>
-            • <strong><code>dcci</code> vs <code>dsb(DSB_DDR)</code> 的边界</strong>：<code>set/wait_flag</code> 只保证<strong>核内指令执行完</strong>；Scalar 写的控制字（如 <code>flagPayload</code> 或 Scalar 路径下的 SQE）靠 <code>dcci</code> 从私有 DCache 刷出，而 SIMT 的 <code>__stg(..., NON_CACHEABLE)</code> 绕开 DCache，全靠 <code>dsb(DSB_DDR)</code> 确保写事务真正落盘到 HBM，核外 SDMA 才不会读到残缺 SQE。
+            • <strong><code>set_flag / wait_flag(PIPE_V, PIPE_S, syncId)</code></strong>：仅在 A5 SIMT 路径触发（<code>iter_num &ge; 64</code>）。<code>cce::async_invoke</code> 异步运行在 <code>PIPE_V</code> 上，<code>PIPE_S</code> 须停等 SIMT 写完 SQE 后再执行 <code>dsb</code> 与两阶段敲门铃（<code>FinishSdmaPost</code> 先敲数据 SQE 门铃，再敲哨兵 Flag SQE 门铃）。<br/>
+            • <strong><code>set_flag / wait_flag(PIPE_MTE3, PIPE_S, syncId)</code></strong>：SIMT 与 Scalar 路径均触发。敲 Doorbell 与持久化 <code>sq_tail</code> 通过 <code>UB tmpBuf → MTE3 → GM/MMIO</code> 绕开 DCache，须等 <code>MTE3</code> 写完后再复用 <code>tmpBuf</code>。<br/>
+            • <strong><code>syncId (0..7)</code> 复用边界</strong>：<code>PIPE_V → PIPE_S</code> 与 <code>PIPE_MTE3 → PIPE_S</code> 为两条独立事件通道，共用同一 <code>syncId</code> 不冲突；但<strong>核函数内同方向手工同步必须错开</strong>——例：若 <code>BuildAsyncSession</code> 传 <code>syncId=0</code>，算子内部再写 <code>set_flag(PIPE_V, PIPE_S, 0)</code> 就会抢占同一标志槽，应改传 <code>syncId=3</code>。<br/>
+            • <strong><code>dcci</code> vs <code>dsb(DSB_DDR)</code></strong>：<code>set/wait_flag</code> 仅管核内；Scalar 写的 SQE/控制字靠 <code>dcci</code> 刷出私有 DCache，SIMT 的 <code>__stg(..., NON_CACHEABLE)</code> 绕开 DCache，靠 <code>dsb(DSB_DDR)</code> 确保写事务落盘 HBM。<br/>
+            • <strong>1D 平坦连续视图约束</strong>：<code>SDMA / URMA</code> 连续异步搬运要求输入输出为 1D 平坦连续视图（<code>TGetAsyncIsFlatContiguous1D</code>）；该检查在 C++ 侧由 <code>PTO_ASSERT</code> 实现，<strong>Release 构建（未开 <code>-D_DEBUG</code>）会被移除</strong>，误传带步长 2D 子视图将静默读写错位地址。
           </p>
         </div>
 
@@ -447,22 +425,23 @@
           <div class="concept-item">
             <h4>远端 HBM 如何找到 SDMA？（共享虚拟地址 + SMMU 页表）</h4>
             <p>
-              SDMA 走的是片间高速互联总线（<strong>A2/A3 为 HCCS</strong>，<strong>A5 为 UB 灵衢总线</strong>），不经传统以太网/RoCE 网卡。Host 初始化阶段由驱动将远端卡 HBM 物理地址映射到本卡虚拟地址空间（VA），并在硬件 <strong>SMMU 页表</strong>与片间路由器中写入目标卡路由项。执行时 AIV 只需把远端 64 位 VA 直接填入 SQE（因此 <strong>SDMA 接口无需传 <code>peer</code> 编号与 <code>MemToken</code></strong>），本卡 SDMA 查 SMMU 识别出远端归属后，硬件自动打包为总线事务直达远端 HBM 控制器并原路返回数据。
+              SDMA 走片间高速互联总线（<strong>A2/A3 为 HCCS</strong>，<strong>A5 为 UB 灵衢</strong>）。Host 初始化阶段驱动已将远端卡 HBM 映射进本卡 VA 空间并在 <strong>SMMU 页表</strong>写入路由项，因此 <strong>SDMA 无需传 <code>peer</code> 与 <code>MemToken</code></strong>。<br/>
+              <strong>例：</strong>4 卡互连时，SDMA 直接把映射到本卡地址空间的远端指针（如 <code>rank2_va = 0x1200_0000</code>）填入 SQE；而 URMA 不依赖全局共享 VA 窗，须显式传 <code>peer=2</code> 查 <code>Jetty[2]</code> 与 <code>MemToken</code>。
             </p>
           </div>
           <div class="concept-item">
-            <h4>为什么大数据不经 UB，建 Session 却要传 8B <code>scratch</code>？</h4>
+            <h4>为什么大数据不经 UB，建 Session 却要传 UB <code>scratch</code>？</h4>
             <p>
-              SDMA 没有独立的硬件 CQ，而是靠同一条 SQ 内严格保序的<strong>末尾哨兵 SQE</strong>，在所有数据块落盘后再把本次序号 <code>postId</code> 写进本卡 HBM 的 <code>postDone</code>（8B）。当 AIV 调用 <code>ev.Wait(session)</code> 轮询完成状态时，为绕开 <code>Scalar DCache</code> 脏缓存干扰，会借用 <code>MTE2</code> 仅把这 <strong>8 字节</strong>从 HBM 搬入 <code>UB scratch</code> 再交由 <code>Scalar</code> 比对 <code>&gt;= postId</code>——大块 Tensor 始终零字节经过 UB。
+              SDMA 没有独立硬件 CQ，靠同 SQ 末尾保序的<strong>哨兵 SQE</strong>写回 <code>postDone (8B)</code>。<code>ev.Wait(session)</code> 借 <code>MTE2</code> 将这 <strong>8B</strong> 搬入 UB <code>scratch</code>（绕开 DCache 脏缓存）供 Scalar 比对。单队列标量最小需 <code>8B</code>（按 UB 32B 对齐，<strong>工程推荐 <code>256B</code></strong>）；多队列 SIMT 另需 <code>&ge; 4B × queue_num</code> 存 <code>packedTailHead</code>；A5 PUT 回退则复用 <code>tmpBuf</code> 作分块中转并通过 <code>PIPE_MTE2↔PIPE_MTE3</code> 的 <code>session.syncId</code> 同步。
             </p>
           </div>
         </div>
 
         <div class="callout warn">
-          <div class="callout-title">Ascend A2/A3 与 Ascend A5 的 SDMA 方向差异（必知）</div>
+          <div class="callout-title">Ascend A2/A3 与 Ascend A5 的 SDMA 方向差异</div>
           <p style="margin:0;">
             • <strong>Ascend A2 / A3</strong>：<code>TGET_ASYNC&lt;SDMA&gt;</code>（读）与 <code>TPUT_ASYNC&lt;SDMA&gt;</code>（写）<strong>双向均为真 SDMA 硬件异步</strong>。<br/>
-            • <strong>Ascend A5</strong>：SDMA 硬件<strong>仅支持读方向（GET：远端 HBM → 本卡 HBM）</strong>走真异步；<strong>写方向（PUT：本卡 HBM → 远端 HBM）硬件不支持</strong>，底层为兼容接口会自动回退到同步分块循环（<code>GM → MTE2 → UB scratch → MTE3 → 远端 GM</code>），持续占用 UB 并阻塞 AIV 计算（返回已完成句柄 0）。因此在 <strong>Ascend A5 上执行真正的异步 PUT，应改用 <code>URMA</code> 或 <code>CCU</code></strong>。
+            • <strong>Ascend A5</strong>：SDMA 硬件<strong>仅支持读方向（GET：远端 HBM → 本卡 HBM）</strong>走真异步；<strong>写方向（PUT：本卡 HBM → 远端 HBM）硬件不支持</strong>，底层自动回退到同步分块循环（<code>GM → MTE2 → UB tmpBuf → MTE3 → 远端 GM</code>，占用 <code>MTE2↔MTE3</code> 的 <code>session.syncId</code> 并阻塞 AIV，返回句柄 0）。因此在 <strong>Ascend A5 上执行真异步 PUT，应改用 <code>URMA</code> 或 <code>CCU</code></strong>。
           </p>
         </div>
 
@@ -491,11 +470,11 @@
               </tr>
               <tr>
                 <td><code>Unified Buffer (UB)</code></td>
-                <td>片上高速 SRAM：大块数据完全不经过 UB；仅在 <code>Wait</code> 阶段借用 8B <code>scratch</code> 中转 <code>postDone</code> 标志。</td>
+                <td>片上高速 SRAM：大块数据不经 UB；单队列 <code>Wait</code> 最小 8B（推荐 256B），多队列 SIMT 需 <code>&ge;4B×queue_num</code> 存游标。</td>
               </tr>
               <tr>
                 <td><code>MTE2</code></td>
-                <td>核内 <code>HBM → UB</code> 引擎：在 SDMA 路径中仅负责把 8B <code>postDone</code> 搬入 <code>UB scratch</code>（A5 PUT 回退除外）。</td>
+                <td>核内 <code>HBM → UB</code> 引擎：在 SDMA 路径中仅负责把 8B <code>postDone</code> 搬入 UB <code>scratch</code>（A5 PUT 回退时连同 <code>MTE3</code> 分块中转）。</td>
               </tr>
               <tr>
                 <td><code>VReg + SIMD ALU</code></td>
@@ -536,7 +515,7 @@
         </div>
         <p class="chapter-intro">
           <span class="pill pill-vpto" style="vertical-align:middle;margin-right:6px;">Ascend A5 专属硬件引擎</span>
-          <strong>URMA（Unified Remote Memory Access）</strong> 运行在 Ascend A5 的 <strong>UB（Unified Bus，灵衢）高速互联</strong>之上，面向大规模超节点异步点对点通信。与依赖全局共享虚拟地址映射的 SDMA 不同，URMA 采用显式端点通道（<code>Jetty</code>）与内存授权凭证（<code>MemToken</code>）模型，<strong>在 A5 上对 PUT 与 GET 均提供原生硬件异步</strong>，并且全程 <strong>0 字节经过 AIV UB</strong>。
+          <strong>URMA（Unified Remote Memory Access）</strong> 运行在 Ascend A5 的 <strong>UB（Unified Bus，灵衢）高速互联</strong>之上，采用显式端点通道（<code>Jetty</code>）与内存授权凭证（<code>MemToken</code>）模型，<strong>在 A5 上对 PUT 与 GET 均提供原生硬件异步</strong>：连续 PUT/GET 与标量 Gather 全程 <strong>0 字节占 UB</strong>，大规模多段 Gather/Scatter 触发 SIMT 写 WQE 时则需 <code>&ge; 1184B</code> UB 临时区。
         </p>
 
         <div class="card">
@@ -544,7 +523,7 @@
             <h3><span class="sim-tag">SIM C3</span>Ascend A5 · URMA 交互式灵衢直驱模拟器（PUT / GET / Gather + Jetty/Token）</h3>
           </div>
           <p class="card-sub">
-            切换 <strong>连续 PUT / 连续 GET / 多段 Gather PUT（SIMT 并行填 WQE）</strong> 及目标 <strong><code>peer</code> 编号</strong>，实时观察数据流向、<code>WQ[peer]/CQ[peer]</code> 与 <code>MemToken</code> 寻址变化；<strong>点击画布内任意模块、底部步骤条或右侧代码行</strong>均可联动检视。
+            切换 <strong>连续 PUT / 连续 GET / 多段 Gather PUT（32 段 · 4 目标触发 SIMT）</strong> 及目标 <strong><code>peer</code> 编号</strong>，实时观察数据流向、<code>WQ[peer]/CQ[peer]</code>、<code>MemToken</code> 与 UB scratch 占用变化；<strong>点击画布内任意模块、底部步骤条或右侧代码行</strong>均可联动检视。
           </p>
           <div class="fnz-c0-bar no-term-link">
             <div class="fnz-c0-group">
@@ -552,7 +531,7 @@
               <div class="seg-group" role="tablist" aria-label="URMA 操作模式">
                 <button type="button" class="seg-btn active" data-c3-op="put">TPUT_ASYNC（连续写）</button>
                 <button type="button" class="seg-btn" data-c3-op="get">TGET_ASYNC（连续读）</button>
-                <button type="button" class="seg-btn" data-c3-op="gather">Gather PUT（多段 + SIMT）</button>
+                <button type="button" class="seg-btn" data-c3-op="gather">Gather PUT（32段/4目标 SIMT）</button>
               </div>
             </div>
             <div class="fnz-c0-group">
@@ -581,7 +560,7 @@
               <button type="button" class="seg-btn" data-c3-step="3">④ 写硬件 CQE</button>
               <button type="button" class="seg-btn" data-c3-step="4">⑤ dcci 轮询 CQ</button>
             </div>
-            <span class="fnz-probe-pill" id="c3StateBadge">Jetty[peer=1] · Token=0xA1 · 0B 占 UB</span>
+            <span class="fnz-probe-pill" id="c3StateBadge">Jetty[peer=1] · Token=0xA1 · 连续 0B 占 UB</span>
           </div>
           <div class="sim-split teal-split" id="c3Split">
             <div class="canvas-wrap"><canvas id="cC3" class="sim" width="920" height="486"></canvas></div>
@@ -603,22 +582,22 @@
             </div>
           </div>
           <div class="info-panel" id="c3Info">
-            <strong>① 写 Jetty WQE：</strong>AIV 按目标卡号 <code>peer</code> 从 <code>AsyncSession&lt;URMA&gt;</code> 索引对应 <code>Jetty</code>，向 <code>WQ[peer]</code> 写入携带远端 <code>MemToken</code> 与地址/长度的 WQE（多段 Gather PUT 可由 A5 <code>SIMT Unit</code> 并行填单）。
+            <strong>① 写 Jetty WQE：</strong>AIV 按目标卡号 <code>peer</code> 从 <code>AsyncSession&lt;URMA&gt;</code> 索引对应 <code>Jetty</code>，向 <code>WQ[peer]</code> 写入携带远端 <code>MemToken</code> 与地址/长度的 WQE（多段 Gather PUT 通过 <code>TPUT_ASYNC&lt;DmaEngine::URMA&gt;</code> 重载调用，满足 <code>destinationCount &gt; 2 || sourceSegmentCount &gt; 24</code> 且传入 <code>&ge;1184B</code> UB scratch 时由 SIMT 并行填单）。
           </div>
         </div>
 
         <div class="concept-grid" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));">
           <div class="concept-item">
             <h4>显式寻址：<code>peer</code> + <code>Jetty</code> + <code>MemToken</code></h4>
-            <p>Host 通过 <code>UrmaWorkspaceManager</code> 为每对通信卡建立独立 <code>Jetty</code>（发送队列 <code>WQ[peer]</code> + 完成队列 <code>CQ[peer]</code>）并交换内存授权 <code>MemToken</code>。不再受限于有限的共享虚拟地址映射窗口，更适合大规模超节点拓扑。</p>
+            <p>Host 通过 <code>UrmaWorkspaceManager</code> 为每对通信卡建立独立 <code>Jetty</code>（发送队列 <code>WQ[peer]</code> + 完成队列 <code>CQ[peer]</code>）并交换内存授权 <code>MemToken</code>，不再受共享 VA 映射窗口限制，适合大规模超节点拓扑。</p>
           </div>
           <div class="concept-item">
-            <h4>原生双向异步与多段 Gather</h4>
-            <p>A5 URMA 同时支持原生异步 <strong>连续 PUT / 连续 GET</strong>、基于 <code>GatherSegment</code> 数组的多段非连续 <strong>Gather PUT</strong> 以及 <code>Put + Notify</code>，填补 A5 SDMA 不支持异步 PUT 的空白。</p>
+            <h4>双向异步 + Gather PUT / Scatter GET（SIMT 阈值）</h4>
+            <p>A5 URMA 原生异步支持连续 PUT / GET、<code>TPUT_ASYNC&lt;URMA&gt;</code> 多段 <strong>Gather PUT</strong>、<strong>Scatter GET</strong>（<code>pto.comm.tget_async_scatter</code>）与 <code>Put+Notify</code>。当 <code>destinationCount &gt; 2 || sourceSegmentCount &gt; 24</code>（例：MoE 32 段分发至 4 专家）并给 <code>BuildAsyncSession</code> 传入 <code>&ge;1184B</code>（32B 对齐，推荐 <code>1x1280xi8</code>）UB scratch 时，启用 SIMT 并行写 WQE（内部占用 <code>PIPE_V→PIPE_S EVENT_ID0</code>）；否则退回标量写 WQE。</p>
           </div>
           <div class="concept-item">
-            <h4>硬件原生 CQ/CQE（全程 0B 占 UB）</h4>
-            <p>传输完成后 URMA 硬件自动向 <code>CQ[peer]</code> 写入完成条目（<code>CQE</code>）并翻转 <code>owner</code> 位。<code>ev.Wait(session)</code> 直接通过 <code>DCache dcci</code> 轮询 <code>owner</code> 与 <code>status == 0</code>，完全不碰 <code>UB</code> 和 <code>MTE2</code>。</p>
+            <h4>硬件原生 CQ/CQE（连续路径 0B 占 UB）</h4>
+            <p>传输完成后 URMA 硬件自动向 <code>CQ[peer]</code> 写入 <code>CQE</code> 并翻转 <code>owner</code> 位。<code>ev.Wait(session)</code> 直接通过 <code>dcci</code> 轮询 <code>owner</code> 与 <code>status == 0</code>，连续 PUT/GET 与标量 Gather 全程 <strong>0B 占 UB</strong>、不碰 <code>MTE2</code>。</p>
           </div>
         </div>
       </section>
@@ -654,7 +633,7 @@
               <span class="fnz-c0-lbl">参数路径：</span>
               <div class="seg-group" role="tablist" aria-label="切换参数写入路径">
                 <button type="button" class="seg-btn active" data-c4-xn="0">GM 参数行 + dcci</button>
-                <button type="button" class="seg-btn" data-c4-xn="1">映射 XN 直写</button>
+                <button type="button" class="seg-btn" data-c4-xn="1">映射 XN（Compact 专属）</button>
               </div>
             </div>
             <div class="hud-right">
@@ -697,7 +676,7 @@
             </div>
           </div>
           <div class="info-panel" id="c4Info">
-            <strong>① 写参数行（64B / 映射 XN）：</strong>唯一绑定的单核 AIV 提交者（<code>get_block_idx() == submitterBlockId</code>）通过 8B <code>CcuExecContext</code> 找到本轮参数槽，用 Scalar 写入 <code>inOff / outOff / bytes</code> 等 8 个 64 位参数字并 <code>dcci</code>（开启 <code>useMappedXN</code> 时可直接写映射 XN 寄存器）。
+            <strong>① 写参数行（64B / 映射 XN）：</strong>唯一绑定的单核 AIV 提交者（<code>get_block_idx() == submitterBlockId</code>）通过 8B <code>CcuExecContext</code> 找到本轮参数槽，用 Scalar 写入 <code>inOff / outOff / bytes</code> 等 8 个 64 位参数字并刷盘；仅 <strong>Compact Program</strong> 支持 <code>useMappedXN=true</code> 写映射 XN 寄存器（仍逐字执行 <code>DcciCke + dsb(DSB_DDR)</code>）。
           </div>
         </div>
 
@@ -705,17 +684,17 @@
           <div class="concept-item">
             <h4>集合 Program 模式（<code>CcuExecContext</code> <code>bit 0 = 0</code>）</h4>
             <p>
-              • Host 侧 <code>RegisterCcu()</code> 提前将 1～4 阶段集合链（<code>TREDUCE</code> / <code>TBROADCAST</code> / <code>TGATHER</code> / <code>TSCATTER</code>）合成为 CCU 微码；<code>LaunchCcu()</code> 绑定本轮注册窗口、<code>MemToken</code> 与 <code>workItemCount</code>。<br/>
-              • 每完成一笔任务，CCU 自动将 <code>completedVA</code> 计数加 1；AIV 调用无参 <code>ccuEv.Wait()</code>（内部 <code>dcci</code> 轮询 <code>*recordVA &gt;= seq</code> 并执行 <code>pipe_barrier(PIPE_ALL)</code>）。<br/>
-              • 相邻阶段间的临时中间张量（<code>ScratchLike</code>）优先留在 CCU <strong>片上 MS 缓存</strong>内直传，资源受限时自动回退为 GM 中间缓冲。
+              • Host 侧 <code>RegisterCcu(dev, CcuKernel&lt;...&gt;{}, regArgs)</code> 提前将 1～4 阶段集合链（<code>TREDUCE</code> / <code>TBROADCAST</code> / <code>TGATHER</code> / <code>TSCATTER</code>）合成为 CCU 微码；<code>LaunchCcu(*reg, launchArgs)</code> 绑定本轮注册窗口、<code>MemToken</code> 与 <code>workItemCount</code>。<br/>
+              • 每完成一笔任务，CCU 自动递增 <code>completedVA</code>；AIV 调用无参 <code>ccuEv.Wait()</code>（<code>dcci</code> 轮询 <code>*recordVA &gt;= seq</code> + <code>pipe_barrier(PIPE_ALL)</code>）。<br/>
+              • 在 <code>__ccu__</code> 编译期融合提取（<code>PTO_CCU_EXTRACTING</code>）中通过 <code>ccu::ScratchLike</code> 标记的相邻阶段中间张量，运行期优先留在 CCU <strong>片上 MS 缓存</strong>直传，容量受限时自动回退 GM。
             </p>
           </div>
           <div class="concept-item">
             <h4>点对点 P2P FIFO 模式（<code>CcuExecContext</code> <code>bit 0 = 1</code>）</h4>
             <p>
-              • Host 启动常驻 FIFO 轮询微码，支持多目标 <code>peer</code> 的 <code>TPUT</code> / <code>TGET</code> / <code>TPUT_ASYNC</code> / <code>TGET_ASYNC</code> / 有序 <code>TPUT_ASYNC_NOTIFY</code> 以及 GM 信号 <code>TNOTIFY / TWAIT / TTEST</code> 按序消费。<br/>
+              • Host 启动常驻 FIFO 轮询微码，按序消费多 <code>peer</code> 的 <code>TPUT / TGET / TPUT_ASYNC / TGET_ASYNC / TPUT_ASYNC_NOTIFY</code> 及 <code>TNOTIFY / TWAIT / TTEST</code>（注：CCU P2P 信号通知<strong>仅支持 <code>NotifyOp::Set</code></strong>，不支持 <code>AtomicAdd</code>）。<br/>
               • <code>CcuEvent::seq</code> 最高位 <code>bit 63 = 1</code> 表示查单槽完成状态（<code>!= 0</code>），而非累加计数。<br/>
-              • <strong>收尾契约</strong>：由于常驻 FIFO 不预知请求总数，提交核结束时<strong>必须调用 <code>FinishCcu(ctx)</code></strong> 下发 <code>Stop</code> 指令，CCU 流才会优雅退出并令 Host <code>mission.Synchronize()</code> 返回。
+              • <strong>收尾契约</strong>：提交核结束时<strong>必须调用 <code>FinishCcu(ctx)</code></strong> 下发 <code>Stop</code> 指令，CCU 流才会优雅退出并令 Host <code>mission.Synchronize()</code> 返回。
             </p>
           </div>
         </div>
@@ -791,9 +770,9 @@
               <tr>
                 <td><strong>AIV UB 与算力占用</strong></td>
                 <td>全程占用 UB 与 Vector 算力</td>
-                <td>大数据 0 占 UB（仅 <code>Wait</code> 借 8B UB；A5 PUT 兜底除外）</td>
-                <td><strong>完全不占 UB 与算力</strong></td>
-                <td><strong>完全不占 UB 与算力</strong></td>
+                <td>大数据 0 占 UB（单队列 <code>Wait</code> 最小 8B / 推荐 256B；多队列 SIMT 需 <code>&ge;4B×q</code>；A5 PUT 回退除外）</td>
+                <td><strong>连续 PUT/GET 与标量 Gather 0B 占 UB</strong>；SIMT Gather/Scatter 需 <code>&ge;1184B</code> UB scratch（占 <code>V→S EVENT_ID0</code>）</td>
+                <td>大数据 0 占 UB；控制面建 Session 需 UB <code>ScratchTile</code>（<code>&ge;64B</code>，推荐 <code>256B</code>）+ <code>syncId(0..7)</code></td>
                 <td><strong>完全不占 UB 与算力</strong>（仅 1 核 AIV Scalar 写参敲门铃）</td>
               </tr>
               <tr>
@@ -815,10 +794,10 @@
               <tr>
                 <td><strong>支持的操作范围</strong></td>
                 <td>P2P、信号、单步集合</td>
-                <td>P2P（+ A2/A3 <code>Put+Notify</code>）</td>
-                <td>连续 P2P、多段 Gather PUT、<code>Put+Notify</code></td>
+                <td>P2P（A2/A3 异步 <code>Put+Notify</code>；A5 <code>Put+Notify</code> 为同步回退）</td>
+                <td>连续 P2P、多段 Gather PUT、Scatter GET（<code>tget_async_scatter</code>）、<code>Put+Notify</code></td>
                 <td>P2P、<code>Put+Notify</code></td>
-                <td><strong>P2P、有序 <code>Put+Notify</code>、GM 信号、GM→GM 集合、1～4 阶段融合（含片上 MS 直传）</strong></td>
+                <td><strong>P2P、有序 <code>Put+Notify</code>（仅 <code>NotifyOp::Set</code>）、GM 信号、GM→GM 集合、1～4 阶段融合（含片上 MS 直传）</strong></td>
               </tr>
               <tr>
                 <td><strong>上下文与等待机制</strong></td>
@@ -855,7 +834,7 @@
           </div>
           <div class="concept-item">
             <h4>A5 超节点异步 P2P → <code>URMA</code></h4>
-            <p>A5 灵衢总线主力点对点引擎：PUT/GET 均原生异步、支持多段 <code>Gather PUT</code>、硬件自带 CQ 且全程 0B 占 UB。</p>
+            <p>A5 灵衢总线主力点对点引擎：PUT/GET 原生异步、支持多段 Gather PUT / Scatter GET；连续路径 0B 占 UB，SIMT Gather 需 <code>&ge;1184B</code> UB scratch。</p>
           </div>
           <div class="concept-item">
             <h4>跨机器 / 跨节点通信 → <code>RDMA</code></h4>

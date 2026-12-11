@@ -4,12 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI 芯片与编译器架构文档 — 昇腾 · WSE · Agentic Chip Design</title>
-  <meta name="description" content="AI 芯片与编译器架构文档：覆盖昇腾（A3 / A5 / VPTO）、WSE（Linx Backend 私有站 · pyCircuit）以及 Agentic Chip Design 三大方向。" />
+  <meta name="description" content="AI 芯片与编译器架构文档：覆盖昇腾（A3 / A5 EmitC、分形布局、多卡通信、A5 MX 分组量化）、WSE 私有站与 Agentic Chip Design。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161922'/%3E%3Crect x='9' y='9' width='14' height='14' rx='2.5' fill='none' stroke='%2360a5fa' stroke-width='2.2'/%3E%3Crect x='13' y='13' width='6' height='6' fill='%2334d399'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261211b" />
+  <link rel="stylesheet" href="./styles.css?v=20261212a" />
 </head>
 <body data-root="./">
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -45,7 +45,7 @@
       </button>
 
       <div class="nav-tree-wrap">
-        <div class="nav-section-lbl">总览</div>
+        <div class="nav-section-lbl">目录</div>
 
         <details class="nav-tree" open>
           <summary>
@@ -53,37 +53,13 @@
             <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
           </summary>
           <div class="nav-tree-body">
-            <!-- A3 / A5 共有特性与通用后端 -->
             <ul class="nav-list">
-              <li><a class="nav-link" href="./ascend/"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend EmitC（A3 / A5）</span></a></li>
-              <li><a class="nav-link" href="./vpto/"><span class="nav-num" style="color:var(--violet);">→</span><span>Ascend VPTO（A3 / A5）</span></a></li>
-              <li><a class="nav-link" href="./ascend/fractal-nz/"><span class="nav-num" style="color:var(--teal);">→</span><span>分形布局（NZ / ZZ）精解</span></a></li>
-              <li><a class="nav-link" href="./ascend/comm/"><span class="nav-num" style="color:var(--accent);">→</span><span>多卡通信与卸载引擎精解</span></a></li>
+              <li><a class="nav-link" href="./ascend/"><span class="nav-num">·</span><span>Ascend EmitC（A3 / A5）</span></a></li>
+              <li><a class="nav-link" href="./ascend/fractal-nz/"><span class="nav-num">·</span><span>分形布局（NZ / ZZ）精解</span></a></li>
+              <li><a class="nav-link" href="./ascend/comm/"><span class="nav-num">·</span><span>多卡通信与卸载引擎精解</span></a></li>
+              <li><a class="nav-link" href="./ascend/a5/mx-quant/"><span class="nav-num">·</span><span>MX 微缩放分组量化</span><span class="nav-tag tag-a5">A5</span></a></li>
+              <li><a class="nav-link" href="./vpto/"><span class="nav-num">·</span><span>Ascend VPTO</span><span class="nav-tag tag-wip">待更新</span></a></li>
             </ul>
-
-            <!-- Ascend A3 子目录 -->
-            <details class="nav-subtree" open>
-              <summary>
-                <span>Ascend A3</span>
-                <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
-              </summary>
-              <ul class="nav-list">
-                <li><a class="nav-link" href="./ascend/#sec-a3"><span class="nav-num" style="color:var(--amber);">→</span><span>A2 / A3 硬件架构与同步</span></a></li>
-              </ul>
-            </details>
-
-            <!-- Ascend A5 子目录 -->
-            <details class="nav-subtree" open>
-              <summary>
-                <span>Ascend A5</span>
-                <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
-              </summary>
-              <ul class="nav-list">
-                <li><a class="nav-link" href="./ascend/#sec-a5"><span class="nav-num" style="color:var(--violet);">→</span><span>A5 硬件架构与 VReg / BufID</span></a></li>
-                <li><a class="nav-link" href="./ascend/a5/mx-quant/"><span class="nav-num" style="color:var(--teal);">→</span><span>MX 微缩放分组量化精解</span></a></li>
-                <li><a class="nav-link" href="./ascend/comm/#sec-urma"><span class="nav-num" style="color:var(--emerald);">→</span><span>URMA 与 CCU 通信卸载</span></a></li>
-              </ul>
-            </details>
           </div>
         </details>
 
@@ -107,7 +83,7 @@
           </summary>
           <div class="nav-tree-body">
             <ul class="nav-list">
-              <li><a class="nav-link" href="./agentic-chip-design/"><span class="nav-num" style="color:var(--emerald);">→</span><span>Agentic Chip Design</span></a></li>
+              <li><a class="nav-link" href="./agentic-chip-design/"><span class="nav-num">·</span><span>Agentic Chip Design</span><span class="nav-tag tag-wip">待更新</span></a></li>
             </ul>
           </div>
         </details>
@@ -145,10 +121,10 @@
       <!-- HERO -->
       <header class="hero">
         <div class="hero-inner">
-          <div class="hero-eyebrow"><span class="dot"></span><span>ASCEND (A3 · A5 · VPTO) · WSE (LINX · PYCIRCUIT) · AGENTIC CHIP DESIGN</span></div>
+          <div class="hero-eyebrow"><span class="dot"></span><span>ASCEND (A3 · A5) · WSE (LINX · PYCIRCUIT) · AGENTIC CHIP DESIGN</span></div>
           <h1>AI 芯片与编译器架构文档</h1>
           <p class="lead">
-            统一梳理三大技术方向：<strong>昇腾（Ascend）</strong> 覆盖 <strong>A3</strong>、<strong>A5</strong>（EmitC 118 Ops）与 <strong>VPTO</strong> 原生后端（50 Ops）；<strong>WSE</strong>（包含 <strong>Linx Backend</strong> 与 <strong>pyCircuit</strong>）全方向托管于受 GitHub OAuth 权限保护的独立私密站；<strong>Agentic Chip Design</strong> 预留专题入口以便持续扩充。
+            面向 AI 芯片微架构、内存布局与编译器 IR 的交互式参考手册，按 <strong>昇腾（Ascend）</strong>、<strong>WSE（私有站）</strong> 与 <strong>Agentic Chip Design</strong> 三大方向组织。
           </p>
           <div class="hero-actions">
             <a class="cta-primary" href="./ascend/">进入昇腾（A3 / A5 / EmitC）→</a>
@@ -159,19 +135,19 @@
         <div class="kpi-strip">
           <div class="kpi-cell">
             <div class="kpi-val">3 大方向</div>
-            <div class="kpi-label">昇腾（Ascend）· WSE · Agentic Chip Design 统一总览</div>
+            <div class="kpi-label">昇腾（Ascend）· WSE · Agentic Chip Design</div>
           </div>
           <div class="kpi-cell">
-            <div class="kpi-val">A3 · A5 · VPTO</div>
-            <div class="kpi-label">昇腾方向全覆盖：EmitC 118 Ops + VPTO 原生后端 50 Ops</div>
+            <div class="kpi-val">Ascend A3 / A5</div>
+            <div class="kpi-label">EmitC 118 Ops、分形布局、多卡通信与 A5 MX 量化（VPTO 待更新）</div>
           </div>
           <div class="kpi-cell">
             <div class="kpi-val">WSE 🔒 私有</div>
-            <div class="kpi-label">Linx Backend 与 pyCircuit 均受 GitHub OAuth 鉴权保护</div>
+            <div class="kpi-label">Linx Backend 与 pyCircuit 托管于 GitHub OAuth 鉴权私有站</div>
           </div>
           <div class="kpi-cell">
             <div class="kpi-val">Agentic 入口</div>
-            <div class="kpi-label">Agentic Chip Design 专题页面已预留，后续按需填充</div>
+            <div class="kpi-label">专题页面已预留，内容待补充</div>
           </div>
         </div>
       </header>
@@ -194,47 +170,33 @@
               <span class="pill pill-slate">A3 · A5 · VPTO</span>
             </div>
             <h3>昇腾（Ascend）</h3>
-            <p>面向昇腾 NPU 的硬件架构与编译器交互手册，完整覆盖 A3 / A5 微架构、EmitC（118 Ops）与 VPTO 原生编译后端（50 Ops）。</p>
+            <p>昇腾 NPU 硬件架构与编译器交互手册，覆盖 A3 / A5 微架构、EmitC（118 Ops）、分形布局、多卡通信与 A5 MX 微缩放量化。</p>
             <div class="portal-sublinks">
               <a class="portal-sublink" href="./ascend/fractal-nz/">
                 <div class="portal-sublink-main">
-                  <span class="portal-sublink-title">A3 / A5 共有 · 分形布局（NZ / ZZ）精解</span>
+                  <span class="portal-sublink-title">分形布局（NZ / ZZ）精解</span>
                   <span class="portal-sublink-sub">5D 折叠动图 · NZ vs ZZ · C0 / Channel Split · 多核切分 stride[1]</span>
                 </div>
                 <span class="portal-sublink-arrow">→</span>
               </a>
               <a class="portal-sublink" href="./ascend/comm/">
                 <div class="portal-sublink-main">
-                  <span class="portal-sublink-title">A3 / A5 共有 · 多卡通信与卸载引擎精解</span>
-                  <span class="portal-sublink-sub">AIV / SDMA / URMA / RDMA / CCU · SMMU 寻址 · A5 灵衢与片上 MS 融合</span>
-                </div>
-                <span class="portal-sublink-arrow">→</span>
-              </a>
-              <a class="portal-sublink" href="./vpto/">
-                <div class="portal-sublink-main">
-                  <span class="portal-sublink-title">A3 / A5 共有 · Ascend VPTO（LLVM 19 原生）</span>
-                  <span class="portal-sublink-sub">VMI · VMIPAT 布局求解 · 32-VReg 调度/Remat · 50 Ops</span>
-                </div>
-                <span class="portal-sublink-arrow">→</span>
-              </a>
-              <a class="portal-sublink" href="./ascend/#sec-a3">
-                <div class="portal-sublink-main">
-                  <span class="portal-sublink-title">Ascend A3 · 硬件架构与同步</span>
-                  <span class="portal-sublink-sub">192KB UB · 8 EventID · L2G2L FFTS+ · PlanMemory / InsertSync</span>
-                </div>
-                <span class="portal-sublink-arrow">→</span>
-              </a>
-              <a class="portal-sublink" href="./ascend/#sec-a5">
-                <div class="portal-sublink-main">
-                  <span class="portal-sublink-title">Ascend A5 · 硬件架构与 VReg / BufID</span>
-                  <span class="portal-sublink-sub">256KB UB · 32×256B VReg · 32 BufID · L2L 片上直通 · SC 信号量</span>
+                  <span class="portal-sublink-title">多卡通信与卸载引擎精解</span>
+                  <span class="portal-sublink-sub">AIV / SDMA / URMA / RDMA / CCU · SMMU 寻址 · A5 灵衢与 CCU 融合</span>
                 </div>
                 <span class="portal-sublink-arrow">→</span>
               </a>
               <a class="portal-sublink" href="./ascend/a5/mx-quant/">
                 <div class="portal-sublink-main">
-                  <span class="portal-sublink-title">Ascend A5 专属 · MX 微缩放分组量化精解</span>
-                  <span class="portal-sublink-sub">Group-of-32 · axis1 / axis0 · E8M0 &amp; scaling · 8 组（16B）读窗</span>
+                  <span class="portal-sublink-title">A5 · MX 微缩放分组量化精解</span>
+                  <span class="portal-sublink-sub">Group-of-32 · axis1 / axis0 · E8M0 &amp; scaling · 1-VL 容量边界</span>
+                </div>
+                <span class="portal-sublink-arrow">→</span>
+              </a>
+              <a class="portal-sublink" href="./vpto/">
+                <div class="portal-sublink-main">
+                  <span class="portal-sublink-title">Ascend VPTO（待更新）</span>
+                  <span class="portal-sublink-sub">章节内容整理与修订中，后续重新上线</span>
                 </div>
                 <span class="portal-sublink-arrow">→</span>
               </a>
@@ -322,7 +284,7 @@
           </div>
           <div class="canvas-wrap"><canvas id="cPipe" class="sim" width="900" height="436"></canvas></div>
           <div class="info-panel" id="pipeInfo">
-            <strong>Ascend EmitC 后端（A3 / A5 默认路径）</strong>：经 <code>PlanMemory</code> 静态分配 UB/L1 偏移（<code>TASSIGN</code>）、<code>InsertSync</code> 插入跨流水线事件/BufID 同步，输出可读的 <code>pto-isa</code> C++ 交由 BiSheng 编译。→ <a href="./ascend/">进入 Ascend 独立指南</a>
+            <strong>Ascend EmitC 后端（A3 / A5 默认路径）</strong>：<code>PlanMemory</code> 静态规划 UB/L1 偏移并写回 <code>alloc_tile addr</code>，同步 Pass（<code>InsertSync</code> 或 A5 <code>--enable-bufid_sync</code>）自动插入跨流同步，最终生成可读的 <code>pto-isa</code> C++ 交由 BiSheng 编译。→ <a href="./ascend/">进入 Ascend 独立指南</a>
           </div>
         </div>
       </section>
@@ -340,24 +302,24 @@
               <tr>
                 <th>对比维度</th>
                 <th><a href="./ascend/">Ascend EmitC（A3 / A5）</a></th>
-                <th><a href="./vpto/">Ascend VPTO 原生后端</a></th>
+                <th><a href="./vpto/">Ascend VPTO（待更新）</a></th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td><strong>方言命名空间</strong></td>
+                <td><strong>方言与中间层</strong></td>
                 <td><code>pto.*</code>（高层 Tile IR）</td>
-                <td><code>pto.*</code> → <code>pto.vmi.*</code> → <code>pto.vpto.*</code> / <code>pto.ub.*</code></td>
+                <td><code>pto.*</code> → <code>pto.vmi.*</code> → 物理向量 / UB IR</td>
               </tr>
               <tr>
                 <td><strong>片上内存分配</strong></td>
-                <td><code>PlanMemory</code> 静态规划 UB/L1 偏移（<code>TASSIGN</code>）</td>
-                <td>UB 仍静态规划；A5 计算驻留 32×256B <code>!pto.vreg</code></td>
+                <td><code>PlanMemory</code> 写回 <code>alloc_tile addr</code>，EmitC 输出 <code>TASSIGN</code></td>
+                <td>UB 仍静态规划；A5 向量计算驻留 32×256B <code>!pto.vreg</code></td>
               </tr>
               <tr>
                 <td><strong>同步机制</strong></td>
-                <td><code>InsertSync</code> 插 <code>set_flag/wait_flag</code> 与 A5 <code>BufID</code></td>
-                <td><code>VecScopeMemBar</code> 在 <code>pto.vecscope</code> 出入口自动插栅栏</td>
+                <td><code>InsertSync</code> 插 <code>set_flag/wait_flag</code>，或显式开启 A5 <code>--enable-bufid_sync</code></td>
+                <td><code>VecScopeMemBar</code> 保障向量作用域内 UB 访存保序</td>
               </tr>
               <tr>
                 <td><strong>布局与寄存器优化</strong></td>
@@ -395,10 +357,10 @@
     </div>
   </div>
 
-  <script src="./js/core.js?v=20261207j"></script>
-  <script src="./js/glossary-data.js?v=20261207j"></script>
-  <script src="./js/term-linker.js?v=20261207j"></script>
-  <script src="./js/page-common.js?v=20261207j"></script>
-  <script src="./js/page-portal.js?v=20261211c"></script>
+  <script src="./js/core.js?v=20261212a"></script>
+  <script src="./js/glossary-data.js?v=20261212a"></script>
+  <script src="./js/term-linker.js?v=20261212a"></script>
+  <script src="./js/page-common.js?v=20261212a"></script>
+  <script src="./js/page-portal.js?v=20261212a"></script>
 </body>
 </html>

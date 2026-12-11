@@ -1875,7 +1875,7 @@ input[type="range"] {
   padding: 10px 8px 4px;
 }
 
-/* Collapsible 3-Direction Sidebar Directory Tree */
+/* Collapsible Markdown-Style 3-Level Sidebar Directory Tree */
 .nav-tree-wrap {
   display: flex;
   flex-direction: column;
@@ -1890,12 +1890,12 @@ input[type="range"] {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 9px;
+  padding: 7px 8px;
   border-radius: 8px;
-  font-size: 11.5px;
+  font-size: 12.4px;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--muted);
+  letter-spacing: 0.01em;
+  color: var(--ink-2);
   cursor: pointer;
   user-select: none;
   transition: background 0.14s, color 0.14s;
@@ -1906,7 +1906,7 @@ input[type="range"] {
   color: var(--ink);
 }
 .nav-tree[open] > summary {
-  color: var(--ink-2);
+  color: var(--ink);
 }
 .nav-tree-label {
   display: inline-flex;
@@ -1925,8 +1925,72 @@ input[type="range"] {
   transform: rotate(90deg);
 }
 .nav-tree-body {
-  padding: 2px 0 6px 2px;
+  margin: 2px 0 6px 11px;
+  padding: 2px 0 2px 10px;
+  border-left: 1.5px solid var(--border);
 }
+.nav-tree-body > .nav-list > li > .nav-link {
+  padding: 5.5px 9px;
+  font-size: 13px;
+  gap: 7px;
+  border-radius: 7px;
+}
+.nav-tree-body > .nav-list > li > .nav-link .nav-num {
+  min-width: 12px;
+  font-size: 10px;
+  text-align: center;
+}
+.nav-toc {
+  list-style: none;
+  margin: 2px 0 6px 11px;
+  padding: 2px 0 2px 9px;
+  border-left: 1.5px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.nav-toc .nav-link {
+  padding: 4.5px 9px;
+  font-size: 12.2px;
+  color: var(--muted);
+  gap: 7px;
+  border-radius: 6px;
+}
+.nav-toc .nav-link:hover {
+  color: var(--ink);
+}
+.nav-toc .nav-link .nav-num {
+  min-width: 18px;
+  font-size: 10.8px;
+}
+.nav-toc .nav-link.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.nav-toc .nav-link.active::before {
+  top: 5px;
+  bottom: 5px;
+  width: 2.5px;
+}
+.nav-toc.toc-teal .nav-link.active {
+  background: var(--teal-soft);
+  color: var(--teal);
+}
+.nav-toc.toc-teal .nav-link.active::before { background: var(--teal); }
+.nav-toc.toc-teal .nav-link.active .nav-num { color: var(--teal); }
+.nav-toc.toc-violet .nav-link.active {
+  background: var(--violet-soft);
+  color: var(--violet);
+}
+.nav-toc.toc-violet .nav-link.active::before { background: var(--violet); }
+.nav-toc.toc-violet .nav-link.active .nav-num { color: var(--violet); }
+.nav-toc.toc-emerald .nav-link.active {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+.nav-toc.toc-emerald .nav-link.active::before { background: var(--emerald); }
+.nav-toc.toc-emerald .nav-link.active .nav-num { color: var(--emerald); }
 .nav-subtree {
   margin: 3px 0 5px 12px;
   padding-left: 9px;
@@ -1973,6 +2037,56 @@ input[type="range"] {
 .nav-link.is-current-page.agentic-cur {
   background: var(--emerald-soft);
   color: var(--emerald);
+}
+/* When a current L2 document expands its L3 outline directly beneath it, keep L2 crisp without a competing pill box */
+.nav-link.is-current-page.has-toc {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 700;
+}
+.nav-link.is-current-page.has-toc:hover {
+  background: var(--surface-2);
+}
+.nav-link.is-current-page.has-toc .nav-num {
+  color: var(--accent);
+}
+.nav-link.is-current-page.has-toc.teal-cur {
+  background: transparent;
+  color: var(--teal);
+}
+.nav-link.is-current-page.has-toc.teal-cur .nav-num { color: var(--teal); }
+.nav-link.is-current-page.has-toc.vpto-cur {
+  background: transparent;
+  color: var(--violet);
+}
+.nav-link.is-current-page.has-toc.vpto-cur .nav-num { color: var(--violet); }
+.nav-link.is-current-page.has-toc.agentic-cur {
+  background: transparent;
+  color: var(--emerald);
+}
+.nav-link.is-current-page.has-toc.agentic-cur .nav-num { color: var(--emerald); }
+.nav-tag {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-family: var(--mono);
+  font-size: 9.8px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  line-height: 1.35;
+}
+.nav-tag.tag-a5 {
+  color: var(--violet);
+  background: var(--violet-soft);
+  border-color: var(--violet-bd);
+}
+.nav-tag.tag-wip {
+  color: var(--muted);
+  background: var(--surface-2);
+  border-color: var(--border);
 }
 .concept-grid {
   display: grid;

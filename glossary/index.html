@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../styles.css?v=20261207j" />
+  <link rel="stylesheet" href="../styles.css?v=20261212a" />
 </head>
 <body data-root="../">
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -45,7 +45,7 @@
       </button>
 
       <div class="nav-tree-wrap">
-        <div class="nav-section-lbl">总览</div>
+        <div class="nav-section-lbl">目录</div>
 
         <details class="nav-tree">
           <summary>
@@ -53,33 +53,13 @@
             <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
           </summary>
           <div class="nav-tree-body">
-            <!-- A3 / A5 共有特性与通用后端 -->
             <ul class="nav-list">
-              <li><a class="nav-link" href="../ascend/"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend EmitC（A3 / A5）</span></a></li>
-              <li><a class="nav-link" href="../vpto/"><span class="nav-num" style="color:var(--violet);">→</span><span>Ascend VPTO（A3 / A5）</span></a></li>
-              <li><a class="nav-link" href="../ascend/fractal-nz/"><span class="nav-num" style="color:var(--teal);">→</span><span>分形布局（NZ / ZZ）精解</span></a></li>
-              <li><a class="nav-link" href="../ascend/comm/"><span class="nav-num" style="color:var(--accent);">→</span><span>多卡通信与卸载引擎精解</span></a></li>
+              <li><a class="nav-link" href="../ascend/"><span class="nav-num">·</span><span>Ascend EmitC（A3 / A5）</span></a></li>
+              <li><a class="nav-link" href="../ascend/fractal-nz/"><span class="nav-num">·</span><span>分形布局（NZ / ZZ）精解</span></a></li>
+              <li><a class="nav-link" href="../ascend/comm/"><span class="nav-num">·</span><span>多卡通信与卸载引擎精解</span></a></li>
+              <li><a class="nav-link" href="../ascend/a5/mx-quant/"><span class="nav-num">·</span><span>MX 微缩放分组量化</span><span class="nav-tag tag-a5">A5</span></a></li>
+              <li><a class="nav-link" href="../vpto/"><span class="nav-num">·</span><span>Ascend VPTO</span><span class="nav-tag tag-wip">待更新</span></a></li>
             </ul>
-            <details class="nav-subtree">
-              <summary>
-                <span>Ascend A3</span>
-                <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
-              </summary>
-              <ul class="nav-list">
-                <li><a class="nav-link" href="../ascend/#sec-a3"><span class="nav-num" style="color:var(--amber);">→</span><span>A2 / A3 硬件架构与同步</span></a></li>
-              </ul>
-            </details>
-            <details class="nav-subtree">
-              <summary>
-                <span>Ascend A5</span>
-                <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
-              </summary>
-              <ul class="nav-list">
-                <li><a class="nav-link" href="../ascend/#sec-a5"><span class="nav-num" style="color:var(--violet);">→</span><span>A5 硬件架构与 VReg / BufID</span></a></li>
-                <li><a class="nav-link" href="../ascend/a5/mx-quant/"><span class="nav-num" style="color:var(--teal);">→</span><span>MX 微缩放分组量化精解</span></a></li>
-                <li><a class="nav-link" href="../ascend/comm/#sec-urma"><span class="nav-num" style="color:var(--emerald);">→</span><span>URMA 与 CCU 通信卸载</span></a></li>
-              </ul>
-            </details>
           </div>
         </details>
 
@@ -103,7 +83,7 @@
           </summary>
           <div class="nav-tree-body">
             <ul class="nav-list">
-              <li><a class="nav-link" href="../agentic-chip-design/"><span class="nav-num" style="color:var(--emerald);">→</span><span>Agentic Chip Design</span></a></li>
+              <li><a class="nav-link" href="../agentic-chip-design/"><span class="nav-num">·</span><span>Agentic Chip Design</span><span class="nav-tag tag-wip">待更新</span></a></li>
             </ul>
           </div>
         </details>
@@ -202,10 +182,10 @@
     </div>
   </div>
 
-  <script src="../js/core.js?v=20261207j"></script>
-  <script src="../js/glossary-data.js?v=20261207j"></script>
-  <script src="../js/term-linker.js?v=20261207j"></script>
-  <script src="../js/page-common.js?v=20261207j"></script>
-  <script src="../js/page-glossary.js?v=20261211c"></script>
+  <script src="../js/core.js?v=20261212a"></script>
+  <script src="../js/glossary-data.js?v=20261212a"></script>
+  <script src="../js/term-linker.js?v=20261212a"></script>
+  <script src="../js/page-common.js?v=20261212a"></script>
+  <script src="../js/page-glossary.js?v=20261212a"></script>
 </body>
 </html>

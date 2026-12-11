@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../../../styles.css?v=20261211b" />
+  <link rel="stylesheet" href="../../../styles.css?v=20261212a" />
 </head>
 <body data-root="../../../">
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -45,7 +45,7 @@
       </button>
 
       <div class="nav-tree-wrap">
-        <div class="nav-section-lbl">总览</div>
+        <div class="nav-section-lbl">目录</div>
 
         <details class="nav-tree" open>
           <summary>
@@ -53,45 +53,20 @@
             <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
           </summary>
           <div class="nav-tree-body">
-            <!-- A3 / A5 共有特性与通用后端 -->
             <ul class="nav-list">
-              <li><a class="nav-link" href="../../"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend EmitC（A3 / A5）</span></a></li>
-              <li><a class="nav-link" href="../../../vpto/"><span class="nav-num" style="color:var(--violet);">→</span><span>Ascend VPTO（A3 / A5）</span></a></li>
-              <li><a class="nav-link" href="../../fractal-nz/"><span class="nav-num" style="color:var(--teal);">→</span><span>分形布局（NZ / ZZ）精解</span></a></li>
-              <li><a class="nav-link" href="../../comm/"><span class="nav-num" style="color:var(--accent);">→</span><span>多卡通信与卸载引擎精解</span></a></li>
+              <li><a class="nav-link" href="../../../ascend/"><span class="nav-num">·</span><span>Ascend EmitC（A3 / A5）</span></a></li>
+              <li><a class="nav-link" href="../../../ascend/fractal-nz/"><span class="nav-num">·</span><span>分形布局（NZ / ZZ）精解</span></a></li>
+              <li><a class="nav-link" href="../../../ascend/comm/"><span class="nav-num">·</span><span>多卡通信与卸载引擎精解</span></a></li>
+              <li><a class="nav-link is-current-page has-toc teal-cur" href="./" aria-current="page"><span class="nav-num">●</span><span>MX 微缩放分组量化</span><span class="nav-tag tag-a5">A5</span></a>
+                <ul class="nav-toc toc-teal">
+                  <li><a class="nav-link active" href="#sec-group"><span class="nav-num">01</span><span>32 元素分组与 axis1 / axis0</span></a></li>
+                  <li><a class="nav-link" href="#sec-scale"><span class="nav-num">02</span><span>4 张缓冲与 scaling 倒数计算</span></a></li>
+                  <li><a class="nav-link" href="#sec-window"><span class="nav-num">03</span><span>逐格 2B 与 8 组（16B）读窗</span></a></li>
+                  <li><a class="nav-link" href="#sec-ir"><span class="nav-num">04</span><span>PTO IR、容量速算与自查清单</span></a></li>
+                </ul>
+              </li>
+              <li><a class="nav-link" href="../../../vpto/"><span class="nav-num">·</span><span>Ascend VPTO</span><span class="nav-tag tag-wip">待更新</span></a></li>
             </ul>
-
-            <!-- Ascend A3 子目录 -->
-            <details class="nav-subtree">
-              <summary>
-                <span>Ascend A3</span>
-                <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
-              </summary>
-              <ul class="nav-list">
-                <li><a class="nav-link" href="../../#sec-a3"><span class="nav-num" style="color:var(--amber);">→</span><span>A2 / A3 硬件架构与同步</span></a></li>
-              </ul>
-            </details>
-
-            <!-- Ascend A5 子目录 -->
-            <details class="nav-subtree" open>
-              <summary>
-                <span>Ascend A5</span>
-                <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
-              </summary>
-              <ul class="nav-list">
-                <li><a class="nav-link" href="../../#sec-a5"><span class="nav-num" style="color:var(--violet);">→</span><span>A5 硬件架构与 VReg / BufID</span></a></li>
-                <li><a class="nav-link is-current-page teal-cur" href="./"><span class="nav-num">●</span><span>MX 微缩放分组量化精解</span></a></li>
-              </ul>
-              <ul class="nav-sublist">
-                <li><a class="nav-link active" href="#sec-group"><span class="nav-num">01</span><span>32 元素分组与 axis1 / axis0</span></a></li>
-                <li><a class="nav-link" href="#sec-scale"><span class="nav-num">02</span><span>4 张缓冲与 scaling 倒数计算</span></a></li>
-                <li><a class="nav-link" href="#sec-window"><span class="nav-num">03</span><span>逐格 2B 与 8 组（16B）读窗</span></a></li>
-                <li><a class="nav-link" href="#sec-ir"><span class="nav-num">04</span><span>PTO IR、容量速算与自查清单</span></a></li>
-              </ul>
-              <ul class="nav-list">
-                <li><a class="nav-link" href="../../comm/#sec-urma"><span class="nav-num" style="color:var(--emerald);">→</span><span>URMA 与 CCU 通信卸载</span></a></li>
-              </ul>
-            </details>
           </div>
         </details>
 
@@ -115,7 +90,7 @@
           </summary>
           <div class="nav-tree-body">
             <ul class="nav-list">
-              <li><a class="nav-link" href="../../../agentic-chip-design/"><span class="nav-num" style="color:var(--emerald);">→</span><span>Agentic Chip Design</span></a></li>
+              <li><a class="nav-link" href="../../../agentic-chip-design/"><span class="nav-num">·</span><span>Agentic Chip Design</span><span class="nav-tag tag-wip">待更新</span></a></li>
             </ul>
           </div>
         </details>
@@ -166,7 +141,7 @@
           <div class="hero-eyebrow"><span class="dot"></span><span>ASCEND A5 EXCLUSIVE · OCP MICROSCALING · GROUP-OF-32 · E8M0 / SCALING</span></div>
           <h1>昇腾 A5 MX 微缩放分组量化精解</h1>
           <p class="lead">
-            昇腾 <strong>A5 专属硬件能力</strong>原生支持 <strong>OCP MXFP8 / MXFP4</strong> 微缩放量化（<code>pto.tquant.mx</code>）与块缩放矩阵乘（<code>pto.tmatmul.mx</code>）。本专题通过 <strong>3 组高精度交互动图</strong>，把最底层的分组规则讲透：每 <strong>32 个相邻元素</strong>如何按 <code>axis1 / axis0</code> 打包成 1 组、物理空列（padding）如何决定工作区跨行偏移、1 格 <code>scaling</code>（2B）为何对应 32 个输入元素（64B）并如何由 <code>max</code> 算出 <code>E8M0</code> 与倒数乘数，以及 B16 硬件量化时为什么每次以 <strong>8 组（16B）</strong> 为窗口滑动读取。
+            昇腾 <strong>A5</strong> 原生支持 <strong>OCP MXFP8 / MXFP4</strong> 微缩放量化（<code>pto.tquant.mx</code>）与块缩放矩阵乘（<code>pto.tmatmul.mx</code>）。下文用 <strong>3 组交互动图</strong>拆解 32 元素分组（<code>axis1 / axis0</code>）、<code>max → E8M0 → scaling</code> 倒数计算，以及 Stage 2 写 / Stage 3 读窗与 1-VL（256B）分配下限。
           </p>
           <div class="hero-actions">
             <a class="cta-primary" href="#sec-group">从 01 · 32 元素分组动图开始 →</a>
@@ -201,13 +176,15 @@
           <h2>什么是 MX 分组（Group of 32）：<code>axis1</code> 横切、<code>axis0</code> 竖切与物理空列</h2>
         </div>
         <p class="chapter-intro">
-          OCP 微缩放量化的核心铁律非常简洁：<strong>每 32 个相邻的输入元素打包成“1 组（Group）”</strong>，这一组共同计算并产出 <strong>1 个最大值</strong>（存进临时工作区 <code>max</code>）、<strong>1 个共享指数</strong>（存进正式输出 <code>exp</code>）以及 <strong>1 个倒数缩放倍数</strong>（存进临时工作区 <code>scaling</code>）。按切分方向不同，分为沿列横切的 <code>axis1</code> 与沿行竖切的 <code>axis0</code> 两种模式。
+          每 <strong>32 个相邻输入元素</strong>构成 1 组（Group），共享 1 个组最大值（<code>max</code>）、1 个 <code>E8M0</code> 共享指数（<code>exp</code>）与 1 个倒数缩放倍数（<code>scaling</code>）。按切分方向分为沿列横切（<code>axis1</code>）与沿行竖切（<code>axis0</code>）。
         </p>
 
-        <div class="beginner-box">
-          <strong>两种分组方向的组数速算公式：</strong>
-          <br/>• <strong><code>axis1</code>（沿列横切）</strong>：同一行内每连续 32 列为 1 组 → 总组数 = <code>M × (N ÷ 32)</code>（例如 <code>16×64</code> → <code>16 × 2 = 32</code> 组）。
-          <br/>• <strong><code>axis0</code>（沿行竖切）</strong>：同一列内每连续 32 行为 1 组 → 总组数 = <code>(M ÷ 32) × N</code>（例如 <code>64×64</code> → <code>2 × 64 = 128</code> 组）；当输入列带物理对齐空列（padding）时，每段组行之间须跳过空列，写偏移由<strong>物理列宽 <code>Ps</code></strong> 决定：<code>offset = r_grp × Ps + c</code>。
+        <div class="callout info">
+          <div class="callout-title">两种分组方向的组数公式与约束</div>
+          <p style="margin:0;">
+            • <strong><code>axis1</code>（沿列横切）</strong>：同行每 32 列 1 组 → <code>G = M × (N ÷ 32)</code>（例：<code>16×64</code> → <code>32</code> 组）；紧凑输入（<code>Ps == N</code>）下支持扁平 <code>1×G</code> 工作区。<br/>
+            • <strong><code>axis0</code>（沿行竖切）</strong>：同列每 32 行 1 组 → <code>G = (M ÷ 32) × N</code>（例：<code>64×64</code> → <code>128</code> 组）；PTO IR 要求 <code>exp / max / scaling</code> 使用规范二维形状 <code>valid=[M/32, N]</code>、<code>cols=Ps</code>（存在物理空列时按 <code>offset = r_grp × Ps + c</code> 跨行寻址；图示模式 ③ 中 <code>Ps=4</code> 为原理示意，实机 UB 行须满足 32B 对齐，如 <code>bf16</code> 下 <code>Ps ≥ 16</code>）。
+          </p>
         </div>
 
         <div class="card">
@@ -286,8 +263,18 @@
           <h2>为什么 1 格（2B）对应 32 个数（64B）：缓冲区映射与 <code>scaling</code> 倒数计算</h2>
         </div>
         <p class="chapter-intro">
-          理解微缩放量化时最容易混淆“谁存谁”：<code>scaling</code> 工作区里的 <strong>1 个方块（1 个 <code>bf16</code> = 2 字节）</strong> 并不是把 32 个输入数塞进 2 字节，而是从这 32 个数（<code>32 × 2B = 64B</code>）中算出来的 <strong>1 个共用缩放乘数（倒数倍数）</strong>。硬件执行向量乘法远快于逐元素除法，因此先通过<strong>纯指数位整数减法</strong>算出倒数乘数 <code>scaling = 2^(-shared_exp)</code>，再一次性乘回整组 32 个元素完成量化。
+          <code>scaling</code> 中的 <strong>1 格（2B <code>bf16</code>）</strong>存的是 32 个输入元素（<code>64B</code>）共用的倒数乘数 <code>2^(-shared_exp)</code>。硬件通过纯指数位整数减法免除法求倒数，再做向量乘完成缩放。
         </p>
+
+        <div class="callout info">
+          <div class="callout-title">位级数值示例（OCP MXFP8 · <code>max = 1024.0</code>）</div>
+          <p style="margin:0;">
+            <code>bf16(1024.0)</code> 的 16 位编码为 <code>0x4480</code>（偏置指数 <code>137 = 127 + 10</code>）：<br/>
+            ① 提取指数位：<code>0x4480 &amp; 0x7F80 = 0x4480</code>；减去 E4M3 指数上限 <code>kMaxExp (0x0400 = 8 &lt;&lt; 7)</code> → <code>0x4080</code>；<br/>
+            ② 右移 7 位得正式输出 <code>exp</code>：<code>0x4080 &gt;&gt; 7 = 129 (0x81, E8M0)</code>（即 <code>shared_exp = 2</code>）；<br/>
+            ③ 指数取反得 <code>scaling</code>：<code>kExpBias (0x7F00) - 0x4080 = 0x3E80</code> = <code>bf16(0.25)</code>（即 <code>2⁻²</code>），全程零浮点除法。
+          </p>
+        </div>
 
         <div class="card">
           <div class="card-head">
@@ -363,16 +350,16 @@
               <tr>
                 <td><strong><code>max</code></strong></td>
                 <td>每组挑出的 1 个最大绝对值（<code>bf16</code>）</td>
-                <td>只写临时工作区</td>
+                <td>内部临时工作区（算完即可复用）</td>
                 <td><code>1 × 2B = 2 B</code></td>
-                <td><code>16 × 2B = 32 B</code></td>
+                <td><code>16 × 2B = 32 B</code>（分配下限见第 03 节）</td>
               </tr>
               <tr>
                 <td><strong><code>scaling</code></strong></td>
                 <td>每组共用的 1 个倒数缩放乘数 <code>2^(-exp)</code>（<code>bf16</code>）</td>
-                <td>只写临时工作区</td>
+                <td>内部临时工作区（算完即可复用）</td>
                 <td><code>1 × 2B = 2 B</code></td>
-                <td><code>16 × 2B = 32 B</code></td>
+                <td><code>16 × 2B = 32 B</code>（分配下限 256 B / 1 VL）</td>
               </tr>
               <tr>
                 <td><strong><code>exp</code></strong></td>
@@ -400,7 +387,7 @@
           <h2><code>scaling</code> 工作区读写机制：逐格 2B 与 8 组（16B）硬件读窗</h2>
         </div>
         <p class="chapter-intro">
-          把 <code>scaling</code> 工作区按最小元素粒度（1 格 = 1 个 <code>bf16</code> = 固定 <strong>2 字节</strong>，不可再分）铺成一条纯一维直线内存后，就能一眼看清它的写与读字节账：Stage 2 写阶段按有效组数 <code>G</code> 用谓词掩码精确写入前 <code>G</code> 格（<code>2G</code> 字节）；而 Stage 3 读阶段，硬件每次向量量化指令一口气处理 <strong>256 个 <code>bf16</code> 输入元素</strong>——因为 <code>256 ÷ 32 = 8</code> 组，所以硬件每次固定从 <code>scaling</code> 滑窗读取 <strong>8 格 = 16 字节</strong>！
+          理解 UB 工作区容量必须分清三层边界：① <strong>Stage 2 谓词写</strong>（精确写 <code>2G</code> 字节，不越界踩写）；② <strong>Stage 3 读窗</strong>（FP8 按 <code>E2B_B16</code> 每次读 <strong>8 格 = 16B</strong>，共 <code>⌈G/8⌉×16B</code>；FP4 尾部 <code>1..7</code> 组改走逐组 tail 路径）；③ <strong>1-VL 分配下限</strong>（因 Stage 2 对 <code>max</code> 发无掩码 256B <code>vlds(..., NORM)</code>，PTOAS Verifier 对扁平 B16 OCP <code>scaling</code> 强制要求 <code>alignTo(G, 128)×2B</code>，即至少 <strong>256B = 1 VL</strong>；<code>f32</code> 非展开亦为 <strong>256B</strong>，触发 <code>Unroll2</code> 时需 <strong>512B = 2 VL</strong>）。
         </p>
 
         <div class="card">
@@ -408,7 +395,7 @@
             <h3><span class="sim-tag">SIM M3</span>逐格不省略：<code>scaling</code> 一维内存（格 0..31）写阶段与 8 格（16B）滑窗读阶段</h3>
           </div>
           <p class="card-sub">
-            下图把 32 个连续 2B 格（总计 64B）折成两排展示以便阅读（<strong>格 15 后在 UB 内存里紧挨着格 16，并非二维行列</strong>）。重点切换 <strong><code>9×32</code>（9 组）</strong> 观察：绿色写阶段只写前 9 格（<code>18B</code>），蓝色读窗每次必须框走 8 格（<code>16B</code>），第 2 次读会框走 <code>格 8~15</code>（带 7 格尾部凑整），因此最少需 <code>16 格 = 32B</code>。
+            下图把前 32 个连续 2B 格折成两排展示（<strong>格 15 后紧挨格 16</strong>），演示 Stage 2 谓词写与 Stage 3 <code>E2B_B16</code> 8 格滑窗读的关系；实际声明 <code>scaling</code> Tile 时需同时满足下表的 <strong>256B（1 VL）最小分配下限</strong>。
           </p>
 
           <div class="hud-bar no-term-link">
@@ -431,7 +418,7 @@
           <div class="canvas-wrap"><canvas id="cM3" class="sim" width="920" height="442"></canvas></div>
 
           <div class="info-panel" id="m3Info">
-            <strong>输入 <code>9×32</code>（共 9 组）：</strong>Stage 2 绿色谓词写只落前 <code>9</code> 格（<code>18 B</code>），不越界踩写后方数据；Stage 3 硬件每条量化指令吞吐 <code>256</code> 个 <code>bf16</code>（= 8 组），蓝框固定以 <strong>8 格 = 16 B</strong> 读 <code>2</code> 次（<code>格 0~7</code> 与 <code>格 8~15</code>），因此 <code>scaling</code> 工作区至少预留 <code>16 格 = 32 B</code>。
+            <strong>输入 <code>9×32</code>（共 9 组）：</strong>Stage 2 绿色谓词写落前 <code>9</code> 格（<code>18 B</code>）；Stage 3 FP8 蓝框以 <strong>8 格 = 16 B</strong> 滑窗读 <code>2</code> 次（覆盖 <code>32 B</code>）；实际 UB 分配须满足 PTOAS 1-VL 下限 <code>alignTo(9, 128) × 2B = 256 B</code>。
           </div>
         </div>
 
@@ -441,9 +428,9 @@
               <tr>
                 <th>输入 <code>src</code>（<code>bf16</code>, <code>axis1</code>）</th>
                 <th>有效组数 <code>G = M × (N÷32)</code></th>
-                <th>写阶段写入字节（<code>2G</code>）</th>
-                <th>8 组读窗次数 <code>⌈G / 8⌉</code></th>
-                <th><code>scaling</code> 工作区对齐字节 <code>⌈G / 8⌉ × 16B</code></th>
+                <th>Stage 2 谓词写（<code>2G</code>）</th>
+                <th>Stage 3 <code>E2B_B16</code> 读窗（<code>⌈G/8⌉×16B</code>）</th>
+                <th>PTOAS Verifier / 1-VL 分配下限 <code>align128(G)×2B</code></th>
               </tr>
             </thead>
             <tbody>
@@ -451,36 +438,36 @@
                 <td><code>9 × 32</code></td>
                 <td><code>9</code> 组</td>
                 <td><code>18 B</code>（9 格）</td>
-                <td><code>2</code> 次</td>
-                <td><strong><code>32 B</code></strong>（16 格，含 7 格尾凑整）</td>
+                <td><code>2</code> 次 → <code>32 B</code>（含 7 格尾凑整）</td>
+                <td><strong><code>256 B</code></strong>（128 格 = 1 VL）</td>
               </tr>
               <tr>
                 <td><code>16 × 32</code></td>
                 <td><code>16</code> 组</td>
                 <td><code>32 B</code>（16 格）</td>
-                <td><code>2</code> 次</td>
-                <td><strong><code>32 B</code></strong>（16 格，刚好整除）</td>
+                <td><code>2</code> 次 → <code>32 B</code></td>
+                <td><strong><code>256 B</code></strong>（128 格 = 1 VL）</td>
               </tr>
               <tr>
                 <td><code>16 × 64</code></td>
                 <td><code>32</code> 组</td>
                 <td><code>64 B</code>（32 格）</td>
-                <td><code>4</code> 次</td>
-                <td><strong><code>64 B</code></strong>（32 格，刚好整除）</td>
+                <td><code>4</code> 次 → <code>64 B</code></td>
+                <td><strong><code>256 B</code></strong>（128 格 = 1 VL）</td>
               </tr>
               <tr>
                 <td><code>32 × 64</code></td>
                 <td><code>64</code> 组</td>
                 <td><code>128 B</code>（64 格）</td>
-                <td><code>8</code> 次</td>
-                <td><strong><code>128 B</code></strong>（64 格，刚好整除）</td>
+                <td><code>8</code> 次 → <code>128 B</code></td>
+                <td><strong><code>256 B</code></strong>（128 格 = 1 VL）</td>
               </tr>
               <tr>
                 <td><code>64 × 128</code></td>
                 <td><code>256</code> 组</td>
                 <td><code>512 B</code>（256 格）</td>
-                <td><code>32</code> 次</td>
-                <td><strong><code>512 B</code></strong>（256 格，刚好整除）</td>
+                <td><code>32</code> 次 → <code>512 B</code></td>
+                <td><strong><code>512 B</code></strong>（256 格 = 2 VL）</td>
               </tr>
             </tbody>
           </table>
@@ -494,7 +481,7 @@
           <h2><code>tquant.mx</code> + <code>tmatmul.mx</code> 标准 IR、工作区复用与自查清单</h2>
         </div>
         <p class="chapter-intro">
-          完成 <code>pto.tquant.mx</code> 后，临时工作区 <code>max</code> 与 <code>scaling</code> 生命周期立即结束，可供后续算子通过连续 UB 内存池复用；正式产出的压缩数据 <code>dst</code> 与 1 字节 <code>exp</code>（<code>f8E8M0FNU</code>）则经 <code>L1 → L0A/L0B</code> 与 <code>ScaleL/ScaleR</code> 直接喂给 Cube 执行 <code>pto.tmatmul.mx</code> 边乘边缩放。
+          <code>pto.tquant.mx</code> 在 UB 产出 <code>ui8</code>（MXFP8）或 <code>!pto.f4E2M1x2</code>（MXFP4）数据及 <code>ui8</code> 块指数 <code>exp</code>；临时工作区 <code>max</code> 与 <code>scaling</code> 算完即可复用。送往 Cube <code>pto.tmatmul.mx</code> 时，需经 <code>pto.tmov</code>（X→ZZ）或 <code>!pto.f8E8M0</code> 缩放视图（<code>loc=scaling</code>, <code>fractal=32</code>）进入硬件 <code>ScaleLeft / ScaleRight</code>。
         </p>
 
         <div class="grid-2">
@@ -516,9 +503,11 @@
         </div>
 
         <div class="callout" style="margin-top:18px;">
-          <div class="callout-title">UB 临时工作区（<code>max</code> / <code>scaling</code>）复用要点：连续内存 vs 带跨距 <code>strided_subview</code></div>
+          <div class="callout-title">UB 工作区形状约束与关键边界（<code>axis0</code> · FP4 · Padded B16）</div>
           <p style="margin:0;">
-            底层微缩放向量指令对 <code>max</code> 与 <code>scaling</code> 按<strong>连续一维指针偏移</strong>读写，因此将一块容量充足的连续 UB 临时池按任意等价形状（如 <code>1×128</code> 与 <code>2×64</code>）切片复用都是安全的；但绝不可将带行间空洞的<strong>非连续 <code>strided_subview</code></strong> 作为工作区传入，否则连续指针写回会越过有效列直接覆盖相邻子视图数据。
+            • <strong>形状约束</strong>：物理上 <code>Ps == N</code> 时 <code>2×N</code> 与 <code>1×(2N)</code> 字节等价，但 PTO IR 校验中 <code>axis0</code> 要求 <code>exp / max / scaling</code> 使用规范二维 <code>valid=[M/32, N]</code>、<code>cols=Ps</code>（拒绝扁平 <code>1×2N</code>）；仅紧凑 <code>axis1</code> 允许扁平 <code>1×G</code>（且 B16 <code>axis1</code> 须用扁平 <code>exp</code>）。禁止传入带行间空洞的 <code>strided_subview</code>。<br/>
+            • <strong>MXFP4 打包约束</strong>：仅支持 <code>f16/bf16</code> 源（不支持 <code>f32</code>），逻辑列须满足 <code>Cols % 64 == 0</code>，IR 中 <code>dst</code> 类型为 <code>!pto.f4E2M1x2</code> 且物理列 <code>dst.cols == Ps / 2</code>。<br/>
+            • <strong>Padded B16 副作用 &amp; <code>interleave</code></strong>：当 B16 <code>src</code> 含物理空列时，<code>tquant.mx</code> 会就地清零 <code>src</code> 空列（具有 <code>Read+Write</code> 副作用）；<code>axis0</code> 另支持 <code>interleave = true</code>（要求 <code>M % 64 == 0</code>，B16 专用，<code>exp</code> 有效形状 <code>[M/64, 2N]</code>）。
           </p>
         </div>
 
@@ -533,19 +522,19 @@
             </thead>
             <tbody>
               <tr>
-                <td><strong>1. 明确分组轴 <code>grpAxis</code></strong></td>
-                <td>左矩阵激活一般用 <code>axis1</code>（沿 K 维横切，每行 <code>N÷32</code> 组）；右矩阵按布局选择 <code>axis0</code> 或 <code>axis1</code></td>
-                <td>分组方向选反会导致 <code>exp</code> 与 Cube 32-K 块错位</td>
+                <td><strong>1. 分组轴 <code>grpAxis</code> 与 <code>exp</code> 形状</strong></td>
+                <td><code>axis1</code>（B16 须扁平 <code>exp: 1×G</code>）；<code>axis0</code> 须规范二维 <code>valid=[M/32, N], cols=Ps</code></td>
+                <td>方向或形状不匹配会被 Verifier 拦截或导致 32-K 块错位</td>
               </tr>
               <tr>
-                <td><strong>2. 区分“临时工作区”与“正式输出”</strong></td>
-                <td><code>max / scaling</code> 仅在 <code>tquant.mx</code> 内部使用，算完即可释放复用；只有 <code>dst</code> 和 <code>exp</code> 送往后续 <code>tmatmul.mx</code></td>
-                <td>误留长生命周期会白占 UB 容量</td>
+                <td><strong>2. 区分 <code>tquant.mx</code> 与 <code>tmatmul.mx</code> 类型</strong></td>
+                <td><code>tquant.mx</code> 的 MXFP8 <code>dst</code> 与 <code>exp</code> 须为 <code>i8/ui8</code>（MXFP4 为 <code>!pto.f4E2M1x2</code>）；Cube 缩放视图使用 <code>!pto.f8E8M0</code>（<code>loc=scaling, fractal=32</code>）</td>
+                <td>在 <code>tquant.mx</code> 中直接写 <code>f8E4M3FN / f8E8M0</code> 会触发类型校验报错</td>
               </tr>
               <tr>
-                <td><strong>3. 算清 8 组读窗与物理空列容量</strong></td>
-                <td><code>axis1</code> <code>bf16</code> <code>scaling</code> 须满足 <code>⌈G/8⌉ × 16B</code>；<code>axis0</code> 含空列时须按物理列宽 <code>(M÷32) × Ps</code> 预留</td>
-                <td>容量不足会导致尾部滑窗读或跨行写越界</td>
+                <td><strong>3. 满足 1-VL / 2-VL 最小分配下限</strong></td>
+                <td>扁平 B16 OCP <code>scaling</code> 须 <code>alignTo(G, 128)×2B</code>（最小 <strong>256B</strong>）；<code>f32</code> 非展开 256B、<code>Unroll2</code> 时 <strong>512B</strong>；<code>axis0</code> 含空列按 <code>(M÷32)×Ps</code></td>
+                <td>容量不足会导致全 VL 读（<code>vlds NORM</code>）或跨行写越界</td>
               </tr>
               <tr>
                 <td><strong>4. 工作区保持物理连续</strong></td>
@@ -566,8 +555,8 @@
             <span class="term-pager-title">多卡通信与卸载引擎精解</span>
           </a>
           <a class="term-pager-btn is-next" href="../../../vpto/">
-            <span class="term-pager-dir">深入了解 VPTO 后端 →</span>
-            <span class="term-pager-title">Ascend VPTO（50 Ops）</span>
+            <span class="term-pager-dir">Ascend VPTO →</span>
+            <span class="term-pager-title">Ascend VPTO（待更新）</span>
           </a>
         </nav>
       </section>
@@ -588,10 +577,10 @@
     </div>
   </div>
 
-  <script src="../../../js/core.js?v=20261210a"></script>
-  <script src="../../../js/glossary-data.js?v=20261210a"></script>
-  <script src="../../../js/term-linker.js?v=20261210a"></script>
-  <script src="../../../js/page-common.js?v=20261210a"></script>
-  <script src="../../../js/page-ascend-mx.js?v=20261211c"></script>
+  <script src="../../../js/core.js?v=20261212a"></script>
+  <script src="../../../js/glossary-data.js?v=20261212a"></script>
+  <script src="../../../js/term-linker.js?v=20261212a"></script>
+  <script src="../../../js/page-common.js?v=20261212a"></script>
+  <script src="../../../js/page-ascend-mx.js?v=20261212a"></script>
 </body>
 </html>

@@ -321,7 +321,7 @@ function drawF1(ctx, t) {
     } else {
       drawPacket(ctx, { x: cx1(4), y: 192 }, { x: (cx1(4) + cx1(7)) / 2, y: 184 }, { x: cx1(7), y: 192 }, pCol1, th.green, 'Col 1');
     }
-    txt(ctx, '一维内存永远只有一根线，NZ 就是“列优先把 8 块砖排成一列火车”', 632, 114, th.muted, 11, 'center', '600');
+    txt(ctx, '一维显存按线性地址排布，NZ 即“列优先依次存完 8 块砖”', 632, 114, th.muted, 11, 'center', '600');
   } else if (step === 1) {
     rrect(ctx, 404, 98, 464, 98, 10, th.blueFill, th.blue, 1.5);
     txt(ctx, '放大一块砖 #0（偏移 0..255）：d3 = 16 行 × d4 = 16 列', 636, 122, th.blueText, 11.8, 'center', '800', true);
@@ -738,7 +738,7 @@ const F3_SPECS = {
       ok: true,
       verdict: '✅ 合法（须配置 pre_quant）',
       verdictCls: 'warn',
-      reg: 'Xt[42]=0 · Xt[38:34]=F322F16(1) / F322BF16(16)',
+      reg: 'Xt[42]=0 · Xt[38:34](+A5 Xt[29])=F322F16(1)/F322BF16(16)',
       brickSize: '16 × 16 × 2B = 512 B (32B/行)',
       srcTitle: 'L0C 累加器物理分形',
       srcSub: '16 行 × 16 列 · f32 (1024 B)',
@@ -748,7 +748,7 @@ const F3_SPECS = {
       dstTitle: 'GM NZ 目标砖块（f16/bf16 · C0=16）',
       dstKind: 'quant_16x16',
       dstRowBytes: '32 B / 行 (16 × 2B)',
-      info: '<strong>Acc (L0C) → GM · <code>f32 → f16 / bf16</code>（<code>C0 = 16</code>）：</strong>FixPipe 随路将 <code>f32</code> 转为 <code>f16 / bf16</code>，16 列刚好 <code>16 × 2B = 32B</code>（无需拆列）。关键要点是在 <code>Xt[38:34]</code> 显式编码 <code>F322F16 (1)</code> 或 <code>F322BF16 (16)</code>，不可留空为 <code>NoQuant</code>。'
+      info: '<strong>Acc (L0C) → GM · <code>f32 → f16 / bf16</code>（<code>C0 = 16</code>）：</strong>FixPipe 随路将 <code>f32</code> 转为 <code>f16 / bf16</code>，16 列刚好 <code>16 × 2B = 32B</code>（无需拆列）。关键要点是配置 6-bit <code>quantPre</code>（低 5 位在 <code>Xt[38:34]</code>，A5 高位在 <code>Xt[29]</code>），显式设为 <code>F322F16 (1)</code> 或 <code>F322BF16 (16)</code>，不可留空为 <code>NoQuant</code>。'
     }
   },
   dma: {
@@ -784,7 +784,7 @@ const F3_SPECS = {
       dstTitle: 'GM NZ (C0 = 16) — 普通 DMA 不支持 ❌',
       dstKind: 'reject',
       dstRowBytes: 'Vec/Mat 须改为 C0 = 8',
-      info: '<strong>❌ 为什么检查放在 <code>tload / tstore</code> 而非 <code>make_tensor_view</code>？</strong>同一张 <code>C0=16</code> 的 <code>f32</code> NZ 视图对 <code>Acc FixPipe</code> 完全合法，只对普通 <code>Vec / Mat DMA</code> 不合法，因此需按消费端内存层级判定。'
+      info: '<strong>❌ PTOAS IR vs <code>pto-isa</code> C++ 的 C0 规则：</strong>在 PTOAS IR 中，带 <code>#pto.layout&lt;nz&gt;</code> 的 <code>make_tensor_view</code> 严格校验规范宽度 <code>shape[4] == 32 / sizeof(T)</code>（<code>f32</code> 为 <code>8</code>），普通 Vec/Mat DMA 也仅支持 32B 块宽；<code>C0=16</code> 属于 <code>pto-isa</code> C++ <code>TStoreAccNZ</code> / FixPipe 原生模式。'
     },
     dma_f16_c16: {
       btn: 'f16 / bf16 (C0=16 ✅)',
@@ -1032,11 +1032,11 @@ const F4_STEPS_META = [
 const F4_META = {
   correct: {
     shape: 'shape=[1,2,2,16,16] · stride[1]=1024',
-    stride: '1024（直接透传父 stride[1] ✅）',
+    stride: '1024（编码父 stride[1] ✅）',
     strideCls: 'ok',
     outcome: '✅ C0 落 #0,#1/#4,#5 · C1 落 #2,#3/#6,#7 零冲突',
     outcomeCls: 'ok',
-    info: '<strong>✅ 正确方式（按行切分 + 透传父 <code>stride[1] = 1024</code>）：</strong><code>partition_view</code> 保持父矩阵列块跨度 <code>1024</code>，写入硬件描述符 <code>Xm[63:32]</code> 后，Core 0 写完 <code>#0,#1</code> 跳 <code>+1024</code> 精准落盘 <code>#4,#5</code>；Core 1 从基址 <code>+512</code> 写完 <code>#2,#3</code> 同样跳 <code>+1024</code> 落盘 <code>#6,#7</code>，双核完全互不干扰。'
+    info: '<strong>✅ 正确方式（按行切分 + 编码父 <code>stride[1] = 1024</code>）：</strong>硬件描述符 <code>Xm[63:32]</code> 写入父列块跨度 <code>1024</code> 后，Core 0 写完 <code>#0,#1</code> 跳 <code>+1024</code> 落盘 <code>#4,#5</code>，Core 1 落盘 <code>#6,#7</code>，双核互不干扰。注：Vec/Mat NZ 自动透传父 <code>gStride1</code>；当前 <code>pto-isa</code> <code>TStoreAccNZ</code> 默认仍算紧凑 <code>d2×16×C0</code>，需按列切 <code>d1</code>、写 ND 或显式写 <code>Xm[63:32]</code>。'
   },
   wrong: {
     shape: 'shape=[1,2,2,16,16] · stride[1]=1024',
@@ -1101,7 +1101,7 @@ function getF4CodeDef() {
           ['uint32_t mSize = 32, nSize = 32;', 0],
           ['// ② 丢弃父 stride[1]=1024，误算为 512 ❌', 1],
           ['uint32_t badStride = 2 * 16 * 16; // = 512!', 1],
-          ['uint64_t xm = (uint64_t(badStride)<<32)|(nSize<<4);', 1],
+          ['uint64_t xm = (uint64_t(badStride)<<32)|(uint64_t(mSize)<<16)|(nSize<<4);', 1],
           ['// ③ 写第 0 列块 #0,#1 (offset 0..511)', 2],
           ['copy_matrix_cc_to_gm(gmBase, l0c, xm, xt);', 2],
           ['// ④ 写完 #0,#1 仅跳 +512 → 撞进 Core 1!', 3],
@@ -1133,7 +1133,7 @@ function getF4CodeDef() {
         ['// ✅ 正确：按行切 d2 透传父 stride[1] = 1024', -1],
         [`// ① ${isC1Only ? 'Core 1 (d2=2,3 基址+512)' : 'Core 0 (d2=0,1 基址+0)'}`, 0],
         [`auto dst = gmBase + ${isC1Only ? '512 /*#2*/' : '0 /*#0*/'};`, 0],
-        ['// ② Xm[63:32] 直接编入父 stride[1] = 1024 ✓', 1],
+        ['// ② Xm[63:32] 编入父 stride[1] = 1024 (注: 当前 pto-isa TStoreAccNZ 默认紧凑步长)', 1],
         ['uint32_t dstStride = gStride1; // 1024 (非 512!)', 1],
         ['uint64_t xm = (uint64_t(dstStride)<<32)|(32<<16)|(32<<4);', 1],
         [`// ③ FixPipe 写第 0 列块 ${isC1Only ? '#2,#3' : '#0,#1'}`, 2],
@@ -1770,7 +1770,7 @@ document.addEventListener('DOMContentLoaded', () => {
       { type: 'page', title: '昇腾 · 多卡通信与卸载引擎精解（A3 / A5）', sub: 'AIV / SDMA / URMA / RDMA / CCU · SMMU 寻址 · A5 灵衢与片上 MS 融合', href: '../comm/', pillCls: 'pill-ascend', pillText: 'A3 / A5 共有' },
       { type: 'page', title: '昇腾 A5 · MX 微缩放分组量化精解', sub: 'Group-of-32 · axis1 / axis0 · E8M0 & scaling · 8 组（16B）读窗', href: '../a5/mx-quant/', pillCls: 'pill-vpto', pillText: 'A5 独有' },
       { type: 'page', title: '返回：Ascend EmitC 完整指南', sub: 'A2/A3/A5 架构动图 · PlanMemory · InsertSync · 118 Ops', href: '../', pillCls: 'pill-ascend', pillText: '昇腾 A3/A5' },
-      { type: 'page', title: '昇腾 · Ascend VPTO 原生后端', sub: 'TileLib/SoftOps · VMI/VMIPAT · 32-VReg 调度/Remat · 50 Ops', href: '../../vpto/', pillCls: 'pill-vpto', pillText: '昇腾 VPTO' },
+      { type: 'page', title: '昇腾 · Ascend VPTO 原生后端（待更新）', sub: 'VPTO 专题内容待更新，敬请期待', href: '../../vpto/', pillCls: 'pill-vpto', pillText: '待更新' },
       { type: 'page', title: '返回：总览页', sub: '昇腾 (A3/A5/VPTO) · WSE (Linx/pyCircuit) · Agentic Chip Design', href: '../../', pillCls: 'pill-slate', pillText: '总览' },
       { type: 'page', external: true, title: 'WSE · Linx Backend 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验', href: LINX_PRIVATE_SITE_URL, pillCls: 'pill-linx', pillText: 'WSE 私有站' },
       { type: 'page', external: true, title: 'WSE · pyCircuit 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验（与 Linx 同门禁）', href: PYCIRCUIT_PRIVATE_SITE_URL, pillCls: 'pill-pycircuit', pillText: 'WSE 私有站' },
@@ -1781,45 +1781,51 @@ document.addEventListener('DOMContentLoaded', () => {
     codeBlocks: {
       codeFtoIr: {
         lang: 'pto',
-        text: `// 父 GM 矩阵：64行 × 32列 f32，NZ 布局 (C0 = 16)
-// 5D shape = [1, 2, 4, 16, 16]，strides = [2048, 1024, 256, 16, 1]
+        text: `// PTOAS IR 规范 NZ 视图：shape[4] 必须满足 C0 = 32 / sizeof(T)
+// 同一张 64行 × 32列 f32 矩阵在 IR 规范 NZ 下为 C0 = 8（N1 = 4 列块）
+// 5D shape = [1, 4, 4, 16, 8]，strides = [2048, 512, 128, 8, 1]
+// （若为 f16 则 C0 = 16；f32/i32 的 C0 = 16 见右侧 pto-isa C++ FixPipe 模式）
 %tv = pto.make_tensor_view %gm_ptr,
-      shape = [%c1, %c2, %c4, %c16, %c16],
-      strides = [%c2048, %c1024, %c256, %c16, %c1]
+      shape = [%c1, %c4, %c4, %c16, %c8],
+      strides = [%c2048, %c512, %c128, %c8, %c1]
       {layout = #pto.layout<nz>}
-      : !pto.tensor_view<1x2x4x16x16xf32>
+      : !pto.tensor_view<1x4x4x16x8xf32>
 
 // Core 0 按行切出上半 32×32（d2: 4 -> 2）
-// 子分区形状为 [1, 2, 2, 16, 16]，真实列块跨度 stride[1] 保持 1024
+// 子分区形状为 [1, 4, 2, 16, 8]，真实列块跨度 stride[1] 保持 512
 %part = pto.partition_view %tv,
         offsets = [%c0, %c0, %c0, %c0, %c0],
-        sizes   = [%c1, %c2, %c2, %c16, %c16]
-        : !pto.tensor_view<1x2x4x16x16xf32>
-       -> !pto.partition_tensor_view<1x2x2x16x16xf32>
+        sizes   = [%c1, %c4, %c2, %c16, %c8]
+        : !pto.tensor_view<1x4x4x16x8xf32>
+       -> !pto.partition_tensor_view<1x4x2x16x8xf32>
 
-// L0C 累加器 32×32 f32 -> 写回 GM NZ 子分区
-%acc = pto.alloc_tile : !pto.tile_buf<loc=acc, dtype=f32, rows=32, cols=32>
-pto.tstore ins(%acc : !pto.tile_buf<loc=acc, dtype=f32, rows=32, cols=32>)
-           outs(%part : !pto.partition_tensor_view<1x2x2x16x16xf32>)`
+// Vec (UB) -> GM NZ：TStoreVecNZ / TStoreUb2gmNz2nz 自动透传父 gStride1 = 512
+%ub = pto.alloc_tile : !pto.tile_buf<vec, 32x32xf32>
+pto.tstore ins(%ub : !pto.tile_buf<vec, 32x32xf32>)
+           outs(%part : !pto.partition_tensor_view<1x4x2x16x8xf32>)`
       },
       codeHwReg: {
         lang: 'cpp',
-        text: `// FixPipe L0C -> GM (NZ) 硬件指令描述符 Xm / Xt 关键位域
+        text: `// FixPipe L0C -> GM (NZ) 硬件指令描述符 Xm / Xt 关键位域（pto-isa C++）
 // 1. 维度与跨列块步长 (Xm):
 //    Xm[15:4]  = nSize     (本例 validCol = 32)
 //    Xm[31:16] = mSize     (本例 validRow = 32)
-//    Xm[63:32] = dstStride (须取父视图真实 stride[1] = 1024；A2/A3 为 32B 块数)
-uint32_t dstStride = static_cast<uint32_t>(gStride1); // = 1024 (不可按 d2=2 算成 512)
+//    Xm[63:32] = dstStride (须取父视图真实 gStride1；A2/A3 为 32B 块数 >> 3)
+//    注意：当前 pto-isa TStoreAccNZ/TStoreAccNz2nz 默认按紧凑 d2*16*C0 计算，
+//         多核按行切 d2 且 d1 > 1 时需按列切 d1、输出 ND 或显式写入 gStride1
+uint32_t dstStride = static_cast<uint32_t>(gStride1); // 1024 (不可按 d2=2 算成 512)
 uint64_t xmReg = ((static_cast<uint64_t>(nSize) & 0xfff) << 4)
                | ((static_cast<uint64_t>(mSize) & 0xffff) << 16)
                | ((static_cast<uint64_t>(dstStride) & 0xffffffff) << 32);
 
 // 2. 通道拆列与随路转换控制位 (Xt):
 //    Xt[15:0]  = srcStride      (L0C 源列块跨度)
-//    Xt[33:32] = unitFlagCtrl   (M <-> FIX 硬件握手)
-//    Xt[38:34] = quantPre       (NoQuant=0, F322F16=1, F322BF16=16)
+//    Xt[29]    = quantPre[5]    (A5 扩展高位：(quantPre >> 5) & 0x1)
+//    Xt[33:32] = unitFlagCtrl   (M <-> FIX 2-bit 硬件握手)
+//    Xt[38:34] = quantPre[4:0]  (NoQuant=0, F322F16=1, F322BF16=16)
 //    Xt[42]    = channelSplitEn (仅 f32->f32 且 C0==8 时置 1；i32 恒为 0)
 uint64_t xtReg = srcStride
+               | (static_cast<uint64_t>((quantPre >> 5) & 0x1) << 29)
                | (static_cast<uint64_t>(unitFlagCtrl & 0x3) << 32)
                | (static_cast<uint64_t>(quantPre & 0x1f) << 34)
                | (static_cast<uint64_t>(channelSplitEn & 0x1) << 42);

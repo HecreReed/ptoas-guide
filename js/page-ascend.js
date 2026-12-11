@@ -377,10 +377,10 @@ const A3_IRS = {
     title: 'EQUIVALENT PTO IR · SOFTMAX (A3)',
     lines: [
       ['// A2/A3 Softmax: UB-to-UB + EventID/Barrier', -1],
-      ['%ub_x = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x64>', -1],
-      ['%rmax = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x1>', -1],
-      ['%rsum = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x1>', -1],
-      ['%ub_y = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x64>', -1],
+      ['%ub_x = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>', -1],
+      ['%rmax = pto.alloc_tile : !pto.tile_buf<vec, 32x1xf32, blayout=col_major>', -1],
+      ['%rsum = pto.alloc_tile : !pto.tile_buf<vec, 32x1xf32, blayout=col_major>', -1],
+      ['%ub_y = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>', -1],
       ['// ① MTE2 搬入 X→UB + RAW EventID0', 0],
       ['pto.tload ins(%gm_x) outs(%ub_x)', 0],
       ['pto.set_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]', 0],
@@ -409,11 +409,11 @@ const A3_IRS = {
     title: 'EQUIVALENT PTO IR · TMATMUL (A3)',
     lines: [
       ['// A2/A3 TMatmul: EventID + Unit Flag (K-loop)', -1],
-      ['%l1_a = pto.alloc_tile : !pto.tile_buf<mat, f16, 64x64>', -1],
-      ['%l0a  = pto.alloc_tile : !pto.tile_buf<left, f16, 64x64>', -1],
-      ['%l0b  = pto.alloc_tile : !pto.tile_buf<right, f16, 64x64>', -1],
-      ['%bt   = pto.alloc_tile : !pto.tile_buf<bias, f32, 1x64>', -1],
-      ['%l0c  = pto.alloc_tile : !pto.tile_buf<acc, f32, 64x64>', -1],
+      ['%l1_a = pto.alloc_tile : !pto.tile_buf<mat, 64x64xf16>', -1],
+      ['%l0a  = pto.alloc_tile : !pto.tile_buf<left, 64x64xf16>', -1],
+      ['%l0b  = pto.alloc_tile : !pto.tile_buf<right, 64x64xf16>', -1],
+      ['%bt   = pto.alloc_tile : !pto.tile_buf<bias, 1x64xf32>', -1],
+      ['%l0c  = pto.alloc_tile : !pto.tile_buf<acc, 64x64xf32>', -1],
       ['// ① MTE2 搬入 A/B→L1(512KB) + RAW E0', 0],
       ['pto.tload ins(%gm_a) outs(%l1_a)', 0],
       ['pto.tload ins(%gm_b) outs(%l1_b)', 0],
@@ -427,9 +427,9 @@ const A3_IRS = {
       ['// ③ Cube 累加→L0C(128KB) + 置位 Unit Flag', 2],
       ['pto.wait_flag[<PIPE_MTE1>, <PIPE_M>, <EVENT_ID1>]', 2],
       ['pto.tmatmul.bias ins(%l0a, %l0b, %bt) outs(%l0c)', 2],
-      ['// Unit Flag M→FIX (SET)：1-bit 硬件握手', 2],
+      ['// Unit Flag M→FIX (check_and_set)：2-bit 硬件控制域', 2],
       ['// ④ FixPipe 融合 FP(2KB) 写出并清零 Unit Flag', 3],
-      ['pto.tstore ins(%l0c) outs(%gm_c)  // PIPE_FIX (CLR)', 3],
+      ['pto.tstore ins(%l0c) outs(%gm_c)  // PIPE_FIX (check_and_clear)', 3],
       ['// ⑤ K-loop WAR：释放 L0A/L0B 供下轮预取', 4],
       ['pto.set_flag[<PIPE_M>, <PIPE_MTE1>, <EVENT_ID2>]', 4],
       ['pto.wait_flag[<PIPE_M>, <PIPE_MTE1>, <EVENT_ID2>]', 4]
@@ -474,59 +474,62 @@ const A5_IRS = {
     title: 'EQUIVALENT PTO IR · SOFTMAX (A5)',
     lines: [
       ['// A5 Softmax: 32-VReg 融合 + BufID + mem_bar', -1],
-      ['%ub_x = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x64>', -1],
-      ['%ub_y = pto.alloc_tile : !pto.tile_buf<vec, f32, 32x64>', -1],
+      ['%ub_x = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>', -1],
+      ['%ub_y = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>', -1],
       ['// ① MTE2 凭硬件 BufID B0 搬入 X→UB 并移交 V', 0],
-      ['pto.get_buf[<PIPE_MTE2>, 0]', 0],
+      ['pto.get_buf["PIPE_MTE2", 0, 0]', 0],
       ['pto.tload ins(%gm_x) outs(%ub_x)', 0],
-      ['pto.rls_buf[<PIPE_MTE2>, 0]', 0],
+      ['pto.rls_buf["PIPE_MTE2", 0, 0]', 0],
       ['// ② Vector 取 B0，通过 vlds 载入 32×256B VReg', 1],
-      ['pto.get_buf[<PIPE_V>, 0]', 1],
-      ['pto.vecscope {', 1],
+      ['pto.get_buf["PIPE_V", 0, 0]', 1],
+      ['pto.strict_vecscope {', 1],
       ['  %vx = pto.vlds %ptr_x : !pto.vreg<64xf32>', 1],
       ['  // ③ 全链融合驻留 VReg↔SIMD（0 UB 写回·免 barrier）', 2],
-      ['  %vm  = pto.vmi.reduce_max %vx : !pto.vreg<64xf32>', 2],
-      ['  %vs  = pto.vsub %vx, %vm      : !pto.vreg<64xf32>', 2],
-      ['  %ve  = pto.vmi.exp %vs        : !pto.vreg<64xf32>', 2],
-      ['  %vsm = pto.vmi.reduce_sum %ve : !pto.vreg<64xf32>', 2],
-      ['  %vy  = pto.vdiv %ve, %vsm     : !pto.vreg<64xf32>', 2],
+      ['  %vm  = pto.vcgmax %vx          : !pto.vreg<64xf32>', 2],
+      ['  %vs  = pto.vsub %vx, %vm       : !pto.vreg<64xf32>', 2],
+      ['  %ve  = pto.vexp %vs            : !pto.vreg<64xf32>', 2],
+      ['  %vsm = pto.vcgadd %ve          : !pto.vreg<64xf32>', 2],
+      ['  %vy  = pto.vdiv %ve, %vsm      : !pto.vreg<64xf32>', 2],
       ['  // ④ 仅最终 Y 经 vsts 写回 UB + mem_bar 保序', 3],
       ['  pto.vsts %vy, %ptr_y : !pto.vreg<64xf32>', 3],
-      ['  pto.mem_bar <VST_VLD>', 3],
+      ['  pto.mem_bar "VST_VLD"', 3],
       ['}', 3],
-      ['pto.rls_buf[<PIPE_V>, 0]', 3],
+      ['pto.rls_buf["PIPE_V", 0, 0]', 3],
       ['// ⑤ MTE3 凭 B0 写出 Y→GM，rls_buf 自动 WAR', 4],
-      ['pto.get_buf[<PIPE_MTE3>, 0]', 4],
+      ['pto.get_buf["PIPE_MTE3", 0, 0]', 4],
       ['pto.tstore ins(%ub_y) outs(%gm_y)', 4],
-      ['pto.rls_buf[<PIPE_MTE3>, 0]', 4]
+      ['pto.rls_buf["PIPE_MTE3", 0, 0]', 4]
     ]
   },
   tmatmul: {
     title: 'EQUIVALENT PTO IR · TMATMUL.MX (A5)',
     lines: [
       ['// A5 TMatmul.mx: MXFP8/4 + BufID + Unit Flag', -1],
-      ['%l0a = pto.alloc_tile : !pto.tile_buf<left, f8E4M3FN, 64x128>', -1],
-      ['%sa  = pto.alloc_tile : !pto.tile_buf<scale_left, f8E8M0FNU, 64x4>', -1],
-      ['%l0b = pto.alloc_tile : !pto.tile_buf<right, f8E4M3FN, 128x64>', -1],
-      ['%sb  = pto.alloc_tile : !pto.tile_buf<scale_right, f8E8M0FNU, 4x64>', -1],
-      ['%l0c = pto.alloc_tile : !pto.tile_buf<acc, f32, 64x64>', -1],
+      ['%l0a = pto.alloc_tile : !pto.tile_buf<left, 64x128xf8E4M3FN>', -1],
+      ['%sa  = pto.alloc_tile : !pto.tile_buf<scaling, 64x4x!pto.f8E8M0, blayout=row_major, slayout=row_major, fractal=32>', -1],
+      ['%l0b = pto.alloc_tile : !pto.tile_buf<right, 128x64xf8E4M3FN>', -1],
+      ['%sb  = pto.alloc_tile : !pto.tile_buf<scaling, 4x64x!pto.f8E8M0, blayout=col_major, slayout=col_major, fractal=32>', -1],
+      ['%l0c = pto.alloc_tile : !pto.tile_buf<acc, 64x64xf32>', -1],
       ['// ① MTE2 统一经 L2→L1 搬入数据与 E8M0 (BufID B0)', 0],
-      ['pto.get_buf[<PIPE_MTE2>, 0]', 0],
-      ['pto.tload ins(%gm_a, %gm_sa) outs(%l1_a, %l1_sa)', 0],
-      ['pto.rls_buf[<PIPE_MTE2>, 0]', 0],
-      ['// ② MTE1 同步喂入 L0A/B + ScaleL/R(4KB) + BT(4KB)', 1],
-      ['pto.get_buf[<PIPE_MTE1>, 0]', 1],
-      ['pto.tmov ins(%l1_a, %l1_sa) outs(%l0a, %sa)', 1],
-      ['pto.tmov ins(%l1_b, %l1_sb) outs(%l0b, %sb)', 1],
-      ['pto.rls_buf[<PIPE_MTE1>, 1]', 1],
+      ['pto.get_buf["PIPE_MTE2", 0, 0]', 0],
+      ['pto.tload ins(%gm_a) outs(%l1_a)', 0],
+      ['pto.tload ins(%gm_sa) outs(%l1_sa)', 0],
+      ['pto.rls_buf["PIPE_MTE2", 0, 0]', 0],
+      ['// ② MTE1 搬入 L0A(NZ)/L0B(ZN) + ScaleL/R(4KB)', 1],
+      ['pto.get_buf["PIPE_MTE1", 0, 0]', 1],
+      ['pto.tmov ins(%l1_a) outs(%l0a)', 1],
+      ['pto.tmov ins(%l1_sa) outs(%sa)', 1],
+      ['pto.tmov ins(%l1_b) outs(%l0b)', 1],
+      ['pto.tmov ins(%l1_sb) outs(%sb)', 1],
+      ['pto.rls_buf["PIPE_MTE1", 1, 0]', 1],
       ['// ③ Cube MX 原生微缩放乘加→256KB L0C + Unit Flag', 2],
-      ['pto.get_buf[<PIPE_M>, 1]', 2],
+      ['pto.get_buf["PIPE_M", 1, 0]', 2],
       ['pto.tmatmul.mx ins(%l0a, %sa, %l0b, %sb) outs(%l0c)', 2],
-      ['// Unit Flag M→FIX (SET)', 2],
+      ['// Unit Flag M→FIX (check_and_set)', 2],
       ['// ④ FixPipe 融合 4KB FP Buffer 写出并清零 Unit Flag', 3],
-      ['pto.tstore ins(%l0c) outs(%gm_c)  // PIPE_FIX (CLR)', 3],
+      ['pto.tstore ins(%l0c) outs(%gm_c)  // PIPE_FIX (check_and_clear)', 3],
       ['// ⑤ rls_buf(B1) 自动 WAR · 下轮 K-slice 无缝重叠', 4],
-      ['pto.rls_buf[<PIPE_M>, 1]', 4]
+      ['pto.rls_buf["PIPE_M", 1, 0]', 4]
     ]
   },
   attention: {
@@ -535,31 +538,31 @@ const A5_IRS = {
       ['// A5 FlashAttention: 片上 L2L 直通 + SC 单流阻塞', -1],
       ['// ① AIC 算 Q@Kᵀ；AIV 仅 V 阻塞，MTE2 并发预取✓', 0],
       ['pto.section.cube {', 0],
-      ['  %slot_s = pto.talloc_to_aiv %c2v', 0],
+      ['  %slot_s = pto.talloc_to_aiv {id = 0 : i32, split = 1 : i32} : !pto.tensor_view<32x64xf32>', 0],
       ['  pto.tmatmul ins(%l0a_q, %l0b_k) outs(%l0c_s)', 0],
       ['  // ② FixPipe L0C→UB 片上直通 (Dual SplitM/N)', 1],
-      ['  pto.tpush_to_aiv %c2v, %l0c_s   // ★ 0× GM!', 1],
+      ['  pto.tpush_to_aiv {id = 0 : i32, split = 1 : i32} // ★ 0× GM!', 1],
       ['}', 1],
       ['pto.section.vector {', 2],
-      ['  // ③ SC set_intra_block(sem0)→wait_intra_core(V)', 2],
-      ['  %ub_s = pto.tpop_from_aic %c2v : !pto.tile_buf<vec,f32,32x64>', 2],
+      ['  // ③ SC set_intra_block(sem0)→wait_intra_block(PIPE_V, sem0)', 2],
+      ['  %ub_s = pto.tpop_from_aic {id = 0 : i32, split = 1 : i32} : !pto.tensor_view<32x64xf32>', 2],
       ['  // ④ vlds→32×256B VReg 融合 Softmax→vsts+mem_bar', 3],
-      ['  pto.vecscope {', 3],
-      ['    %vs = pto.vlds %ub_s : !pto.vreg<64xf32>', 3],
-      ['    %ve = pto.vmi.exp (pto.vsub %vs, %vm)', 3],
+      ['  pto.strict_vecscope {', 3],
+      ['    %vs = pto.vlds %ptr_s : !pto.vreg<64xf32>', 3],
+      ['    %ve = pto.vexp %vs    : !pto.vreg<64xf32>', 3],
       ['    %vp = pto.vdiv %ve, %vsum : !pto.vreg<64xf32>', 3],
-      ['    pto.vsts %vp, %ub_p : !pto.vreg<64xf32>', 3],
-      ['    pto.mem_bar <VST_VLD>', 3],
+      ['    pto.vsts %vp, %ptr_p : !pto.vreg<64xf32>', 3],
+      ['    pto.mem_bar "VST_VLD"', 3],
       ['  }', 3],
-      ['  pto.tfree_from_aic %c2v', 3],
+      ['  pto.tfree_from_aic {id = 0 : i32, split = 1 : i32}', 3],
       ['  // ⑤ UB→L1 片上回流(ND→NZ) + SC sem1 算 P@V', 4],
-      ['  %slot_p = pto.talloc_to_aic %v2c', 4],
-      ['  pto.tpush_to_aic %v2c, %ub_p    // ★ 0× GM!', 4],
+      ['  %slot_p = pto.talloc_to_aic {id = 1 : i32, split = 1 : i32} : !pto.tensor_view<32x64xf16>', 4],
+      ['  pto.tpush_to_aic {id = 1 : i32, split = 1 : i32} // ★ 0× GM!', 4],
       ['}', 4],
       ['pto.section.cube {', 4],
-      ['  %l1_p = pto.tpop_from_aiv %v2c  // SC sem1', 4],
+      ['  %l1_p = pto.tpop_from_aiv {id = 1 : i32, split = 1 : i32} : !pto.tensor_view<32x64xf16>', 4],
       ['  pto.tmatmul ins(%l0a_p, %l0b_v) outs(%l0c_o)', 4],
-      ['  pto.tfree_from_aiv %v2c', 4],
+      ['  pto.tfree_from_aiv {id = 1 : i32, split = 1 : i32}', 4],
       ['}', 4]
     ]
   }
@@ -966,7 +969,7 @@ const A5_STEPS = {
     { title: '⑤ BufID 流水重叠', sync: 'rls_buf(B1) 自动WAR', desc: '<strong>A5 TMatmul.mx 步骤 ⑤（零 Prime/Drain 流水重叠）</strong>：32-Slot <code>BufID</code> 自动回收 <code>B1</code> 处理 WAR，下一轮 K-slice 搬运与当前写出无缝并发。' }
   ],
   attention: [
-    { title: '① AIC 算 Q@Kᵀ', sync: '★ 仅 V 阻塞·MTE2 并发', desc: '<strong>A5 FlashAttention 步骤 ①（SC 流水线级阻塞 ★）</strong>：AIC 算 <code>Q@Kᵀ → L0C (256KB)</code>；AIV 执行 <code>wait_intra_core(V, sem0)</code> <strong>仅阻塞 Vector 队列</strong>，Scalar SU 与 <code>MTE2</code> 继续并发预取！' },
+    { title: '① AIC 算 Q@Kᵀ', sync: '★ 仅 V 阻塞·MTE2 并发', desc: '<strong>A5 FlashAttention 步骤 ①（SC 流水线级阻塞 ★）</strong>：AIC 算 <code>Q@Kᵀ → L0C (256KB)</code>；AIV 执行 <code>wait_intra_block(V, sem0)</code> <strong>仅阻塞 Vector 队列</strong>，Scalar SU 与 <code>MTE2</code> 继续并发预取！' },
     { title: '② L0C→UB 直通', sync: '★ L2L 零 GM 往返', desc: '<strong>A5 FlashAttention 步骤 ②（片上 FixPipe L0C→UB 直通）</strong>：<code>TMovCcToUb</code> 经片上绿色通道将 <code>S = QKᵀ</code> 直接拆分（Dual SplitM/N + NZ→ND）写入 <code>AIV0/AIV1 UB</code>，<strong>完全绕开 GM</strong>！' },
     { title: '③ SC 信号量唤醒', sync: 'set_intra_block(sem0)', desc: '<strong>A5 FlashAttention 步骤 ③（SC 32 信号量精准触发）</strong>：<code>SC</code> 置位 <code>sem0</code>（0–15 对应 AIV0，16–31 对应 AIV1），毫秒级解锁 AIV <code>Vector</code> 流水线。' },
     { title: '④ VReg 融合 Softmax', sync: 'vlds→VReg→vsts+mem_bar', desc: '<strong>A5 FlashAttention 步骤 ④（VReg 寄存器内 Online Softmax）</strong>：<code>vlds</code> 将片上直达的 <code>S</code> 载入 <strong>32×256B VReg</strong>，整段 Softmax 零 UB 写回，最终 <code>vsts P → UB</code> + <code>mem_bar(VST_VLD)</code>。' },
@@ -978,22 +981,22 @@ const A5_BOXES = [
   { id: 'gm', x: 18, y: 50, w: 60, h: 502, desc: '<strong>Global Memory（HBM）</strong>：A5 上 AIV 访问 GM 有三条通路：① 大块张量经 <code>MTE2 / MTE3 ↔ UB</code>；② 标量核经 <code>DCache</code> 双向读写（<code>dcci + dsb</code> 刷盘）；③ <code>SIMT Unit</code> 经 <code>__ldg / __stg</code> 直接读写 GM（可经 UB 复用 ≤128KB SIMT DCache）。同时因新增片上 <code>L0C→UB</code> 与 <code>UB→L1</code> 直通，FlashAttention 等跨核交换可完全绕开 GM。' },
   { id: 'l2', x: 92, y: 50, w: 56, h: 502, desc: '<strong>L2 Cache</strong>：在 A5 上，<code>GM → L0A/L0B</code> 与 <code>L1 → GM</code> 直连已裁剪，Cube 侧大块张量统一经 <code>L2 → MTE2 → L1</code> 进出；AIV 侧承接 <code>MTE2/MTE3</code>、<code>SIMT LD/ST (__ldg/__stg)</code> 以及 <code>Scalar DCache</code> 的双向访存。' },
   { id: 'l1', x: 280, y: 86, w: 88, h: 96, desc: '<strong>L1 Buffer（512 KB · <code>loc=mat</code>）</strong>：32B 对齐，FRACTAL_NZ。A5 上<strong>新增 <code>UB → L1</code> 片上直通</strong>（<code>copy_ubuf_to_cbuf</code>）直接接收 AIV0+AIV1 回拼的 NZ 矩阵；同时移除 L1 边界寄存器（不再支持 <code>SetLoadDataBoundary</code>）。' },
-  { id: 'l0a', x: 444, y: 71, w: 136, h: 29, desc: '<strong>L0A (64 KB) + ★ ScaleLeft (4 KB)</strong>：A5 新增 4 KB <code>ScaleLeft</code>（<code>loc=scale_left</code>），存放 OCP MXFP8/MXFP4 的 E8M0 微缩放因子，经 <code>MTE1</code>（<code>TExtractToAmx</code>）与 L0A 同步供给 Cube MX。' },
-  { id: 'l0b', x: 444, y: 105, w: 136, h: 29, desc: '<strong>L0B (64 KB) + ★ ScaleRight (4 KB)</strong>：A5 新增 4 KB <code>ScaleRight</code>（<code>loc=scale_right</code>），经 <code>MTE1</code>（<code>TExtractToBmx</code>）从 L1 搬入右矩阵微缩放因子。' },
+  { id: 'l0a', x: 444, y: 71, w: 136, h: 29, desc: '<strong>L0A (64 KB) + ★ ScaleLeft (4 KB)</strong>：A5 新增 4 KB <code>ScaleLeft</code>（IR 中写作 <code>loc=scaling</code> + <code>fractal=32</code>，EmitC 映射为 <code>TileType::ScaleLeft</code>），存放 OCP MXFP8/MXFP4 的 E8M0 微缩放因子，与 L0A（A5 为 NZ）同步供给 Cube MX。' },
+  { id: 'l0b', x: 444, y: 105, w: 136, h: 29, desc: '<strong>L0B (64 KB) + ★ ScaleRight (4 KB)</strong>：A5 新增 4 KB <code>ScaleRight</code>（IR 中写作 <code>loc=scaling</code> + <code>col_major, fractal=32</code>，EmitC 映射为 <code>TileType::ScaleRight</code>），经 <code>MTE1</code> 从 L1 搬入右矩阵微缩放因子。' },
   { id: 'bt', x: 444, y: 139, w: 136, h: 21, desc: '<strong>BT Buffer（★ 升级至 4 KB · 4× A3）</strong>：BiasTable 缓存从 A3 的 1 KB 扩大到 4 KB，64B 对齐，可承载更宽输出通道的 Bias 累加。' },
   { id: 'fp', x: 444, y: 165, w: 136, h: 21, desc: '<strong>FP Buffer（★ 升级至 4 KB · 2× A3）</strong>：FixPipe Scaling 缓存从 A3 的 2 KB 扩大到 4 KB，128B 对齐，支持更丰富的随路量化表。' },
   { id: 'cube', x: 604, y: 70, w: 82, h: 112, desc: '<strong>Cube MX 计算阵列（<code>PIPE_M</code> · A5 升级）</strong>：除 FP16/BF16/INT8 外，原生新增 <strong>FP8 (E4M3/E5M2/HiF8)</strong>、<strong>FP4 (E2M1/E1M2)</strong> 与 <strong>OCP MX 微缩放乘加（<code>tmatmul.mx</code>）</strong>。' },
   { id: 'l0c', x: 712, y: 76, w: 108, h: 82, desc: '<strong>L0C Buffer（★ 256 KB · 2× A3 · <code>loc=acc</code>）</strong>：容量翻倍至 256 KB！经 <code>FixPipe</code> 不仅可写回 L1/GM，更可走 <strong>★ 片上 <code>L0C→UB</code> 直通（<code>TMovCcToUb</code>）</strong>，硬件自动完成 Dual SplitM/N 1→2 拆分 + 随路量化 + NZ→ND！' },
   { id: 'aic_dcache', x: 196, y: 218, w: 76, h: 28, desc: '<strong>AIC Scalar DCache（双向 R/W）</strong>：AIC 标量核读写 L2/GM 标量参数、控制状态与偏移表的私有数据缓存；写出后须配合 <code>dcci + dsb</code> 确保刷回 L2/GM。' },
   { id: 'aic_scalar', x: 364, y: 224, w: 80, h: 52, desc: '<strong>AIC Scalar 调度单元（<code>PIPE_S</code>）</strong>：从 ICache 取指、经 <code>DCache</code> 双向读写 L2/GM，负责循环控制与地址计算，并向 <code>Cube / FixPipe / MTE1 / MTE2</code> 异步发射指令。' },
-  { id: 'sc', x: 458, y: 318, w: 410, h: 24, desc: '<strong>★ SC (System Controller · 32 Semaphores)</strong>：A5 集群级同步控制器（<code>0..15</code> 对应 AIV0，<code>16..31</code> 对应 AIV1）。配合 <code>set_intra_block / wait_intra_core</code> 实现<strong>流水线级阻塞</strong>（仅暂停指定 Pipe，SU 与其他 Pipe 继续并发！）。' },
+  { id: 'sc', x: 458, y: 318, w: 410, h: 24, desc: '<strong>★ SC (System Controller · 32 Semaphores)</strong>：A5 集群级同步控制器（<code>0..15</code> 对应 AIV0，<code>16..31</code> 对应 AIV1）。配合 <code>set_intra_block / wait_intra_block</code> 实现<strong>流水线级阻塞</strong>（仅暂停指定 Pipe，SU 与其他 Pipe 继续并发！）。' },
   { id: 'ub', x: 280, y: 372, w: 172, h: 66, desc: '<strong>Unified Buffer（★ 256 KB · <code>loc=vec</code>）</strong>：容量升至 256 KB，改为 <strong>8 Bank Group × 2 × 16KB</strong>；除 <code>MTE2 / MTE3</code> 批量张量搬运外，还可动态复用 <strong>≤128 KB 作为 SIMT DCache（128B Cacheline）</strong>缓存 <code>SIMT ↔ L2/GM</code> 访存。也是片上 L2L 直通（<code>L0C→UB</code> / <code>UB→L1</code>）的端到端缓存。' },
   { id: 'vreg', x: 498, y: 372, w: 156, h: 66, desc: '<strong>★ 32×256B VReg + 7 Mask（A5 重大架构革新）</strong>：向量核从 UB-to-UB 跃升为 <strong>Load/Store 寄存器架构</strong>！<code>vlds</code> 从 UB 加载至 <code>V0..V31</code>（每寄存器 8×32B VCG），Softmax 等多步融合运算全在寄存器间完成，彻底避免中间结果写回 UB，边界由 <code>mem_bar(VST_VLD)</code> 保序。' },
   { id: 'simd', x: 690, y: 372, w: 196, h: 31, desc: '<strong>SIMD Vector ALU（VReg ↔ VReg）</strong>：直接在 256B 物理 VReg 上执行算术、规约（<code>vcgadd</code>）、重排（<code>vpack/vdintlv</code>）与 OCP MX 量化（<code>tquant.mx</code>）。' },
   { id: 'simt', x: 690, y: 407, w: 196, h: 31, desc: '<strong>★ SIMT Unit（Warp Scheduler + Threads）</strong>：A5 新增单指令多线程执行域（<code>section.simt</code> / <code>vpto.simt_launch</code>），支持多线程通过 <code>__ldg / __stg</code> 直接双向访问 L2/GM（可复用 UB 内 ≤128KB SIMT DCache），高效处理离散索引（MoE / TopK）及 A5 大批量并发写 SDMA SQE 等场景。' },
   { id: 'simt_gm', x: 182, y: 446, w: 72, h: 17, desc: '<strong>★ A5 SIMT 直接访存通路（<code>__ldg / __stg</code>）</strong>：A5 上 AIV 读写 GM 的第三条通路。SIMT 线程可直接向 L2/GM 发起细粒度加载/存储（可选挂接 UB 复用的 ≤128KB SIMT DCache），无需先走 <code>MTE2 / MTE3</code> 搬运整块 Tile，常用于离散 Gather/Scatter 与多线程批量写 SDMA SQE。' },
   { id: 'aiv_dcache', x: 196, y: 474, w: 76, h: 28, desc: '<strong>AIV Scalar DCache（双向 R/W · <code>dcci + dsb</code>）</strong>：AIV 标量核直接读写 L2/GM 的通路，完全绕开 <code>UB</code> 与 <code>MTE2/MTE3</code>。用于写入 64B SDMA SQE / URMA WQE / CCU 参数行以及轮询完成标志（如 <code>dcci</code> 读 CQ / <code>*recordVA</code>）；写后须 <code>dcci + dsb</code> 刷出全局可见。' },
-  { id: 'aiv_scalar', x: 314, y: 478, w: 80, h: 52, desc: '<strong>AIV Scalar 调度单元（<code>PIPE_S</code>）</strong>：负责向 <code>Vector / SIMT / MTE2 / MTE3 / UB→L1</code> 异步发射指令，同时可经 <code>DCache</code> 直接双向读写 L2/GM（不占 UB）；在 A5 上 <code>wait_intra_core</code> 仅阻塞目标 Pipe，SU 本身保持并发不停顿。' },
+  { id: 'aiv_scalar', x: 314, y: 478, w: 80, h: 52, desc: '<strong>AIV Scalar 调度单元（<code>PIPE_S</code>）</strong>：负责向 <code>Vector / SIMT / MTE2 / MTE3 / UB→L1</code> 异步发射指令，同时可经 <code>DCache</code> 直接双向读写 L2/GM（不占 UB）；在 A5 上 <code>wait_intra_block</code> 仅阻塞目标 Pipe，SU 本身保持并发不停顿。' },
   { id: 'bufid', x: 500, y: 509, w: 186, h: 28, desc: '<strong>★ 32-Slot 全局硬件 BufID（<code>get_buf / rls_buf</code>）</strong>：A5 新增 32 个硬件 Buffer 令牌，自动处理 WAR 依赖、无需循环前 Prime 与循环后 Drain，彻底消除 A3 上 8-EventID 的争抢与伪串行。' }
 ];
 
@@ -1442,7 +1445,7 @@ function drawAscendMem(ctx, t) {
   const p = (t % 4.4) / 4.4;
 
   if (aMemMode === 'memplan') {
-    txt(ctx, 'SIM A4 · PlanMemory 静态内存规划：Largest-First-Fit 生命周期复用（输出 TASSIGN）', 28, 30, th.greenText, 12.5, 'left', '800', true);
+    txt(ctx, 'SIM A4 · PlanMemory 静态内存规划：活跃区间复用（写回 alloc_tile addr → TASSIGN）', 28, 30, th.greenText, 12.5, 'left', '800', true);
     const ox = 110, oy = 68, gw = 746, gh = 286;
     rrect(ctx, ox, oy, gw, gh, 10, th.panel, th.panelBorder, 1.3);
     for (let kb = 0; kb <= 24; kb += 4) {
@@ -1701,11 +1704,11 @@ function drawAscendSync(ctx, t) {
       rrect(ctx, s.x, 182, 428, 178, 11, th.panel, s.c, 1.5);
       txt(ctx, s.title, s.x + 214, 204, s.c, 11.4, 'center', '800', true);
       rrect(ctx, s.x + 20, 224, 388, 56, 8, s.loadOn ? th.blueFill : th.panel2, s.loadOn ? th.blue : th.slotBorder, s.loadOn ? 2.2 : 1.1);
-      txt(ctx, `MTE2: get_buf(MTE2, ${s.id}) → TLOAD → rls_buf(MTE2, ${s.id})`, s.x + 214, 245, s.loadOn ? th.blueText : th.muted, 10.0, 'center', '800', true);
+      txt(ctx, `MTE2: get_buf(MTE2, ${s.id}, 0) → TLOAD → rls_buf(MTE2, ${s.id}, 0)`, s.x + 214, 245, s.loadOn ? th.blueText : th.muted, 9.5, 'center', '800', true);
       txt(ctx, '拿到令牌即写，自动防 WAR 覆盖（无需反向 set_flag）', s.x + 214, 265, th.muted, 8.8, 'center', '600');
 
       rrect(ctx, s.x + 20, 290, 388, 56, 8, s.vecOn ? th.violetFill : th.panel2, s.vecOn ? th.violet : th.slotBorder, s.vecOn ? 2.2 : 1.1);
-      txt(ctx, `PIPE_V: get_buf(V, ${s.id}) → VReg 算子 → rls_buf(V, ${s.id})`, s.x + 214, 311, s.vecOn ? th.violetText : th.muted, 10.0, 'center', '800', true);
+      txt(ctx, `PIPE_V: get_buf(V, ${s.id}, 0) → VReg 算子 → rls_buf(V, ${s.id}, 0)`, s.x + 214, 311, s.vecOn ? th.violetText : th.muted, 9.5, 'center', '800', true);
       txt(ctx, '释放令牌即归还所有权给下一轮 MTE2', s.x + 214, 331, th.muted, 8.8, 'center', '600');
     });
 
@@ -1721,7 +1724,7 @@ function drawAscendSync(ctx, t) {
       txt(ctx, w.s, w.x + w.w / 2, 420, th.ink2, 9.0, 'center', '600');
     });
 
-    drawStageNote(ctx, 'A5 开启 --enable-bufid-sync 后，32 个全局物理 BufID 彻底取代易耗尽的 8-EventID，且同 ID 严禁嵌套', th.violetText);
+    drawStageNote(ctx, 'A5 开启 --enable-bufid_sync 后，32 个全局物理 BufID 彻底取代易耗尽的 8-EventID，且同 ID 严禁嵌套', th.violetText);
 
   } else {
     // MODE 4: Split-Screen Cross-Core Comparison: A3 (L2G2L + FFTS+ SU-Stall) vs A5 (L2L + SC Per-Pipe Stall)
@@ -1771,7 +1774,7 @@ function drawAscendSync(ctx, t) {
     // ---- RIGHT HALF: Ascend A5 ----
     rrect(ctx, 470, 48, 428, 398, 12, th.panel, th.teal, 1.8);
     txt(ctx, 'Ascend A5 — L2L 片上直通 + SC 32 信号量', 684, 70, th.tealText, 11.6, 'center', '800', true);
-    txt(ctx, 'FixPipe L0C→UB 零 GM 往返 · wait_intra_core 仅阻塞单流', 684, 89, th.muted, 9.0, 'center', '600');
+    txt(ctx, 'FixPipe L0C→UB 零 GM 往返 · wait_intra_block 仅阻塞单流', 684, 89, th.muted, 9.0, 'center', '600');
 
     // A5 Data Path: AIC L0C --[FixPipe L2L]--> AIV0 UB & AIV1 UB directly!
     rrect(ctx, 486, 106, 116, 66, 8, th.violetFill, th.violet, 1.5);
@@ -1797,7 +1800,7 @@ function drawAscendSync(ctx, t) {
 
     // A5 Wait Granularity: PER-PIPE STALL (OTHER PIPES KEEP RUNNING!)
     rrect(ctx, 486, 280, 396, 150, 9, th.panel2, th.green, 1.6);
-    txt(ctx, '等待粒度：wait_intra_core(PIPE_V, id) — 流水线级阻塞 ✓', 684, 300, th.greenText, 10.0, 'center', '800');
+    txt(ctx, '等待粒度：wait_intra_block(PIPE_V, id) — 流水线级阻塞 ✓', 684, 300, th.greenText, 10.0, 'center', '800');
     const a5PipeWait = p < 0.65;
     [
       { pn: 'PIPE_V (指定等待)', stalled: a5PipeWait, msgWait: '⏳ 仅 PIPE_V 等待 AIC L0C→UB 就绪', msgRun: '✓ 收到信号，立即消费 UB' },
@@ -1932,7 +1935,7 @@ document.addEventListener('DOMContentLoaded', () => {
       onMode: val => {
         aMemMode = val;
         document.getElementById('memInfo').innerHTML = val === 'memplan'
-          ? '<strong>PlanMemory 静态地址复用</strong>：编译期计算每个 <code>alloc_tile</code> 的活跃区间，使用 Largest-First-Fit 复写已释放的 UB 地址，生成确定性的 <code>TASSIGN(tile, offset)</code>。'
+          ? '<strong>PlanMemory 静态地址复用</strong>：编译期分析 <code>alloc_tile</code> 活跃区间并按复用代价分配偏移（可选 <code>--plan-memory-order-by-size</code>），写回 <code>alloc_tile addr</code> 并由 EmitC 输出 <code>TASSIGN(tile, offset)</code>。'
           : '<strong>双缓冲 Ping-Pong（alloc_multi_tile）</strong>：为同一逻辑角色分配 2 个交替物理槽位，使 MTE2 加载下一块、PIPE_V 计算当前块与 MTE3 写回上一块同时进行。';
       }
     });
@@ -1947,9 +1950,9 @@ document.addEventListener('DOMContentLoaded', () => {
         aSyncMode = val;
         const map = {
           flag: '<strong>Ascend A3 异步流水线与 8-EventID（含 Scalar 超前发射）</strong>：<code>PIPE_S</code> 超前向各队列派发指令；<code>InsertSync</code> 在跨流边界插入 <code>set_flag/wait_flag (E0..E7)</code> 保护 RAW 与跨迭代 WAR，在同流 UB-to-UB 写后读处插入 <code>pipe_barrier(PIPE_V)</code>。',
-          unitflag: '<strong>Cube 硬件 Unit Flag（A3 / A5 通用）</strong>：每核 1-bit 状态机，<code>MAD(AccPhase::Final)</code> 写完置 1，<code>FixPipe(STPhase::Final)</code> 读完清 0；单标记同时替代 <code>M→FIX</code> RAW 与 <code>FIX→M</code> WAR 两对事件，零 EventID 消耗。',
+          unitflag: '<strong>Cube 硬件 Unit Flag（A3 / A5 通用）</strong>：2-bit 指令控制域，<code>MAD(AccPhase::Final)</code> 写完置位，<code>FixPipe(STPhase::Final)</code> 读完清零；单标记同时替代 <code>M→FIX</code> RAW 与 <code>FIX→M</code> WAR 两对事件，零 EventID 消耗。',
           bufid: '<strong>Ascend A5 专属 32-Slot 硬件 BufID（A3 为 0）</strong>：通过 <code>get_buf / rls_buf</code> 实现缓冲区级令牌轮转，自动覆盖 WAR 依赖，省去循环前 Prime / 循环后 Drain 与 Loop Peeling。',
-          crosscore: '<strong>AIC↔AIV 跨核协同对比（A3 vs A5）</strong>：A3 走 GM RingFIFO (<code>L2G2L</code>) + <code>FFTS+ mode2</code>（<code>wait_flag_dev</code> 会冻住整个 SU）；A5 走片上 <code>L0C→UB</code> 直通 (<code>L2L</code>) + <strong>SC 32 信号量</strong>（<code>wait_intra_core</code> 仅阻塞目标 Pipe，其他流水线继续并发！）。'
+          crosscore: '<strong>AIC↔AIV 跨核协同对比（A3 vs A5）</strong>：A3 走 GM RingFIFO (<code>L2G2L</code>) + <code>FFTS+ mode2</code>（<code>wait_flag_dev</code> 会冻住整个 SU）；A5 走片上 <code>L0C→UB</code> 直通 (<code>L2L</code>) + <strong>SC 32 信号量</strong>（<code>wait_intra_block</code> 仅阻塞目标 Pipe，其他流水线继续并发！）。'
         };
         document.getElementById('syncInfo').innerHTML = map[val];
       }
@@ -1975,6 +1978,21 @@ document.addEventListener('DOMContentLoaded', () => {
     filterFn: (op, key) => (ASCEND_FAMILY_GROUPS[key] || ASCEND_FAMILY_GROUPS.all)(op)
   });
 
+  // Dynamically sync Op group & arch counts from ASCEND_OPS
+  const grpLabels = { all: '全部', view_dma: '视图 / DMA', vec: '向量 / 归约 / 重排', cube_quant: '量化 / Cube', sync_pipe: '核域 / 同步 / TPipe', comm: '多卡 Comm' };
+  document.querySelectorAll('[data-op-group]').forEach(btn => {
+    const k = btn.getAttribute('data-op-group');
+    const fn = ASCEND_FAMILY_GROUPS[k] || ASCEND_FAMILY_GROUPS.all;
+    if (grpLabels[k]) btn.textContent = `${grpLabels[k]} (${ASCEND_OPS.filter(fn).length})`;
+  });
+  const a5OnlyCnt = ASCEND_OPS.filter(o => String(o.arch || '').trim() === 'A5').length;
+  const a3Cnt = ASCEND_OPS.length - a5OnlyCnt;
+  const archLabels = { all: `全部 (${ASCEND_OPS.length})`, a3: `Ascend A3 (${a3Cnt})`, a5: `Ascend A5 (${ASCEND_OPS.length})`, a5_only: `仅 A5 新增 (${a5OnlyCnt})` };
+  document.querySelectorAll('[data-op-arch-filter]').forEach(btn => {
+    const k = btn.getAttribute('data-op-arch-filter');
+    if (archLabels[k]) btn.textContent = archLabels[k];
+  });
+
   // Ascend Labs (3 scenarios)
   const ascendLabs = {
     emitc_vec: UNIFIED_LABS.emitc_vec,
@@ -1989,7 +2007,7 @@ document.addEventListener('DOMContentLoaded', () => {
     chapters: [
       { type: 'ch', title: '01 · A2/A3 与 A5 硬件架构', sub: '分别拆解 A3 与 A5 存储、数据通路、Scalar 指令发射与规格对照 (SIM A1 / A2)', href: '#sec-hw' },
       { type: 'ch', title: '02 · Tile 类型系统与 32B 对齐', sub: '四层视图对象、Physical vs Valid Shape 实时计算 (SIM A3)', href: '#sec-types' },
-      { type: 'ch', title: '03 · PlanMemory 与双缓冲 Ping-Pong', sub: 'Largest-First-Fit UB 复用与 alloc_multi_tile (SIM A4)', href: '#sec-mem' },
+      { type: 'ch', title: '03 · PlanMemory、--pto-level 与双缓冲', sub: 'UB 248 KiB 可规划上限、level1/2/3 契约与 alloc_multi_tile (SIM A4)', href: '#sec-mem' },
       { type: 'ch', title: '04 · 流水线、Unit Flag 与 A3/A5 同步', sub: 'A3 EventID、Cube Unit Flag、A5 32-Slot BufID 与 FFTS+ vs SC/L2L (SIM A5)', href: '#sec-sync' },
       { type: 'ch', title: '05 · A5 MXFP8/4、Cube 与多卡通信', sub: 'tquant.mx / tmatmul.mx 与 pto::comm (!2194 说明)', href: '#sec-a5-comm' },
       { type: 'ch', title: '06 · 118 个 Ascend Op 逐条详解', sub: '全量 Ascend Tile / Sync / TPipe / Comm 实时动图', href: '#sec-ops' },
@@ -1999,8 +2017,8 @@ document.addEventListener('DOMContentLoaded', () => {
       { type: 'page', title: '昇腾 · 分形布局（NZ / ZZ）与步长精解（A3 / A5）', sub: '5D [E,N1,M1,16,C0] 折叠动图 · NZ vs ZZ · C0 / Channel Split · 多核切分 stride[1]', href: './fractal-nz/', pillCls: 'pill-ub', pillText: 'A3 / A5 共有' },
       { type: 'page', title: '昇腾 · 多卡通信与卸载引擎精解（A3 / A5）', sub: 'AIV / SDMA / URMA / RDMA / CCU · SMMU 寻址 · A5 灵衢与片上 MS 融合', href: './comm/', pillCls: 'pill-ascend', pillText: 'A3 / A5 共有' },
       { type: 'page', title: '昇腾 A5 · MX 微缩放分组量化精解', sub: 'Group-of-32 · axis1 / axis0 · E8M0 & scaling · 8 组（16B）读窗', href: './a5/mx-quant/', pillCls: 'pill-vpto', pillText: 'A5 独有' },
-      { type: 'page', title: '返回：总览页', sub: '昇腾 (A3/A5/VPTO) · WSE (Linx/pyCircuit) · Agentic Chip Design', href: '../', pillCls: 'pill-slate', pillText: '总览' },
-      { type: 'page', title: '昇腾 · Ascend VPTO 原生后端', sub: 'VMI / VMIPAT / 32-VReg 调度 / A3 UB / Mixed Fatobj (50 Ops)', href: '../vpto/', pillCls: 'pill-vpto', pillText: '昇腾 VPTO' },
+      { type: 'page', title: '返回：总览页', sub: '昇腾 (A3/A5) · WSE (Linx/pyCircuit) · Agentic Chip Design', href: '../', pillCls: 'pill-slate', pillText: '总览' },
+      { type: 'page', title: '昇腾 · Ascend VPTO（待更新）', sub: 'VPTO 章节内容整理与修订中', href: '../vpto/', pillCls: 'pill-vpto', pillText: '待更新' },
       { type: 'page', external: true, title: 'WSE · Linx Backend 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验（需仓库授权）', href: LINX_PRIVATE_SITE_URL, pillCls: 'pill-linx', pillText: 'WSE 私有站' },
       { type: 'page', external: true, title: 'WSE · pyCircuit 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验（与 Linx 同门禁）', href: PYCIRCUIT_PRIVATE_SITE_URL, pillCls: 'pill-pycircuit', pillText: 'WSE 私有站' },
       { type: 'page', title: 'Agentic Chip Design（暂时入口）', sub: 'AI Agent 驱动芯片设计专题 · 内容待补充', href: '../agentic-chip-design/', pillCls: 'pill-agentic', pillText: 'Agentic' },
@@ -2010,35 +2028,44 @@ document.addEventListener('DOMContentLoaded', () => {
     codeBlocks: {
       codePtodsl: {
         lang: 'py',
-        text: `from ptodsl import pto, to_ir_module
+        text: `from ptodsl import pto
 
-@to_ir_module(target_arch="a5")
-def vec_add_kernel(x0_ptr: pto.Ptr[pto.f32], x1_ptr: pto.Ptr[pto.f32], y_ptr: pto.Ptr[pto.f32]):
-    # 1. 定义 GM 逻辑视图（零拷贝元数据，描述 shape 与 stride）
-    vx0 = pto.make_tensor_view(x0_ptr, shape=(32, 32), strides=(32, 1))
-    vx1 = pto.make_tensor_view(x1_ptr, shape=(32, 32), strides=(32, 1))
-    vy  = pto.make_tensor_view(y_ptr,  shape=(32, 32), strides=(32, 1))
+@pto.jit(name="vec_add_32x32", kernel_kind="vector", target="a5")
+def vec_add_kernel(
+    x0: pto.ptr(pto.f32, "gm"),
+    x1: pto.ptr(pto.f32, "gm"),
+    y:  pto.ptr(pto.f32, "gm"),
+):
+    c0, c1, c32, c1024 = pto.const(0), pto.const(1), pto.const(32), pto.const(1024)
+    shape = [c1, c1, c1, c32, c32]
+    strides = [c1024, c1024, c1024, c32, c1]
+    off = [c0, c0, c0, c0, c0]
 
-    # 2. 声明片上 UB Tile（静态偏移由 PlanMemory 自动分配）
-    t0 = pto.alloc_tile(loc="vec", dtype=pto.f32, shape=(32, 32))
-    t1 = pto.alloc_tile(loc="vec", dtype=pto.f32, shape=(32, 32))
-    td = pto.alloc_tile(loc="vec", dtype=pto.f32, shape=(32, 32))
+    # 1. 定义 GM 逻辑视图并切出分块窗口（零拷贝元数据）
+    px0 = pto.partition_view(pto.make_tensor_view(x0, shape=shape, strides=strides), offsets=off, sizes=shape)
+    px1 = pto.partition_view(pto.make_tensor_view(x1, shape=shape, strides=strides), offsets=off, sizes=shape)
+    py  = pto.partition_view(pto.make_tensor_view(y,  shape=shape, strides=strides), offsets=off, sizes=shape)
 
-    # 3. 搬入 -> 向量加 -> 写回（跨流水线同步由 InsertSync 自动插入）
-    pto.tload(vx0, t0)
-    pto.tload(vx1, t1)
-    pto.tadd(t0, t1, td)
-    pto.tstore(td, vy)`
+    # 2. 声明片上 UB Tile（level1/2 下由 PlanMemory 自动分配地址）
+    t0 = pto.alloc_tile(shape=[32, 32], dtype=pto.float32, memory_space="ub")
+    t1 = pto.alloc_tile(shape=[32, 32], dtype=pto.float32, memory_space="ub")
+    td = pto.alloc_tile(shape=[32, 32], dtype=pto.float32, memory_space="ub")
+
+    # 3. 搬入 -> 向量加 -> 写回（跨流水线同步由编译器自动插入）
+    pto.tile.load(px0, t0)
+    pto.tile.load(px1, t1)
+    pto.tile.add(t0, t1, td)
+    pto.tile.store(td, py)`
       },
       codeCli: {
         lang: 'bash',
         text: `# 1. 编译为 Ascend A3 可读 pto-isa C++（默认 8-EventID + L2G2L FFTS+）
 ptoas --pto-arch=a3 vec_add.pto -o vec_add_a3.cpp
 
-# 2. 编译为 Ascend A5 pto-isa C++（启用 32-Slot 硬件 BufID + L2L 直通）
-ptoas --pto-arch=a5 --enable-bufid-sync vec_add.pto -o vec_add_a5.cpp
+# 2. 编译为 Ascend A5 pto-isa C++（显式开启 32-Slot 硬件 BufID）
+ptoas --pto-arch=a5 --enable-bufid_sync vec_add.pto -o vec_add_a5.cpp
 
-# 3. 仅运行 PlanMemory 与 InsertSync，检查分配出的 TASSIGN 偏移与同步插入点
+# 3. 仅运行 PlanMemory 与 InsertSync，检查 alloc_tile addr 与同步插入点
 pto-test-opt --pto-plan-memory --pto-insert-sync vec_add.pto
 
 # 4. 调用 BiSheng 将 EmitC 生成的 pto-isa C++ 编译为设备端 .o

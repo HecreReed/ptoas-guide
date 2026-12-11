@@ -10,18 +10,18 @@ let pSel = null;
 const PORTAL_PIPELINES = {
   emitc: {
     colorKey: 'blue',
-    summary: '<strong>Ascend EmitC 后端（默认路径）</strong>：经 <code>PlanMemory</code> 静态分配 UB/L1 偏移（<code>TASSIGN</code>）、<code>InsertSync</code> 插入跨流水线事件/BufID 同步，输出可读的 <code>pto-isa</code> C++ 交由 BiSheng 编译。→ <a href="./ascend/">进入 Ascend 独立指南</a>',
+    summary: '<strong>Ascend EmitC 后端（默认路径）</strong>：<code>PlanMemory</code> 静态规划 UB/L1 偏移并写回 <code>alloc_tile addr</code>，同步 Pass（<code>InsertSync</code> 或 A5 <code>--enable-bufid_sync</code>）插入跨流水线同步，最终生成 <code>pto-isa</code> C++ 交由 BiSheng 编译。→ <a href="./ascend/">进入 Ascend 独立指南</a>',
     stages: [
-      { id: 'front', x: 34, y: 120, w: 146, h: 120, title: 'PTODSL / .pto', sub: 'PTO Tile IR', desc: '<strong>入口层</strong>：开发者面向 2D <code>Tile</code> 写计算逻辑，不含物理地址和硬件同步。' },
-      { id: 'mem', x: 214, y: 120, w: 152, h: 120, title: 'PlanMemory', sub: 'UB/L1 静态复用', desc: '<strong>PlanMemory Pass</strong>：采用 Largest-First-Fit 复用互不重叠的 Tile，生成确定性 <code>TASSIGN</code> 偏移。' },
-      { id: 'sync', x: 400, y: 120, w: 152, h: 120, title: 'InsertSync', sub: 'EventID / A5 BufID', desc: '<strong>InsertSync Pass</strong>：对六条硬件流水线自动插入 RAW/WAR <code>set_flag/wait_flag</code> 或 A5 32-Slot <code>BufID</code>。' },
-      { id: 'emitc', x: 586, y: 120, w: 136, h: 120, title: 'EmitC', sub: 'pto-isa C++', desc: '<strong>EmitC 翻译</strong>：生成结构清晰、便于人工审计与性能分析的 <code>pto-isa</code> 模板 C++ 源码。' },
+      { id: 'front', x: 34, y: 120, w: 146, h: 120, title: 'PTODSL / .pto', sub: 'PTO Tile IR', desc: '<strong>入口层</strong>：面向 2D <code>Tile</code> 编写计算逻辑，在 <code>level1/level2</code> 下不写物理地址与硬件同步。' },
+      { id: 'mem', x: 214, y: 120, w: 152, h: 120, title: 'PlanMemory', sub: 'UB/L1 静态复用', desc: '<strong>PlanMemory Pass</strong>：基于活跃区间与代价复用互不重叠的 Tile（可选 <code>--plan-memory-order-by-size</code>），将偏移写回 <code>alloc_tile addr</code>。' },
+      { id: 'sync', x: 400, y: 120, w: 152, h: 120, title: 'Sync Pass', sub: 'EventID / A5 BufID', desc: '<strong>自动同步 Pass</strong>：<code>InsertSync</code> 插入 RAW/WAR <code>set_flag/wait_flag</code>；A5 可显式启用互斥的 <code>--enable-bufid_sync</code> 或 <code>--enable-unified-sync</code> 使用 32-Slot <code>BufID</code>。' },
+      { id: 'emitc', x: 586, y: 120, w: 136, h: 120, title: 'EmitC', sub: 'pto-isa C++', desc: '<strong>EmitC 翻译</strong>：生成结构清晰、便于审计与性能分析的 <code>pto-isa</code> 模板 C++（含 <code>TASSIGN</code>）。' },
       { id: 'bisheng', x: 756, y: 120, w: 112, h: 120, title: 'BiSheng', sub: '算子 .o', desc: '<strong>BiSheng 编译</strong>：将 C++ 编译为 Ascend A2/A3/A5 可执行设备目标文件。' }
     ]
   },
   vpto: {
     colorKey: 'violet',
-    summary: '<strong>Ascend VPTO 原生后端</strong>：经 <code>ExpandTileOp</code>（TileLib+SoftOps）展开为逻辑向量 <code>VMI</code>，由 <code>VMIPAT</code> 求解 256B VReg 布局，再经 <code>VPTOScheduler/Remat</code> 接入 LLVM 19 直接输出 <code>.o</code>。→ <a href="./vpto/">进入 VPTO 独立指南</a>',
+    summary: '<strong>Ascend VPTO 原生后端（专题待更新）</strong>：经 <code>ExpandTileOp</code> 展开为逻辑向量 <code>VMI</code>，由 <code>VMIPAT</code> 求解 256B VReg 布局，再接入 LLVM 19 直接输出 <code>.o</code>。→ <a href="./vpto/">查看 VPTO 入口（待更新）</a>',
     stages: [
       { id: 'exp', x: 28, y: 120, w: 146, h: 120, title: 'ExpandTileOp', sub: 'TileLib + SoftOps', desc: '<strong>Tile 展开层</strong>：把高层 Tile Op 拆成 VMI 循环；硬件无单指令的超越函数经 SoftOps 展开为多项式。' },
       { id: 'vmi', x: 202, y: 120, w: 150, h: 120, title: 'VMI + VMIPAT', sub: '布局求解与切分', desc: '<strong>VMI &amp; VMIPAT</strong>：在合法有限域上写逻辑向量，自动插入最少 <code>ensure_layout</code> 并切分为 256B 物理 <code>!pto.vreg</code>。' },
@@ -132,7 +132,7 @@ document.addEventListener('DOMContentLoaded', () => {
     crossPages: [
       { type: 'page', title: '昇腾 · Ascend A3（EmitC）', sub: '192KB UB · 8 EventID · L2G2L FFTS+ · PlanMemory · InsertSync', href: './ascend/#sec-a3', pillCls: 'pill-ascend', pillText: '昇腾 A3' },
       { type: 'page', title: '昇腾 · Ascend A5（EmitC）', sub: '256KB UB · 32×256B VReg · 32 BufID · MXFP8/4 · L2L · 118 Ops', href: './ascend/#sec-a5', pillCls: 'pill-ascend', pillText: '昇腾 A5' },
-      { type: 'page', title: '昇腾 · Ascend VPTO 原生后端', sub: 'TileLib/SoftOps · VMI/VMIPAT · 32-VReg 调度/Remat · 50 Ops', href: './vpto/', pillCls: 'pill-vpto', pillText: '昇腾 VPTO' },
+      { type: 'page', title: '昇腾 · Ascend VPTO（待更新）', sub: 'VPTO 章节内容整理与修订中', href: './vpto/', pillCls: 'pill-vpto', pillText: '待更新' },
       { type: 'page', title: '昇腾 · 分形布局（NZ / ZZ）与步长精解（A3 / A5）', sub: '5D 折叠动图 · NZ vs ZZ · C0 / Channel Split · 多核切分 stride[1]', href: './ascend/fractal-nz/', pillCls: 'pill-ub', pillText: 'A3 / A5 共有' },
       { type: 'page', title: '昇腾 · 多卡通信与卸载引擎精解（A3 / A5）', sub: 'AIV / SDMA / URMA / RDMA / CCU · SMMU 寻址 · A5 灵衢与片上 MS 融合', href: './ascend/comm/', pillCls: 'pill-ascend', pillText: 'A3 / A5 共有' },
       { type: 'page', title: '昇腾 A5 · MX 微缩放分组量化精解', sub: 'Group-of-32 · axis1 / axis0 · E8M0 & scaling · 8 组（16B）读窗', href: './ascend/a5/mx-quant/', pillCls: 'pill-vpto', pillText: 'A5 独有' },

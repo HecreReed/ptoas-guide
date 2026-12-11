@@ -4,12 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Unit Flag — 术语详情 · AI 芯片与编译器架构文档</title>
-  <meta name="description" content="Unit Flag（1-Bit Hardware Handshake (PIPE_M ↔ PIPE_FIX)）：Cube 与 FixPipe 之间专用的 1-bit 硬件状态机：Cube 累加完毕置位 SET 通知 FixPipe 读出，FixPipe 写完清零 CLR 放行下一块累加；单标记同时替代 RAW+WAR 两对 EventID，零事件槽占用。" />
+  <meta name="description" content="Unit Flag（2-Bit Hardware Control Field (PIPE_M ↔ PIPE_FIX)）：Cube 与 FixPipe 之间专用的 2-bit 硬件控制域（位于 FixPipe Xt[33:32]）：Cube 累加完毕置位通知 FixPipe 读出，FixPipe 写完清零放行下一块累加；同时替代 RAW+WAR 两对 EventID，零事件槽占用。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%23161922%27/%3E%3Crect x=%279%27 y=%279%27 width=%2714%27 height=%2714%27 rx=%272.5%27 fill=%27none%27 stroke=%27%2360a5fa%27 stroke-width=%272.2%27/%3E%3Crect x=%2713%27 y=%2713%27 width=%276%27 height=%276%27 fill=%27%2334d399%27/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../../styles.css?v=20261207j" />
+  <link rel="stylesheet" href="../../styles.css?v=20261212a" />
 </head>
 <body data-root="../../" data-term-slug="unit-flag">
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -45,7 +45,7 @@
 
       <div class="nav-tree-wrap">
         <div class="nav-extra-group" style="margin-top:0;padding-top:0;border-top:0;margin-bottom:10px;">
-          <a class="nav-extra-link is-current-page" href="../">
+          <a class="nav-extra-link" href="../">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
             <span>← 返回全部术语</span>
             <span class="nav-extra-badge">58</span>
@@ -63,7 +63,7 @@
           </a>
           <a class="nav-extra-link" href="../../vpto/">
             <span class="bs-dot" style="background:var(--violet);"></span>
-            <span>Ascend VPTO</span>
+            <span>Ascend VPTO（待更新）</span>
           </a>
           <a class="nav-extra-link" href="../../docs/">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -103,10 +103,10 @@
     </div>
   </div>
 
-  <script src="../../js/core.js?v=20261207j"></script>
-  <script src="../../js/glossary-data.js?v=20261207j"></script>
-  <script src="../../js/term-linker.js?v=20261207j"></script>
-  <script src="../../js/page-common.js?v=20261207j"></script>
-  <script src="../../js/page-glossary-term.js?v=20261207j"></script>
+  <script src="../../js/core.js?v=20261212a"></script>
+  <script src="../../js/glossary-data.js?v=20261212a"></script>
+  <script src="../../js/term-linker.js?v=20261212a"></script>
+  <script src="../../js/page-common.js?v=20261212a"></script>
+  <script src="../../js/page-glossary-term.js?v=20261212a"></script>
 </body>
 </html>
