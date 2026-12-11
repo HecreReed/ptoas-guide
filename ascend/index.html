@@ -75,6 +75,7 @@
             <ul class="nav-list">
               <li><a class="nav-link" href="../vpto/"><span class="nav-num" style="color:var(--violet);">→</span><span>Ascend VPTO（A3 / A5）</span></a></li>
               <li><a class="nav-link" href="./fractal-nz/"><span class="nav-num" style="color:var(--teal);">→</span><span>分形布局（NZ / ZZ）精解</span></a></li>
+              <li><a class="nav-link" href="./comm/"><span class="nav-num" style="color:var(--accent);">→</span><span>多卡通信与卸载引擎精解</span></a></li>
             </ul>
 
             <!-- Ascend A3 子目录 -->
@@ -97,6 +98,7 @@
               <ul class="nav-list">
                 <li><a class="nav-link" href="#sec-a5"><span class="nav-num" style="color:var(--violet);">→</span><span>A5 硬件架构与 VReg / BufID</span></a></li>
                 <li><a class="nav-link" href="./a5/mx-quant/"><span class="nav-num" style="color:var(--teal);">→</span><span>MX 微缩放分组量化精解</span></a></li>
+                <li><a class="nav-link" href="./comm/#sec-urma"><span class="nav-num" style="color:var(--emerald);">→</span><span>URMA 与 CCU 通信卸载</span></a></li>
               </ul>
             </details>
           </div>
@@ -168,6 +170,7 @@
           <div class="hero-actions">
             <a class="cta-primary" href="#sec-ops">浏览 118 个 Ascend Op 动图 →</a>
             <a class="cta-secondary" href="./fractal-nz/">分形布局（NZ / ZZ）精解 →</a>
+            <a class="cta-secondary" href="./comm/">多卡通信与卸载引擎精解 →</a>
             <a class="cta-secondary" href="./a5/mx-quant/">A5 · MX 分组量化精解 →</a>
             <a class="cta-secondary" href="#sec-lab">IR ⇄ pto-isa C++ 双向对照</a>
             <button type="button" class="cta-secondary" id="heroSearchBtn">搜索 Op (⌘K)</button>
@@ -585,6 +588,15 @@
           </div>
           <span class="fnz-callout-cta">进入 MX 分组量化精解 →</span>
         </a>
+
+        <a class="fnz-callout-link" href="./comm/" style="margin-top:12px;">
+          <div class="fnz-callout-main">
+            <div class="fnz-callout-kicker">ASCEND A3 / A5 MULTI-CARD COMM · 4 组交互式动图</div>
+            <div class="fnz-callout-title">延伸精读：多卡通信与硬件卸载引擎精解（AIV / SDMA / URMA / RDMA / CCU）</div>
+            <div class="fnz-callout-desc">系统拆解 SDMA SMMU 共享 VA 寻址与 A3/A5 读写差异、A5 URMA 灵衢 Jetty/Token 零 UB 直驱、A5 CCU 独立协处理器与片上 MS 缓存多阶段融合，附五路径全维度对比表与 NVIDIA 架构对标。</div>
+          </div>
+          <span class="fnz-callout-cta">进入多卡通信精解 →</span>
+        </a>
       </section>
 
       <!-- ================= 06: 118 ASCEND OPS HANDBOOK ================= -->
@@ -758,6 +770,6 @@
   <script src="../js/viz-ascend-vpto.js?v=20261208a"></script>
   <script src="../js/labs.js?v=20261208a"></script>
   <script src="../js/page-common.js?v=20261208a"></script>
-  <script src="../js/page-ascend.js?v=20261211b"></script>
+  <script src="../js/page-ascend.js?v=20261211c"></script>
 </body>
 </html>

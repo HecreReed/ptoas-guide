@@ -629,6 +629,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       { type: 'page', title: '昇腾 · Ascend A3 / A5 EmitC 指南', sub: 'A2/A3/A5 架构动图 · PlanMemory · InsertSync · 118 Ops', href: '../ascend/', pillCls: 'pill-ascend', pillText: '昇腾 A3/A5' },
       { type: 'page', title: '昇腾 · Ascend VPTO 原生后端', sub: 'VMI / VMIPAT / 32-VReg 调度 / Mixed Fatobj (50 Ops)', href: '../vpto/', pillCls: 'pill-vpto', pillText: '昇腾 VPTO' },
       { type: 'page', title: '昇腾 · 分形布局（NZ / ZZ）与步长精解（A3 / A5）', sub: '5D 折叠动图 · NZ vs ZZ · C0 / Channel Split · 多核切分 stride[1]', href: '../ascend/fractal-nz/', pillCls: 'pill-ub', pillText: 'A3 / A5 共有' },
+      { type: 'page', title: '昇腾 · 多卡通信与卸载引擎精解（A3 / A5）', sub: 'AIV / SDMA / URMA / RDMA / CCU · SMMU 寻址 · A5 灵衢与片上 MS 融合', href: '../ascend/comm/', pillCls: 'pill-ascend', pillText: 'A3 / A5 共有' },
       { type: 'page', title: '昇腾 A5 · MX 微缩放分组量化精解', sub: 'Group-of-32 · axis1 / axis0 · E8M0 & scaling · 8 组（16B）读窗', href: '../ascend/a5/mx-quant/', pillCls: 'pill-vpto', pillText: 'A5 独有' },
       { type: 'page', external: true, title: 'WSE · Linx Backend 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验', href: LINX_PRIVATE_SITE_URL, pillCls: 'pill-linx', pillText: 'WSE 私有站' },
       { type: 'page', external: true, title: 'WSE · pyCircuit 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验（与 Linx 同门禁）', href: PYCIRCUIT_PRIVATE_SITE_URL, pillCls: 'pill-pycircuit', pillText: 'WSE 私有站' },

@@ -602,6 +602,7 @@ document.addEventListener('DOMContentLoaded', () => {
     ],
     crossPages: [
       { type: 'page', title: '昇腾 · 分形布局（NZ / ZZ）与步长精解（A3 / A5）', sub: '5D [E,N1,M1,16,C0] 折叠动图 · NZ vs ZZ · C0 / Channel Split · 多核切分 stride[1]', href: '../../fractal-nz/', pillCls: 'pill-ub', pillText: 'A3 / A5 共有' },
+      { type: 'page', title: '昇腾 · 多卡通信与卸载引擎精解（A3 / A5）', sub: 'AIV / SDMA / URMA / RDMA / CCU · SMMU 寻址 · A5 灵衢与片上 MS 融合', href: '../../comm/', pillCls: 'pill-ascend', pillText: 'A3 / A5 共有' },
       { type: 'page', title: '返回：Ascend EmitC 完整指南（A3 / A5）', sub: 'A2/A3/A5 架构动图 · PlanMemory · InsertSync · 118 Ops', href: '../../', pillCls: 'pill-ascend', pillText: '昇腾 A3/A5' },
       { type: 'page', title: '昇腾 · Ascend VPTO 原生后端（A3 / A5）', sub: 'TileLib/SoftOps · VMI/VMIPAT · 32-VReg 调度/Remat · 50 Ops', href: '../../../vpto/', pillCls: 'pill-vpto', pillText: '昇腾 VPTO' },
       { type: 'page', title: '返回：总览页', sub: '昇腾 (A3/A5/VPTO) · WSE (Linx/pyCircuit) · Agentic Chip Design', href: '../../../', pillCls: 'pill-slate', pillText: '总览' },

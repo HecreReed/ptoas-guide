@@ -1957,6 +1957,7 @@ document.addEventListener('DOMContentLoaded', () => {
     ],
     crossPages: [
       { type: 'page', title: '昇腾 · 分形布局（NZ / ZZ）与步长精解（A3 / A5）', sub: '5D [E,N1,M1,16,C0] 折叠动图 · NZ vs ZZ · C0 / Channel Split · 多核切分 stride[1]', href: './fractal-nz/', pillCls: 'pill-ub', pillText: 'A3 / A5 共有' },
+      { type: 'page', title: '昇腾 · 多卡通信与卸载引擎精解（A3 / A5）', sub: 'AIV / SDMA / URMA / RDMA / CCU · SMMU 寻址 · A5 灵衢与片上 MS 融合', href: './comm/', pillCls: 'pill-ascend', pillText: 'A3 / A5 共有' },
       { type: 'page', title: '昇腾 A5 · MX 微缩放分组量化精解', sub: 'Group-of-32 · axis1 / axis0 · E8M0 & scaling · 8 组（16B）读窗', href: './a5/mx-quant/', pillCls: 'pill-vpto', pillText: 'A5 独有' },
       { type: 'page', title: '返回：总览页', sub: '昇腾 (A3/A5/VPTO) · WSE (Linx/pyCircuit) · Agentic Chip Design', href: '../', pillCls: 'pill-slate', pillText: '总览' },
       { type: 'page', title: '昇腾 · Ascend VPTO 原生后端', sub: 'VMI / VMIPAT / 32-VReg 调度 / A3 UB / Mixed Fatobj (50 Ops)', href: '../vpto/', pillCls: 'pill-vpto', pillText: '昇腾 VPTO' },
