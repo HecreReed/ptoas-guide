@@ -1,12 +1,13 @@
 // Ascend Multi-Card Communication & Hardware Offload Engines Interactive Guide Controller
-// 4 Fully Interactive High-DPI Sims (SIM C1..C4):
-//   - Direct canvas hover/click inspection on every hardware unit & handle bit-field
-//   - Interactive parameter matrices (A3/A5 x PUT/GET x SIMT batch, URMA op/peer, CCU mode/XN)
+// 5 Fully Interactive High-DPI Sims (SIM C1, C2, C2-B, C3, C4):
+//   - Direct canvas hover/click inspection on every hardware unit, sync flag slot & handle bit-field
+//   - Interactive parameter matrices (A3/A5 x PUT/GET x SIMT batch, SIMT vs Scalar sync, URMA op/peer, CCU mode/XN)
 //   - Clickable in-canvas 5-step progress bars + draggable split-pane synchronized C++/PTO IR panels
 'use strict';
 
 const C1_W = 920, C1_H = 428;
 const C2_W = 920, C2_H = 492;
+const C2S_W = 920, C2S_H = 462;
 const C3_W = 920, C3_H = 486;
 const C4_W = 920, C4_H = 492;
 
@@ -485,7 +486,7 @@ function drawC1(ctx, t) {
 // =========================================================================
 let c2Arch = 'a5';      // 'a5' | 'a3'
 let c2Dir = 'get';      // 'get' | 'put'
-let c2Batch = 4;        // 4 | 16
+let c2Batch = 4;        // 4 | 64
 let c2LockStep = null;  // null = auto cycle, 0..4 = locked step
 let c2Sel = null;       // selected hardware box id
 let c2Hover = null;     // hovered box or step id
@@ -494,7 +495,7 @@ let c2CodePanel = null;
 let c2LastRenderedStep = -1;
 
 function c2IsFallback() { return c2Arch === 'a5' && c2Dir === 'put'; }
-function c2UseSimt() { return c2Arch === 'a5' && c2Batch === 16 && !c2IsFallback(); }
+function c2UseSimt() { return c2Arch === 'a5' && c2Batch >= 64 && !c2IsFallback(); }
 
 const C2_STEPS_META = [
   { title: '① 写 SQE', sub: 'SQ + 哨兵' },
@@ -509,7 +510,7 @@ function getC2StepInfo(step) {
     return '<strong>⚠️ Ascend A5 <code>TPUT_ASYNC&lt;SDMA&gt;</code> 同步回退（<code>MTE2 → UB → MTE3</code>）：</strong>A5 的 SDMA 硬件不支持写方向（PUT），底层在 <code>while</code> 循环中退回由 AIV 核亲自用 <code>MTE2</code> 将数据块从本卡 HBM 读入 <code>UB scratch</code>、再用 <code>MTE3</code> 写往远端 HBM，全程占用 UB 并阻塞 <code>SIMD ALU</code>（返回已完成句柄 0）。在 A5 上做真异步 PUT 请切换至 <code>URMA</code> 或 <code>CCU</code>（或上方切回 <code>Ascend A2/A3</code> 观察双向真异步）。';
   }
   const dirTxt = c2Dir === 'get' ? '<code>TGET_ASYNC&lt;SDMA&gt;</code>（远端 HBM → 本卡 HBM）' : '<code>TPUT_ASYNC&lt;SDMA&gt;</code>（本卡 HBM → 远端 HBM · A2/A3 原生异步）';
-  const simtNote = c2UseSimt() ? '<strong>当前批量 16 条：A5 自动拉起 <code>SIMT Unit</code> 多线程并行写入 SQE！</strong>' : `当前批量 ${c2Batch} 条，由 <code>Scalar (SU)</code> 顺序写入。`;
+  const simtNote = c2UseSimt() ? '<strong>当前批量 64 条（&ge; kSdmaSimtSqeThreshold）：A5 自动拉起 <code>SIMT Unit</code> 多线程并行写入 SQE！</strong>' : `当前批量 ${c2Batch} 条，由 <code>Scalar (SU)</code> 顺序写入。`;
   const arr = [
     `<strong>① 填任务单（SQE · ${dirTxt}）：</strong>${simtNote} 向本卡 HBM 的 <code>SQ</code> 环形队列写入 64B 数据 SQE，并在末尾追加 1 条 <strong>8B 哨兵 SQE</strong>（写 <code>postId → postDone</code>）。`,
     `<strong>② 刷盘敲门铃：</strong>执行 <code>DCache dcci + dsb</code> 确保 SQE 落盘至 HBM 后，<code>Scalar</code> 向 SDMA MMIO <code>Doorbell</code> 写入新队尾 <code>tail=${c2Batch}</code>，随即拿回 <code>AsyncEvent(id=7)</code> 立即返回。`,
@@ -545,7 +546,7 @@ function getC2Boxes() {
       desc: '<strong>Scalar (SU) + <code>AsyncSession</code>：</strong>标量总控维护 <code>sq_tail</code> 与单调递增的 <code>postId</code>，拼装 SQE、写 MMIO Doorbell 并在 <code>ev.Wait(session)</code> 校验完成值。' },
     { id: 'c2_simt', x: 764, y: 164, w: 124, h: 96, r: 7, colorKey: 'violet',
       desc: c2Arch === 'a5'
-        ? '<strong>Ascend A5 <code>SIMT Unit</code>：</strong>当单次大块搬运拆出的 64B SQE 较多（如切换到 16 条）时，A5 可拉起 SIMT 多线程并行写入 HBM SQ，大幅缩短发射开销。'
+        ? '<strong>Ascend A5 <code>SIMT Unit</code>：</strong>当单次大块搬运拆出的 64B SQE 达到 <code>&ge; 64</code> 条（<code>kSdmaSimtSqeThreshold = 64</code>）时，A5 自动拉起 SIMT 多线程并行 <code>__stg</code> 写入 HBM SQ，大幅缩短发射开销（细节见下方 SIM C2-B）。'
         : '<strong>SIMT Unit（仅 Ascend A5 具备）：</strong>Ascend A2/A3 无 SIMT 单元，所有 SQE 均由 Scalar (SU) 单线程顺序写入 SQ。' },
     { id: 'c2_sdma', x: 28, y: 300, w: 304, h: 96, r: 10, colorKey: 'amber',
       desc: isFb
@@ -626,7 +627,7 @@ function getC2CodeDef() {
       [`// ${archTag} SDMA 真异步：共享 VA 查 SMMU，不传 peer`, -1],
       ['// ubScratch 仅需 8B，大块数据零字节经过 UB', -1],
       ['auto sess = BuildAsyncSession<DmaEngine::SDMA>(ws, ub8B);', -1],
-      [`// ① ${c2UseSimt() ? 'SIMT 16-lane 并行' : 'Scalar 顺序'}写 ${c2Batch} 条 SQE + 哨兵 SQE`, 0],
+      [`// ① ${c2UseSimt() ? 'SIMT 多线程 __stg 并行' : 'Scalar 顺序'}写 ${c2Batch} 条 SQE + 哨兵 SQE`, 0],
       [`AsyncEvent ev = ${api}<DmaEngine::SDMA>(`, 0],
       [`    ${isGet ? 'localGm, remoteGm' : 'remoteGm, localGm'}, sess); // ② dcci+dsb 敲 DB`, 1],
       ['// ③ 外部 SDMA 后台 HBM↔HBM 直搬，AIV 满载计算', 2],
@@ -722,7 +723,7 @@ function drawC2(ctx, t) {
   const sqActive = !isFallback && step === 0;
   rrect(ctx, 40, 124, 226, 74, 7, th.panel2, sqActive ? th.blue : th.panelBorder, sqActive ? 2 : 1.1);
   txt(ctx, `SQ 环形队列（${c2Batch} 条 × 64B）`, 50, 141, th.ink, 10.6, 'left', '700');
-  const sqLabels = c2Batch === 16 ? ['D0..4', 'D5..9', 'D10..14', '哨兵'] : ['D0', 'D1', 'D2', '哨兵'];
+  const sqLabels = c2Batch >= 64 ? ['D0..20', 'D21..41', 'D42..63', '哨兵'] : ['D0', 'D1', 'D2', '哨兵'];
   const filledCount = isFallback ? 0 : (step === 0 ? Math.min(4, Math.floor(p * 4.4)) : 4);
   const consumedCount = isFallback ? 0 : (step < 2 ? 0 : (step === 2 ? Math.min(3, Math.floor(p * 3.5)) : 4));
   for (let i = 0; i < 4; i++) {
@@ -731,7 +732,7 @@ function drawC2(ctx, t) {
     if (i < consumedCount) { sf = th.greenFill; ss = th.green; st = th.greenText; }
     else if (i < filledCount) { sf = i === 3 ? th.amberFill : th.blueFill; ss = i === 3 ? th.amber : th.blue; st = i === 3 ? th.amberText : th.blueText; }
     rrect(ctx, sx, 156, 48, 30, 5, sf, ss, 1.3);
-    txt(ctx, sqLabels[i], sx + 24, 171, st, c2Batch === 16 && i < 3 ? 9.1 : 10.2, 'center', '700', i < 3);
+    txt(ctx, sqLabels[i], sx + 24, 171, st, c2Batch >= 64 && i < 3 ? 8.6 : 10.2, 'center', '700', i < 3);
   }
 
   // Local Data Area
@@ -769,7 +770,7 @@ function drawC2(ctx, t) {
   let aluText = '待命';
   let aluColor = th.muted;
   if (isFallback) { aluText = '同步阻塞等待搬运（无法重叠）'; aluColor = th.roseText; }
-  else if (step === 0) { aluText = useSimt ? 'SIMT 并发填 16 条 SQE 中' : 'Scalar 写 SQE 中'; }
+  else if (step === 0) { aluText = useSimt ? 'SIMT 并发填 64 条 SQE 中' : 'Scalar 写 SQE 中'; }
   else if (step === 1) { aluText = p > 0.65 ? '门铃已敲，立刻启动计算！' : '准备切换至向量计算'; aluColor = p > 0.65 ? th.greenText : th.muted; }
   else if (step === 2) { aluText = '⚡ 并行计算中（零阻塞重叠）'; aluColor = th.greenText; }
   else if (step === 3) { aluText = '计算收尾，准备调用 Wait'; }
@@ -790,7 +791,7 @@ function drawC2(ctx, t) {
   rrect(ctx, 520, 216, 220, 32, 6, th.slotFill, (!isFallback && step === 4 && p > 0.55) ? th.green : th.slotBorder, 1.2);
   let evTxt = 'session 就绪', evCol = th.muted;
   if (isFallback) { evTxt = 'while 循环分块搬运 → 返 0'; evCol = th.amberText; }
-  else if (step === 0) { evTxt = useSimt ? '派发 SIMT 写 16×SQE' : `写入 64B SQE × ${c2Batch}`; evCol = th.blueText; }
+  else if (step === 0) { evTxt = useSimt ? '派发 SIMT 写 64×SQE' : `写入 64B SQE × ${c2Batch}`; evCol = th.blueText; }
   else if (step === 1) { evTxt = p > 0.6 ? '返 AsyncEvent(id=7)' : 'dcci + dsb + 敲门铃'; evCol = p > 0.6 ? th.greenText : th.amberText; }
   else if (step === 2) { evTxt = 'AsyncEvent(id=7) 在途'; evCol = th.muted; }
   else if (step === 3) { evTxt = '等待 postDone == 7'; evCol = th.amberText; }
@@ -808,7 +809,7 @@ function drawC2(ctx, t) {
     txt(ctx, '⚡ 并行填 16 SQE', 826, 210, th.violetText, 9.6, 'center', '800');
     txt(ctx, '多线程低延迟发射', 826, 229, th.ink2, 9.2, 'center', '600');
   } else {
-    txt(ctx, 'A5 批量=16 启用', 826, 210, th.muted, 9.4, 'center', '600');
+    txt(ctx, 'A5 批量≥64 启用', 826, 210, th.muted, 9.4, 'center', '600');
     txt(ctx, '多线程写 SQE', 826, 229, th.muted, 9.4, 'center', '600');
   }
 
@@ -939,6 +940,640 @@ function drawC2(ctx, t) {
     if (typeof b.stepIdx === 'number') return;
     const isSel = b.id === c2Sel;
     const isHov = b.id === c2Hover && !isSel;
+    if (isSel || isHov) drawInteractiveBoxHalo(ctx, b, colOf(b.colorKey), isSel, isHov);
+  });
+}
+
+// =========================================================================
+// SIM C2-B: ASCEND A5 SIMT PARALLEL SQE WRITE & SYNC INTERACTIVE TUTORIAL
+// =========================================================================
+let c2sPath = 'simt';      // 'simt' | 'scalar'
+let c2sQueues = 2;         // 2 | 1
+let c2sSyncId = 0;         // 0 | 3
+let c2sLockStep = null;    // null = auto cycle, 0..4 = locked step
+let c2sSel = null;         // selected hardware box id
+let c2sHover = null;       // hovered box or step id
+let c2sLang = 'cpp';       // 'cpp' | 'pto_high' | 'pto_sync'
+let c2sCodePanel = null;
+let c2sLastRenderedStep = -1;
+
+function c2sIsSimt() { return c2sPath === 'simt'; }
+
+function getC2sStepsMeta() {
+  const simt = c2sIsSimt();
+  return [
+    { title: '① 备参数+barrier', sub: c2sQueues > 1 ? 'UB + ALL' : '单队列免UB' },
+    { title: '② 写 SQE', sub: simt ? 'SIMT __stg' : 'Scalar 循环' },
+    { title: '③ V→S 同步', sub: simt ? `flag(V→S,${c2sSyncId})` : 'Scalar 跳过' },
+    { title: '④ dcci+dsb', sub: simt ? 'dsb 落盘' : 'dcci+dsb' },
+    { title: '⑤ 敲 Doorbell', sub: `flag(M3→S,${c2sSyncId})` }
+  ];
+}
+
+function getC2sStepInfo(step) {
+  const simt = c2sIsSimt();
+  const mq = c2sQueues > 1;
+  const sid = c2sSyncId;
+  const arr = [
+    mq
+      ? `<strong>① 准备多队列参数 + <code>pipe_barrier(PIPE_ALL)</code>：</strong>当前为 <code>queue_num=${c2sQueues}</code> 多队列模式，<code>PIPE_S</code> 先把各队列的 <code>sqTail | (sqHead &lt;&lt; 16)</code> 写入 UB <code>tmpBuf</code>，紧接着插 <code>pipe_barrier(PIPE_ALL)</code> 排空核内流水线，确保后续 ${simt ? 'SIMT 线程' : '操作'}读到的 UB 参数不是旧值。`
+      : `<strong>① 单队列免写 UB（<code>queue_num=1</code>）：</strong>单队列模式下，<code>sqBase / sqTail / sqHead</code> 直接通过标量参数传递，不需要先把多队列游标打包到 UB <code>tmpBuf</code>，省去这次 UB 写入与前序 <code>pipe_barrier</code>。`,
+    simt
+      ? `<strong>② Scalar 异步发射 SIMT 并行写 64+ 条 SQE（<code>iter_num &ge; 64</code>）：</strong><code>PIPE_S</code> 调用 <code>cce::async_invoke&lt;SdmaSimtStoreDataSqesKernel&gt;</code> 把任务交给 <code>PIPE_V</code> 后<strong>立刻返回</strong>；后台最多 <code>32×32=1024</code> 个 SIMT 线程并发执行 <code>__stg(..., NON_CACHEABLE)</code>，绕开 Scalar DCache 直接把 64B SQE 写入 GM 环形队列。`
+      : `<strong>② Scalar 顺序循环写 SQE（<code>iter_num &lt; 64</code>）：</strong>SQE 数量未达 64 条阈值，不启动 SIMT 线程，由 <code>PIPE_S</code> 直接在循环中调用 <code>AddOneMemcpySqe</code> 逐条写入 <code>__gm__</code> 指针（经过私有 <code>Scalar DCache</code>）。`,
+    simt
+      ? `<strong>③ 核心同步 #1 — <code>set_flag / wait_flag(PIPE_V, PIPE_S, ${sid})</code>：</strong>由于 <code>async_invoke</code> 异步跑在 <code>PIPE_V</code> 上，<code>PIPE_S</code> 必须在 <code>wait_flag(PIPE_V, PIPE_S, ${sid})</code> 停住，等所有 SIMT 线程执行完 <code>__stg</code> 把 <code>V→S[${sid}]</code> 标志置 1 后才能放行，防止提前敲门铃导致 SDMA 读到残缺 SQE。`
+      : `<strong>③ Scalar 路径无需 <code>PIPE_V → PIPE_S</code> 同步：</strong>当前全程在 <code>PIPE_S</code> 内写 SQE，没有调用 <code>PIPE_V</code>，因此跳过 <code>set_flag/wait_flag(PIPE_V, PIPE_S)</code>，直接进入 <code>pipe_barrier + dcci + dsb</code> 阶段。`,
+    simt
+      ? `<strong>④ 核内收口 + <code>dcci</code> + <code>dsb(DSB_DDR)</code> 确保落盘 HBM：</strong>第 ③ 步只保证核内指令发完，不保证写事务已到 HBM。<code>dcci</code> 刷出 Scalar 写的元数据（如 <code>flagPayload</code>），而 SIMT 的 <code>__stg</code> 不经过 Scalar DCache，全靠 <code>dsb(DSB_DDR)</code> 强制等所有 SQE 真正落盘到 HBM，核外 SDMA 才可见。`
+      : `<strong>④ 核内收口 + <code>dcci</code> + <code>dsb(DSB_DDR)</code>：</strong>Scalar 路径下 SQE 与 <code>flagPayload</code> 都暂存在私有 <code>Scalar DCache</code> 中，必须先 <code>dcci(..., ENTIRE_DATA_CACHE)</code> 把脏缓存行刷出，再经 <code>dsb(DSB_DDR)</code> 确保全部落盘到片外 HBM。`,
+    `<strong>⑤ MTE3 写 Doorbell + 核心同步 #2 — <code>set_flag / wait_flag(PIPE_MTE3, PIPE_S, ${sid})</code>：</strong><code>RingDoorbell → SetValue</code> 先把新队尾写入 8B UB <code>tmpBuf</code>，经 <code>pipe_barrier(PIPE_ALL)</code> 后由 <code>PIPE_MTE3</code> 直接写进 SDMA Doorbell 寄存器（绕开 DCache）；随后用 <code>MTE3→S[${sid}]</code> 让 <code>PIPE_S</code> 等门铃写完再复用 <code>tmpBuf</code>（与 <code>V→S[${sid}]</code> 属于不同流对，复用同一 <code>syncId=${sid}</code> 不冲突）。`
+  ];
+  return arr[step] || arr[0];
+}
+
+function getC2sBoxes() {
+  const simt = c2sIsSimt();
+  const sid = c2sSyncId;
+  const boxes = [
+    { id: 'c2s_sq', x: 30, y: 66, w: 240, h: 60, r: 7, colorKey: 'blue',
+      desc: simt
+        ? '<strong>GM SQ 环形队列（64+ 条 × 64B）：</strong>SIMT 线程以 <code>__stg(..., NON_CACHEABLE)</code> 并行写入，绕开 Scalar DCache；在步骤 ④ <code>dsb(DSB_DDR)</code> 完成前呈橙色在途态，完成后全员落盘 HBM（绿色 ✓）。'
+        : '<strong>GM SQ 环形队列（&lt;64 条 × 64B）：</strong>由 Scalar 顺序写入，先进入私有 <code>Scalar DCache</code>，经步骤 ④ <code>dcci + dsb(DSB_DDR)</code> 刷盘后对核外 SDMA 引擎可见。' },
+    { id: 'c2s_meta', x: 30, y: 134, w: 108, h: 40, r: 6, colorKey: 'amber',
+      desc: '<strong><code>flagPayload</code> 等 Scalar 元数据：</strong>由 <code>PIPE_S</code> 写入的 8B <code>postId</code> 源值，暂留在 <code>Scalar DCache</code> 中，在步骤 ④ 靠 <code>dcci</code> 刷出到 GM。' },
+    { id: 'c2s_db', x: 146, y: 134, w: 124, h: 40, r: 6, colorKey: 'green',
+      desc: '<strong>SDMA Doorbell 寄存器 (MMIO)：</strong>步骤 ⑤ 由 <code>PIPE_MTE3</code>（<code>SetValue</code>）直接写入新队尾 <code>sqTail</code>，绕开 Scalar DCache，写完即唤醒核外 SDMA 引擎。' },
+    { id: 'c2s_sdma', x: 30, y: 184, w: 240, h: 42, r: 7, colorKey: 'green',
+      desc: '<strong>核外 SDMA 硬件搬运引擎：</strong>只有等步骤 ④ <code>dsb(DSB_DDR)</code> 确保 SQE 全部落盘 HBM，且步骤 ⑤ Doorbell 更新后，SDMA 才会启动顺序读取 SQE 并执行后台 HBM↔HBM 搬运。' },
+    { id: 'c2s_ub', x: 324, y: 72, w: 160, h: 48, r: 7, colorKey: 'blue',
+      desc: '<strong>UB <code>tmpBuf</code>：</strong>两处借用：① 多队列模式下暂存 <code>packedTailHead</code>（写后须 <code>pipe_barrier(PIPE_ALL)</code>）；② 步骤 ⑤ <code>SetValue</code> 暂存 4B <code>sqTail</code> 供 <code>PIPE_MTE3</code> 写 Doorbell。' },
+    { id: 'c2s_mte3', x: 324, y: 128, w: 160, h: 42, r: 7, colorKey: 'green',
+      desc: `<strong><code>PIPE_MTE3</code>（UB → GM/MMIO 搬出流水线）：</strong>步骤 ⑤ 执行 <code>copy_ubuf_to_gm_align_v2</code> 把新队尾写入 Doorbell，写完后置位 <code>PIPE_MTE3 → PIPE_S [${sid}]</code> 唤醒 <code>PIPE_S</code>。` },
+    { id: 'c2s_dcache', x: 324, y: 180, w: 160, h: 46, r: 7, colorKey: 'amber',
+      desc: simt
+        ? '<strong>Scalar DCache（SIMT 不经此缓存）：</strong>SIMT 写 SQE 使用 <code>L1CacheType::NON_CACHEABLE</code> 完全绕开本缓存，故 SQE 靠 <code>dsb(DSB_DDR)</code> 落盘；<code>dcci</code> 用于刷出 Scalar 写的 <code>flagPayload</code> 等控制字段。'
+        : '<strong>Scalar DCache：</strong>Scalar 顺序写 SQE 时脏数据停留在本地缓存行，步骤 ④ 必须执行 <code>dcci(..., ENTIRE_DATA_CACHE)</code> + <code>dsb(DSB_DDR)</code> 才能让核外 SDMA 读到最新 SQE。' },
+    { id: 'c2s_s', x: 514, y: 72, w: 174, h: 72, r: 7, colorKey: 'blue',
+      desc: '<strong><code>PIPE_S</code>（Scalar 标量核）：</strong>负责控制流与异步发射指令。因为发射给 <code>PIPE_V</code> 或 <code>PIPE_MTE3</code> 后不会自动停等，所以必须靠 <code>wait_flag</code> 在关键边界卡住，防止乱序提前敲门铃或覆写 <code>tmpBuf</code>。' },
+    { id: 'c2s_v', x: 714, y: 72, w: 174, h: 72, r: 7, colorKey: 'violet',
+      desc: simt
+        ? `<strong><code>PIPE_V</code>（A5 SIMT 单元 · 最多 1024 线程）：</strong><code>iter_num &ge; 64</code> 时由 <code>cce::async_invoke</code> 异步拉起，多线程并发 <code>__stg</code> 写 SQE，全部完成后置位 <code>PIPE_V → PIPE_S [${sid}]</code>。`
+        : '<strong><code>PIPE_V</code>（当前空闲）：</strong>Scalar 路径（<code>iter_num &lt; 64</code>）下不启动 SIMT，<code>PIPE_V</code> 保持空闲，也无需 <code>V→S</code> 事件同步。' },
+    { id: 'c2s_flag_ms', x: 526, y: 178, w: 168, h: 38, r: 6, colorKey: 'green',
+      desc: `<strong>硬件标志槽 <code>PIPE_MTE3 → PIPE_S [${sid}]</code>：</strong>由 <code>SetValue</code> 在步骤 ⑤ 使用。与右侧 <code>PIPE_V → PIPE_S [${sid}]</code> 属于独立硬件流对，复用同一个 <code>syncId=${sid}</code> 互不覆盖。` },
+    { id: 'c2s_flag_vs', x: 706, y: 178, w: 168, h: 38, r: 6, colorKey: 'violet',
+      desc: `<strong>硬件标志槽 <code>PIPE_V → PIPE_S [${sid}]</code>：</strong>仅在 A5 SIMT 路径步骤 ③ 使用。SIMT 写完所有 SQE 后硬件置 1，<code>PIPE_S</code> 在 <code>wait_flag</code> 消费清零并继续执行 <code>dsb</code> 与敲门铃。` }
+  ];
+  boxes.push(...getCanvasStepRects(getC2sStepsMeta(), 378, C2S_W, { padX: 24, h: 38 }));
+  return boxes;
+}
+
+function getC2sCodeDef() {
+  const simt = c2sIsSimt();
+  const mq = c2sQueues > 1;
+  const sid = c2sSyncId;
+  const evTok = `EVENT_ID${sid}`;
+  const blkBytes = simt ? 65536 : 1048576;
+  const sqeCnt = simt ? 64 : 4;
+
+  if (c2sLang === 'pto_high') {
+    return {
+      title: `PTO IR 高层 · ${simt ? 'SIMT ≥64' : 'Scalar'}`,
+      lang: 'pto',
+      lines: [
+        [`// 高层 PTO IR：单核搬 4MB，block_bytes=${blkBytes} → ${sqeCnt} 条 SQE`, -1],
+        ['%ub = pto.alloc_tile : !pto.tile_buf<vec, 1x256xi8>', 0],
+        ['// ① 构造 AsyncSession：sync_id 供内部 V→S 与 MTE3→S 同步使用', 0],
+        ['%sess = pto.comm.build_async_session(%ub, %ws :', 0],
+        ['    !pto.tile_buf<vec, 1x256xi8>, !pto.ptr<i8, gm>)', 0],
+        [`    {sync_id = ${sid} : i32, block_bytes = ${blkBytes} : i64,`, 0],
+        [`     queue_num = ${c2sQueues} : i32} -> !pto.async_session`, 0],
+        [`// ②~⑤ 内部自动展开：${simt ? 'SIMT 写SQE → V→S → dcci/dsb → 敲DB(M3→S)' : 'Scalar 写SQE → dcci/dsb → 敲DB(M3→S)'}`, 1],
+        ['%ev = pto.comm.tget_async(%dst, %src, %sess :', 1],
+        ['    !pto.partition_tensor_view<1048576xf32>,', 2],
+        ['    !pto.partition_tensor_view<1048576xf32>,', 3],
+        ['    !pto.async_session) -> !pto.async_event', 4],
+        ['// 敲完 Doorbell 立刻返回：AIV 并发计算，再 wait_async_event', -1],
+        ['pto.tadd ins(%tileA, %tileB) outs(%tileC)', -1],
+        ['%ok = pto.comm.wait_async_event(%ev, %sess :', -1],
+        ['    !pto.async_event, !pto.async_session) -> i1', -1]
+      ]
+    };
+  }
+
+  if (c2sLang === 'pto_sync') {
+    if (simt) {
+      return {
+        title: `PTO IR 同步 · SIMT (id=${sid})`,
+        lang: 'pto',
+        lines: [
+          ['// 底层等价展开：展示 A5 SIMT 写 SQE 的精确同步边界', -1],
+          mq ? ['// ① 多队列先写 packedTailHead 到 UB，再全流水线屏障', 0] : ['// ① 单队列直接传标量参数，无需写 UB packedTailHead', 0],
+          mq ? ['pto.store %packed, %ub_tmp[%q] : !pto.ptr<i32, vec>, index, i32', 0] : ['// (singleQueue == true: 跳过 UB 打包与前序 barrier)', 0],
+          mq ? ['pto.barrier <PIPE_ALL>   // 等 PIPE_S 写定 UB', 0] : ['// 直接进入步骤 ② 启动 SIMT section', 0],
+          ['// ② 异步发射 SIMT (PIPE_V)：多线程 __stg 直写 GM (uncache)', 1],
+          ['pto.section.simt <<<32, 2, 1>>> {', 1],
+          ['  pto.stg %sqe_word, %sq_gm[%off]', 1],
+          ['      l1cache(uncache) l2cache(nmfv) : !pto.ptr<i64, gm>, index, i64', 1],
+          ['}', 1],
+          [`// ③ PIPE_S 在 wait_flag 停等 PIPE_V (SIMT) 全部写完`, 2],
+          [`pto.set_flag[<PIPE_V>, <PIPE_S>, <${evTok}>]`, 2],
+          [`pto.wait_flag[<PIPE_V>, <PIPE_S>, <${evTok}>]`, 2],
+          ['// ④ 核内收口 + 刷 Scalar DCache + 等 SIMT 写事务落盘 HBM', 3],
+          ['pto.barrier <PIPE_ALL>', 3],
+          ['pto.dcci %sq_gm "ENTIRE_DATA_CACHE" : !pto.ptr<i8, gm>', 3],
+          ['pto.dsb "DDR"            // SIMT SQE 对核外 SDMA 可见!', 3],
+          [`// ⑤ UB→MTE3 写 Doorbell，再用 MTE3→S[${sid}] 保序收尾`, 4],
+          ['pto.barrier <PIPE_ALL>   // 等 *ubPtr = sqTail 写定', 4],
+          ['pto.tstore ins(%ub_tail) outs(%doorbell_gm)', 4],
+          [`pto.set_flag[<PIPE_MTE3>, <PIPE_S>, <${evTok}>]`, 4],
+          [`pto.wait_flag[<PIPE_MTE3>, <PIPE_S>, <${evTok}>]`, 4]
+        ]
+      };
+    }
+    return {
+      title: `PTO IR 同步 · Scalar (id=${sid})`,
+      lang: 'pto',
+      lines: [
+        ['// Scalar 路径（iter_num < 64）：全程不触发 PIPE_V / SIMT', -1],
+        ['// ① 标量直接读通道游标 sq_head / sq_tail', 0],
+        ['// ② PIPE_S 循环写 64B SQE 到 __gm__（经过 Scalar DCache）', 1],
+        ['scf.for %i = %c0 to %c4 step %c1 {', 1],
+        ['  pto.store %sqe_word, %sq_gm[%off] : !pto.ptr<i64, gm>, index, i64', 1],
+        ['}', 1],
+        ['// ③ 未使用 PIPE_V，无需 set_flag/wait_flag(PIPE_V, PIPE_S)', 2],
+        ['// ④ 必须 dcci 刷出 DCache 中的 SQE，再 dsb "DDR" 落盘', 3],
+        ['pto.barrier <PIPE_ALL>', 3],
+        ['pto.dcci %sq_gm "ENTIRE_DATA_CACHE" : !pto.ptr<i8, gm>', 3],
+        ['pto.dsb "DDR"', 3],
+        [`// ⑤ UB→MTE3 写 Doorbell，再用 MTE3→S[${sid}] 等待写完`, 4],
+        ['pto.barrier <PIPE_ALL>', 4],
+        ['pto.tstore ins(%ub_tail) outs(%doorbell_gm)', 4],
+        [`pto.set_flag[<PIPE_MTE3>, <PIPE_S>, <${evTok}>]`, 4],
+        [`pto.wait_flag[<PIPE_MTE3>, <PIPE_S>, <${evTok}>]`, 4]
+      ]
+    };
+  }
+
+  // Default: real pto-isa C++ implementation
+  if (simt) {
+    return {
+      title: `pto-isa · SIMT (id=${sid})`,
+      lang: 'cpp',
+      lines: [
+        ['// 源码：include/pto/comm/async/sdma/sdma_async_detail_*.hpp', -1],
+        mq ? ['// ① 多队列：Scalar 打包 tail/head 到 UB 并排空流水线', 0] : ['// ① 单队列：sqBase/tail/head 直接标量传参，无需写 UB', 0],
+        mq ? ['packedTailHead[q] = sqTail[q] | (sqHead[q] << 16U);', 0] : ['// singleQueue == true: 跳过 packedTailHead & barrier', 0],
+        mq ? ['pipe_barrier(PIPE_ALL); // 等 PIPE_S 写定 UB', 0] : ['sqBase = channels[0].sq_base; tail0 = sqTail[0];', 0],
+        ['// ② iter_num >= 64：异步启动 SIMT (最多 32×32 线程)', 1],
+        ['cce::async_invoke<SdmaSimtStoreDataSqesKernel>(', 1],
+        ['    cce::dim3{32, warps}, channels, sendBase, recvBase, ...);', 1],
+        ['// kernel 内每线程: __stg<L2_NORMAL_FV, NON_CACHEABLE>(sqe, w);', 1],
+        [`// ③ 【同步 #1】PIPE_S 停等 PIPE_V (SIMT) 全部写完 SQE`, 2],
+        [`set_flag(PIPE_V, PIPE_S, ${sid});`, 2],
+        [`wait_flag(PIPE_V, PIPE_S, ${sid});`, 2],
+        ['// ④ 核内收口 + 刷 Scalar DCache + 等 SIMT 写事务落盘 HBM', 3],
+        ['pipe_barrier(PIPE_ALL);', 3],
+        ['dcci((__gm__ void*)channels->sq_base, ENTIRE_DATA_CACHE);', 3],
+        ['dsb(DSB_DDR); // SIMT __stg 不进 DCache，靠 dsb 落盘!', 3],
+        [`// ⑤ RingDoorbell -> SetValue：MTE3 写门铃 + 【同步 #2】`, 4],
+        ['*ubPtr = sqTail; pipe_barrier(PIPE_ALL);', 4],
+        ['copy_ubuf_to_gm_align_v2(doorbellReg, ubPtr, 0, 1, 4, ...);', 4],
+        [`set_flag(PIPE_MTE3, PIPE_S, ${sid});`, 4],
+        [`wait_flag(PIPE_MTE3, PIPE_S, ${sid}); // 与 V→S 不同流对，不冲突`, 4]
+      ]
+    };
+  }
+  return {
+    title: `pto-isa · Scalar (id=${sid})`,
+    lang: 'cpp',
+    lines: [
+      ['// iter_num < 64（或 A2/A3）：走 Scalar 顺序写 SQE 路径', -1],
+      ['// ① LoadSqCursor：Scalar 读取各队列 sq_head / sq_tail', 0],
+      ['LoadSqCursor(channels, queueNum, cursor);', 0],
+      ['// ② PIPE_S 循环逐条写 64B SQE（写入私有 Scalar DCache）', 1],
+      ['for (uint32_t i = 0U; i < config.iter_num; ++i) {', 1],
+      ['    AddOneMemcpySqe(channels + q, src, dst, op, bytes, ...);', 1],
+      ['}', 1],
+      ['// ③ 未用到 PIPE_V，无需 set_flag/wait_flag(PIPE_V, PIPE_S)', 2],
+      ['// ④ 刷出 Scalar DCache 中的 SQE 与 flagPayload 并落盘', 3],
+      ['pipe_barrier(PIPE_ALL);', 3],
+      ['dcci((__gm__ void*)channels->sq_base, ENTIRE_DATA_CACHE);', 3],
+      ['dsb(DSB_DDR);', 3],
+      [`// ⑤ RingDoorbell -> SetValue：MTE3 写门铃 + MTE3→S[${sid}]`, 4],
+      ['*ubPtr = sqTail; pipe_barrier(PIPE_ALL);', 4],
+      ['copy_ubuf_to_gm_align_v2(doorbellReg, ubPtr, 0, 1, 4, ...);', 4],
+      [`set_flag(PIPE_MTE3, PIPE_S, ${sid});`, 4],
+      [`wait_flag(PIPE_MTE3, PIPE_S, ${sid});`, 4]
+    ]
+  };
+}
+
+function updateC2sInfo(step) {
+  const el = document.getElementById('c2sInfo');
+  if (!el) return;
+  if (c2sSel) {
+    const b = getC2sBoxes().find(x => x.id === c2sSel);
+    if (b && b.desc) { el.innerHTML = b.desc; return; }
+  }
+  el.innerHTML = getC2sStepInfo(step);
+}
+
+function syncC2sUi() {
+  const stepsBar = document.getElementById('c2sStepsBar');
+  if (stepsBar) {
+    stepsBar.querySelectorAll('[data-c2s-step]').forEach(b => {
+      const v = b.getAttribute('data-c2s-step');
+      const act = c2sLockStep === null ? v === 'auto' : v === String(c2sLockStep);
+      b.classList.toggle('active', act);
+    });
+  }
+  const badge = document.getElementById('c2sStateBadge');
+  if (badge) {
+    const pTxt = c2sIsSimt() ? 'A5 SIMT (≥64 SQE)' : 'Scalar (<64 SQE)';
+    badge.textContent = `${pTxt} · ${c2sQueues} 队列 · syncId=${c2sSyncId}`;
+  }
+  if (c2sCodePanel) {
+    c2sCodePanel.render(getC2sCodeDef());
+    c2sCodePanel.syncStep(c2sLockStep !== null ? c2sLockStep : Math.max(0, c2sLastRenderedStep));
+  }
+  updateC2sInfo(c2sLockStep !== null ? c2sLockStep : Math.max(0, c2sLastRenderedStep));
+}
+
+function drawC2Sync(ctx, t) {
+  const th = T();
+  drawGridBg(ctx, C2S_W, C2S_H);
+
+  const simt = c2sIsSimt();
+  const mq = c2sQueues > 1;
+  const sid = c2sSyncId;
+  const stepDur = 3.0;
+  const totalCycle = stepDur * 5;
+  const ct = t % totalCycle;
+  const step = c2sLockStep !== null ? c2sLockStep : Math.floor(ct / stepDur);
+  const u = c2sLockStep !== null ? ((t * 0.42) % 1) : (ct - step * stepDur) / stepDur;
+
+  if (c2sLockStep === null && step !== c2sLastRenderedStep) {
+    c2sLastRenderedStep = step;
+    if (c2sCodePanel) c2sCodePanel.syncStep(step);
+    if (!c2sSel) updateC2sInfo(step);
+  }
+
+  // Header
+  txt(ctx, simt
+    ? `SIM C2-B · Ascend A5 SIMT 批量写 SQE 与同步时序（syncId=${sid}）`
+    : `SIM C2-B · Scalar 顺序写 SQE 与同步时序（无 V→S 同步 · syncId=${sid}）`,
+    20, 18, simt ? th.violetText : th.blueText, 11.8, 'left', '800', true);
+  txt(ctx, `步骤 ${step + 1} / 5 · ${mq ? '多队列 (q=2)' : '单队列 (q=1)'} · 点击模块/代码行定格`, C2S_W - 20, 18, th.muted, 9.8, 'right', '700', true);
+
+  // ====== TOP HALF: HARDWARE DIAGRAM (y=46..238) ======
+  // Left Container: Off-core HBM + SDMA
+  rrect(ctx, 20, 46, 260, 192, 10, th.panel, th.blue, 1.4);
+  txt(ctx, '核外 · GM (HBM) 与 SDMA 硬件', 32, 58, th.blueText, 10.6, 'left', '800');
+
+  // SQ Ring in GM
+  const sqWritten = step > 1 || (step === 1 && u > 0.20);
+  const sqFlushed = step > 3 || (step === 3 && u > 0.62);
+  rrect(ctx, 30, 66, 240, 60, 7, sqFlushed ? th.greenFill : (sqWritten ? th.amberFill : th.panel2), sqFlushed ? th.green : (sqWritten ? th.amber : th.panelBorder), 1.4);
+  txt(ctx, simt ? 'SQ 环形队列（64+ 条 × 64B）' : 'SQ 环形队列（4 条 × 64B）', 150, 79, sqFlushed ? th.greenText : (sqWritten ? th.amberText : th.ink), 10.2, 'center', '800');
+  const slotCount = simt ? 8 : 4;
+  const slotW = simt ? 25 : 52;
+  const slotGap = simt ? 3.5 : 5;
+  const slotStartX = 150 - (slotCount * slotW + (slotCount - 1) * slotGap) / 2;
+  for (let i = 0; i < slotCount; i++) {
+    let filled = false, landed = false;
+    if (step === 1) filled = u > (0.14 + i * (0.7 / slotCount));
+    else if (step === 2) filled = true;
+    else if (step === 3) { filled = true; landed = u > (0.42 + i * (0.35 / slotCount)); }
+    else if (step >= 4) { filled = true; landed = true; }
+    const sx = slotStartX + i * (slotW + slotGap);
+    if (filled && !landed) {
+      dashedRect(ctx, sx, 92, slotW, 26, 4, th.amberFill, th.amber, 1.3);
+    } else {
+      rrect(ctx, sx, 92, slotW, 26, 4, landed ? th.greenFill : th.slotFill, landed ? th.green : th.slotBorder, landed ? 1.5 : 1.0);
+    }
+    const lbl = simt ? (landed ? `S${i}✓` : (filled ? `S${i}` : '·')) : (landed ? `SQE${i}✓` : (filled ? `SQE${i}` : '·'));
+    txt(ctx, lbl, sx + slotW / 2, 105.5, landed ? th.greenText : (filled ? th.amberText : th.muted), simt ? 9.2 : 9.6, 'center', '800', true);
+  }
+
+  // flagPayload + Doorbell
+  const dcciDone = step > 3 || (step === 3 && u > 0.45);
+  rrect(ctx, 30, 134, 108, 40, 6, dcciDone ? th.greenFill : th.panel2, dcciDone ? th.green : th.panelBorder, 1.3);
+  txt(ctx, 'flagPayload', 84, 148, dcciDone ? th.greenText : th.ink, 10, 'center', '800', true);
+  txt(ctx, dcciDone ? 'dcci 已刷出 ✓' : 'Scalar 元数据', 84, 163, dcciDone ? th.greenText : th.muted, 9.0, 'center', '700');
+
+  const dbHit = step === 4 && u > 0.56;
+  rrect(ctx, 146, 134, 124, 40, 6, dbHit ? th.greenFill : th.panel2, dbHit ? th.green : th.panelBorder, dbHit ? 1.8 : 1.3);
+  txt(ctx, 'SDMA Doorbell', 208, 148, dbHit ? th.greenText : th.ink, 10, 'center', '800', true);
+  txt(ctx, dbHit ? `tail = ${simt ? 64 : 4} ✓` : 'tail = 0', 208, 163, dbHit ? th.greenText : th.muted, 9.6, 'center', '800', true);
+
+  // SDMA Engine
+  const sdmaRun = step === 4 && u > 0.70;
+  rrect(ctx, 30, 184, 240, 42, 7, sdmaRun ? th.greenFill : th.panel2, sdmaRun ? th.green : th.panelBorder, sdmaRun ? 1.8 : 1.3);
+  txt(ctx, 'SDMA 硬件搬运引擎', 150, 199, sdmaRun ? th.greenText : th.ink, 10.8, 'center', '800');
+  txt(ctx, sdmaRun ? '已唤醒！读取 HBM SQE 后台搬运' : '空闲等待 Doorbell 唤醒', 150, 215, sdmaRun ? th.greenText : th.muted, 9.4, 'center', '700');
+
+  // Right Container: Ascend A5 AIV Core
+  rrect(ctx, 312, 46, 588, 192, 10, th.panel, th.teal, 1.4);
+  txt(ctx, 'Ascend A5 · AIV 核内（3 条异步流水线 + 核内同步标志槽）', 324, 58, th.tealText, 10.6, 'left', '800');
+
+  // UB (tmpBuf)
+  const ubHot = (step === 0 && mq) || (step === 4 && u < 0.6);
+  rrect(ctx, 324, 72, 160, 48, 7, ubHot ? th.blueFill : th.panel2, ubHot ? th.blue : th.panelBorder, ubHot ? 1.8 : 1.3);
+  txt(ctx, 'UB (tmpBuf)', 404, 88, ubHot ? th.blueText : th.ink, 10.8, 'center', '800', true);
+  txt(ctx, step === 0 ? (mq ? 'packedTailHead' : '单队列免写 UB') : (step === 4 ? '*ubPtr = sqTail' : '8B 临时缓冲'), 404, 106, ubHot ? th.blueText : th.muted, 9.4, 'center', '700', true);
+
+  // PIPE_MTE3
+  const mte3Hot = step === 4 && u >= 0.24 && u <= 0.86;
+  rrect(ctx, 324, 128, 160, 42, 7, mte3Hot ? th.greenFill : th.panel2, mte3Hot ? th.green : th.panelBorder, mte3Hot ? 1.8 : 1.3);
+  txt(ctx, 'PIPE_MTE3', 404, 143, mte3Hot ? th.greenText : th.ink, 10.8, 'center', '800', true);
+  txt(ctx, mte3Hot ? 'UB → Doorbell 写出' : '空闲', 404, 159, mte3Hot ? th.greenText : th.muted, 9.3, 'center', '700');
+
+  // Scalar DCache
+  const dcacheHot = (step === 3 && u < 0.56) || (!simt && step === 1);
+  rrect(ctx, 324, 180, 160, 46, 7, dcacheHot ? th.amberFill : th.panel2, dcacheHot ? th.amber : th.panelBorder, dcacheHot ? 1.8 : 1.3);
+  txt(ctx, 'Scalar DCache', 404, 196, dcacheHot ? th.amberText : th.ink, 10.4, 'center', '800', true);
+  txt(ctx, simt
+    ? ((step === 1 || step === 2) ? 'SIMT 不经此缓存' : (dcacheHot ? 'dcci 刷出元数据 →' : '仅缓存 Scalar 读写'))
+    : (step === 1 ? '暂存 Scalar 写的 SQE' : (dcacheHot ? 'dcci 刷出 SQE 脏行 →' : '缓存 SQE 与控制字')),
+    404, 213, dcacheHot ? th.amberText : th.muted, 9.1, 'center', '700');
+
+  // PIPE_S (Scalar)
+  const sWait = (simt && step === 2 && u < 0.72) || (step === 4 && u >= 0.34 && u < 0.82);
+  const sBarrier = (mq && step === 0 && u > 0.55) || (step === 3);
+  rrect(ctx, 514, 72, 174, 72, 7,
+    sWait ? th.amberFill : (sBarrier ? th.roseFill : th.blueFill),
+    sWait ? th.amber : (sBarrier ? th.rose : th.blue), 1.8);
+  txt(ctx, 'PIPE_S · Scalar', 601, 89, sWait ? th.amberText : (sBarrier ? th.roseText : th.blueText), 11, 'center', '800', true);
+  let sStatus = '', sSub = '';
+  if (step === 0) {
+    if (mq) { sStatus = u < 0.55 ? '写 packedTailHead' : 'pipe_barrier(ALL)'; sSub = u < 0.55 ? '写入 UB 多队列游标' : '等 UB 写定再发下步'; }
+    else { sStatus = 'LoadSqCursor (q=1)'; sSub = '单队列直传标量, 免写 UB'; }
+  } else if (step === 1) {
+    sStatus = simt ? 'async_invoke(SIMT)' : 'AddOneMemcpySqe ×4';
+    sSub = simt ? '发完立刻继续, 不停顿' : '顺序写 SQE 到 DCache';
+  } else if (step === 2) {
+    if (simt) { sStatus = u < 0.72 ? `wait_flag(V→S,${sid})` : `收到 V→S[${sid}]=1 ✓`; sSub = u < 0.72 ? '停等 SIMT 写完再敲门铃' : '清零放行进入 dsb'; }
+    else { sStatus = '无 V→S 同步 (跳过)'; sSub = '未调 PIPE_V, 直接向下'; }
+  } else if (step === 3) {
+    sStatus = u < 0.46 ? 'pipe_barrier + dcci' : 'dsb(DSB_DDR)';
+    sSub = u < 0.46 ? (simt ? '刷出 Scalar 元数据' : '刷出 DCache 中 SQE') : '等写事务全部落盘 HBM';
+  } else {
+    if (u < 0.24) { sStatus = '*ubPtr = sqTail'; sSub = '写 UB + pipe_barrier'; }
+    else if (u < 0.82) { sStatus = `wait_flag(M3→S,${sid})`; sSub = '等 MTE3 写完 Doorbell'; }
+    else { sStatus = `收到 M3→S[${sid}]=1 ✓`; sSub = '返回 AsyncEvent'; }
+  }
+  txt(ctx, sStatus, 601, 110, th.ink, 10.4, 'center', '800', true);
+  txt(ctx, sSub, 601, 129, th.muted, 9.2, 'center', '700');
+
+  // PIPE_V (SIMT Unit)
+  const vRun = simt && (step === 1 || (step === 2 && u < 0.62));
+  rrect(ctx, 714, 72, 174, 72, 7, vRun ? th.violetFill : th.panel2, vRun ? th.violet : th.panelBorder, vRun ? 1.8 : 1.3);
+  txt(ctx, 'PIPE_V · SIMT 单元', 801, 89, vRun ? th.violetText : th.ink, 11, 'center', '800', true);
+  txt(ctx, simt
+    ? (vRun ? '1024 线程并发 __stg' : (step === 2 ? `写完 → set_flag(V→S,${sid})` : '空闲 (待命)'))
+    : 'Scalar 模式未启用',
+    801, 110, vRun ? th.violetText : th.muted, 10.1, 'center', '800', true);
+  txt(ctx, simt ? 'NON_CACHEABLE 直写 GM' : '仅 iter_num ≥ 64 时启动', 801, 129, th.muted, 9.2, 'center', '700');
+
+  // Hardware Event Flag Slots (Left: MTE3->S next to MTE3; Right: V->S under PIPE_V — zero crossings!)
+  rrect(ctx, 514, 154, 374, 72, 7, th.panel2, th.panelBorder, 1.2);
+  txt(ctx, `核内硬件同步标志槽（同一 syncId=${sid}，流对不同互不冲突）`, 701, 167, th.muted, 9.5, 'center', '700');
+
+  const flagMSOn = step === 4 && u >= 0.64 && u < 0.88;
+  const flagMSDone = step === 4 && u >= 0.88;
+  rrect(ctx, 526, 178, 168, 38, 6, flagMSOn || flagMSDone ? th.greenFill : th.panel, flagMSOn || flagMSDone ? th.green : th.panelBorder, flagMSOn || flagMSDone ? 1.8 : 1.2);
+  txt(ctx, `PIPE_MTE3 → PIPE_S`, 610, 190, flagMSOn || flagMSDone ? th.greenText : th.ink, 9.6, 'center', '800', true);
+  txt(ctx, flagMSOn ? `flag[${sid}] = 1 唤醒!` : (flagMSDone ? '已消费清零 ✓' : `flag[${sid}] = 0`), 610, 206, flagMSOn || flagMSDone ? th.greenText : th.muted, 9.2, 'center', '700');
+
+  const flagVSOn = simt && step === 2 && u >= 0.50 && u < 0.84;
+  const flagVSDone = simt && step === 2 && u >= 0.84;
+  rrect(ctx, 706, 178, 168, 38, 6, flagVSOn ? th.violetFill : (flagVSDone ? th.greenFill : th.panel), flagVSOn ? th.violet : (flagVSDone ? th.green : th.panelBorder), flagVSOn || flagVSDone ? 1.8 : 1.2);
+  txt(ctx, `PIPE_V → PIPE_S`, 790, 190, flagVSOn ? th.violetText : (flagVSDone ? th.greenText : th.ink), 9.6, 'center', '800', true);
+  txt(ctx, simt
+    ? (flagVSOn ? `flag[${sid}] = 1 唤醒!` : (flagVSDone ? '已消费清零 ✓' : `flag[${sid}] = 0`))
+    : 'Scalar 模式不使用',
+    790, 206, flagVSOn ? th.violetText : (flagVSDone ? th.greenText : th.muted), 9.2, 'center', '700');
+
+  // ====== LIVE ANIMATED ARROWS ======
+  // Step 0: PIPE_S -> UB (multi-queue)
+  if (step === 0 && mq) {
+    const p0 = [{ x: 514, y: 96 }, { x: 484, y: 96 }];
+    drawOrthoTrack(ctx, p0, true, th.blue, 2.2);
+    if (u < 0.6) drawPolyPacket(ctx, p0, u / 0.6, th.blue);
+  }
+
+  // Step 1: SQE write (SIMT top corridor y=35 OR Scalar -> DCache)
+  const stgP = [{ x: 801, y: 72 }, { x: 801, y: 35 }, { x: 296, y: 35 }, { x: 296, y: 96 }, { x: 270, y: 96 }];
+  if (step === 1) {
+    if (simt) {
+      const launchP = [{ x: 688, y: 96 }, { x: 714, y: 96 }];
+      drawOrthoTrack(ctx, launchP, true, th.violet, 2.2, true);
+      if (u < 0.35) drawPolyPacket(ctx, launchP, u / 0.35, th.violet);
+
+      drawOrthoTrack(ctx, stgP, true, th.violet, 2.2, true);
+      if (u > 0.10) {
+        drawPolyPacket(ctx, stgP, ((u - 0.10) * 1.55) % 1, th.violet);
+        drawPolyPacket(ctx, stgP, ((u - 0.10) * 1.55 + 0.35) % 1, th.violet);
+        drawPolyPacket(ctx, stgP, ((u - 0.10) * 1.55 + 0.70) % 1, th.violet);
+      }
+      rrect(ctx, 456, 27, 200, 16, 4, th.panel, th.violet, 1.2);
+      txt(ctx, '__stg 直写 GM (NON_CACHEABLE)', 556, 35.5, th.violetText, 9.2, 'center', '800', true);
+    } else {
+      const sToDc = [{ x: 514, y: 126 }, { x: 498, y: 126 }, { x: 498, y: 204 }, { x: 484, y: 204 }];
+      const dcToSq = [{ x: 324, y: 198 }, { x: 296, y: 198 }, { x: 296, y: 96 }, { x: 270, y: 96 }];
+      drawOrthoTrack(ctx, sToDc, true, th.amber, 2.2);
+      drawOrthoTrack(ctx, dcToSq, true, th.amber, 1.8, true);
+      if (u < 0.5) drawPolyPacket(ctx, sToDc, u * 2, th.amber);
+      else drawPolyPacket(ctx, dcToSq, (u - 0.5) * 2, th.amber);
+    }
+  }
+
+  // Step 2: V->S set_flag + wake
+  if (step === 2 && simt) {
+    drawOrthoTrack(ctx, stgP, true, th.violet, 1.5, true);
+    if (u < 0.50) drawPolyPacket(ctx, stgP, u / 0.50, th.violet);
+    const setP = [{ x: 801, y: 144 }, { x: 801, y: 178 }];
+    const wakeP = [{ x: 748, y: 178 }, { x: 748, y: 149 }, { x: 642, y: 149 }, { x: 642, y: 144 }];
+    if (u >= 0.42) {
+      drawOrthoTrack(ctx, setP, true, th.violet, 2.2);
+      if (u < 0.68) drawPolyPacket(ctx, setP, (u - 0.42) / 0.26, th.violet);
+    }
+    if (u >= 0.66) {
+      drawOrthoTrack(ctx, wakeP, true, th.green, 2.4);
+      drawPolyPacket(ctx, wakeP, Math.min(1, (u - 0.66) / 0.24), th.green);
+    }
+  }
+
+  // Step 3: dcci (via y=179 gap, zero Doorbell overlap!) + dsb barrier wall
+  if (step === 3) {
+    const dcciP = [{ x: 324, y: 204 }, { x: 296, y: 204 }, { x: 296, y: 179 }, { x: 84, y: 179 }, { x: 84, y: 174 }];
+    drawOrthoTrack(ctx, dcciP, true, th.amber, 2.1);
+    if (u < 0.55) drawPolyPacket(ctx, dcciP, u / 0.55, th.amber);
+    if (!simt) {
+      const dcSq = [{ x: 296, y: 179 }, { x: 296, y: 96 }, { x: 270, y: 96 }];
+      drawOrthoTrack(ctx, dcSq, true, th.amber, 2.0);
+      if (u < 0.55) drawPolyPacket(ctx, dcSq, u / 0.55, th.amber);
+    }
+    ctx.save();
+    ctx.strokeStyle = th.teal;
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([5, 3]);
+    ctx.beginPath();
+    ctx.moveTo(296, 52);
+    ctx.lineTo(296, 232);
+    ctx.stroke();
+    ctx.restore();
+    rrect(ctx, 260, 108, 72, 20, 5, th.panel, th.teal, 1.5);
+    rrect(ctx, 260, 108, 72, 20, 5, th.tealFill, null, 0);
+    txt(ctx, 'dsb 落盘', 296, 118.5, th.tealText, 9.6, 'center', '800');
+  }
+
+  // Step 4: PIPE_S -> UB -> MTE3 -> Doorbell -> SDMA + set_flag(MTE3->S) -> wake PIPE_S
+  if (step === 4) {
+    const sToUb = [{ x: 514, y: 96 }, { x: 484, y: 96 }];
+    const ubToMte = [{ x: 404, y: 120 }, { x: 404, y: 128 }];
+    const mteToDb = [{ x: 324, y: 152 }, { x: 270, y: 152 }];
+    drawOrthoTrack(ctx, sToUb, true, th.blue, 2.0);
+    if (u < 0.24) drawPolyPacket(ctx, sToUb, u / 0.24, th.blue);
+    if (u >= 0.20) {
+      drawOrthoTrack(ctx, ubToMte, true, th.green, 2.0);
+      drawOrthoTrack(ctx, mteToDb, true, th.green, 2.4);
+      if (u < 0.62) drawPolyPacket(ctx, mteToDb, (u - 0.20) / 0.42, th.green);
+    }
+    if (u >= 0.58) {
+      drawOrthoTrack(ctx, [{ x: 208, y: 174 }, { x: 208, y: 184 }], true, th.green, 2.4);
+      const mteSet = [{ x: 484, y: 152 }, { x: 500, y: 152 }, { x: 500, y: 197 }, { x: 526, y: 197 }];
+      drawOrthoTrack(ctx, mteSet, true, th.green, 2.1);
+      if (u < 0.78) drawPolyPacket(ctx, mteSet, (u - 0.58) / 0.20, th.green);
+    }
+    if (u >= 0.74) {
+      const mteWake = [{ x: 601, y: 178 }, { x: 601, y: 144 }];
+      drawOrthoTrack(ctx, mteWake, true, th.green, 2.4);
+      drawPolyPacket(ctx, mteWake, Math.min(1, (u - 0.74) / 0.20), th.green);
+    }
+  }
+
+  // ====== MIDDLE: 3-PIPELINE SYNCHRONIZATION TIMELINE (y=248..366) ======
+  rrect(ctx, 20, 248, 880, 118, 10, th.panel, th.panelBorder, 1.3);
+  txt(ctx, '核内三条流水线实时时序（纵轴为硬件流水线，横轴对应 ①–⑤ 时间推进）', 32, 261, th.muted, 9.6, 'left', '700');
+
+  const tx0 = 128;
+  const tw = 758;
+  const stepW = tw / 5;
+  rrect(ctx, tx0 + step * stepW, 271, stepW, 89, 5, th.blueFill, null, 0);
+
+  const lanes = [
+    { name: 'PIPE_S', y: 286, col: th.blueText },
+    { name: 'PIPE_V', y: 316, col: th.violetText },
+    { name: 'PIPE_MTE3', y: 346, col: th.greenText }
+  ];
+  lanes.forEach(l => {
+    txt(ctx, l.name, 32, l.y, l.col, 10, 'left', '800', true);
+    ctx.save();
+    ctx.strokeStyle = th.panelBorder;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(tx0, l.y);
+    ctx.lineTo(tx0 + tw, l.y);
+    ctx.stroke();
+    ctx.restore();
+  });
+
+  for (let i = 1; i < 5; i++) {
+    ctx.save();
+    ctx.strokeStyle = th.panelBorder;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(tx0 + i * stepW, 272);
+    ctx.lineTo(tx0 + i * stepW, 358);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const bar = (laneIdx, sF, eF, label, fill, stroke, tc, dashed = false) => {
+    const y = lanes[laneIdx].y - 10;
+    const x = tx0 + sF * stepW;
+    const w = (eF - sF) * stepW;
+    if (dashed) dashedRect(ctx, x, y, w, 20, 4, fill, stroke, 1.3);
+    else rrect(ctx, x, y, w, 20, 4, fill, stroke, 1.3);
+    txt(ctx, label, x + w / 2, y + 10.5, tc, 9.3, 'center', '800', true);
+  };
+
+  // Step 0 timeline
+  if (mq) {
+    bar(0, 0.05, 0.62, '写 UB 参数', th.blueFill, th.blue, th.blueText);
+    const b1x = tx0 + 0.80 * stepW;
+    ctx.save();
+    ctx.strokeStyle = th.rose; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(b1x, 274); ctx.lineTo(b1x, 358); ctx.stroke();
+    ctx.restore();
+    rrect(ctx, b1x - 24, 307, 48, 17, 3.5, th.panel, th.rose, 1.2);
+    rrect(ctx, b1x - 24, 307, 48, 17, 3.5, th.roseFill, null, 0);
+    txt(ctx, 'barrier', b1x, 316, th.roseText, 8.6, 'center', '800', true);
+  } else {
+    bar(0, 0.08, 0.90, '单队列免写 UB', th.slotFill, th.slotBorder, th.muted, true);
+  }
+
+  // Step 1 & 2 timeline
+  if (simt) {
+    bar(0, 1.06, 1.72, 'async_invoke', th.blueFill, th.blue, th.blueText);
+    bar(1, 1.24, 2.56, 'SIMT 并行 __stg ×64+ SQE', th.violetFill, th.violet, th.violetText);
+    bar(0, 2.04, 2.68, `wait(V→S,${sid})`, th.amberFill, th.amber, th.amberText, true);
+    const vsX = tx0 + 2.61 * stepW;
+    drawOrthoTrack(ctx, [{ x: vsX, y: 306 }, { x: vsX, y: 296 }], true, th.violet, 2.0);
+    txt(ctx, `set(V→S)`, vsX + 28, 316, th.violetText, 8.8, 'center', '800', true);
+  } else {
+    bar(0, 1.06, 1.94, 'Scalar 写 SQE ×4', th.amberFill, th.amber, th.amberText);
+    bar(0, 2.08, 2.90, '无需 V→S 同步', th.slotFill, th.slotBorder, th.muted, true);
+  }
+
+  // Step 3 timeline
+  bar(0, 3.06, 3.48, 'dcci', th.amberFill, th.amber, th.amberText);
+  bar(0, 3.52, 3.94, 'dsb(DDR)', th.tealFill, th.teal, th.tealText);
+  const dsbX = tx0 + 3.96 * stepW;
+  ctx.save();
+  ctx.strokeStyle = th.teal; ctx.lineWidth = 2; ctx.setLineDash([4, 2]);
+  ctx.beginPath(); ctx.moveTo(dsbX, 274); ctx.lineTo(dsbX, 358); ctx.stroke();
+  ctx.restore();
+
+  // Step 4 timeline
+  bar(0, 4.04, 4.28, 'UB', th.blueFill, th.blue, th.blueText);
+  bar(2, 4.18, 4.82, 'MTE3→Doorbell', th.greenFill, th.green, th.greenText);
+  bar(0, 4.33, 4.94, `wait(M3→S,${sid})`, th.amberFill, th.amber, th.amberText, true);
+  const msX = tx0 + 4.84 * stepW;
+  drawOrthoTrack(ctx, [{ x: msX, y: 336 }, { x: msX, y: 296 }], true, th.green, 2.0);
+  txt(ctx, 'set(M3→S)', msX - 32, 316, th.greenText, 8.8, 'center', '800', true);
+
+  // Moving playhead
+  const playX = tx0 + (step + u) * stepW;
+  ctx.save();
+  ctx.strokeStyle = th.ink;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(playX, 271);
+  ctx.lineTo(playX, 360);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(playX, 272, 3.4, 0, Math.PI * 2);
+  ctx.fillStyle = th.ink;
+  ctx.fill();
+  ctx.restore();
+
+  // Bottom Step Bar + Stage Note
+  drawCanvasStepBar(ctx, 378, C2S_W, getC2sStepsMeta(), step, u, simt ? th.violet : th.blue, simt ? th.violetFill : th.blueFill, simt ? th.violetText : th.blueText, { padX: 24, h: 38, hoverId: c2sHover, lockedStep: c2sLockStep });
+  drawStageNote(ctx, simt
+    ? `A5 SIMT 同步要点：V→S[${sid}] 等核内 SIMT 发完，dsb(DDR) 等 HBM 落盘，M3→S[${sid}] 等 Doorbell 写完`
+    : `Scalar 同步要点：不经 PIPE_V（免 V→S），靠 dcci+dsb 刷出 DCache 中的 SQE，M3→S[${sid}] 等 Doorbell 写完`,
+    simt ? th.violetText : th.blueText);
+
+  // Hover / Selection Halo
+  const colOf = key => (key === 'blue' ? th.blue : key === 'green' ? th.green : key === 'amber' ? th.amber : key === 'violet' ? th.violet : key === 'rose' ? th.rose : th.muted);
+  getC2sBoxes().forEach(b => {
+    if (typeof b.stepIdx === 'number') return;
+    const isSel = b.id === c2sSel;
+    const isHov = b.id === c2sHover && !isSel;
     if (isSel || isHov) drawInteractiveBoxHalo(ctx, b, colOf(b.colorKey), isSel, isHov);
   });
 }
@@ -1902,6 +2537,85 @@ document.addEventListener('DOMContentLoaded', () => {
     syncC2Ui();
   }
 
+  // --- Init SIM C2-B (A5 SIMT SQE Write & Sync Tutorial) ---
+  const c2sEntry = initCanvas('cC2Sync', C2S_W, C2S_H, drawC2Sync);
+  if (c2sEntry) {
+    visObs.observe(c2sEntry.el);
+    initDraggableSimSplit('c2sSplit', 'ptoas-comm-split-c2s', 60);
+    c2sCodePanel = createSyncCodePanel({
+      bodyId: 'c2sCodeBody',
+      titleId: 'c2sCodeTitle',
+      copyId: 'c2sCodeCopy',
+      onSelectStep: st => {
+        c2sLockStep = st;
+        c2sSel = null;
+        syncC2sUi();
+      }
+    });
+
+    bindSimControls('cC2Sync', { pauseId: 'pauseC2Sync', speedGroup: true });
+
+    document.querySelectorAll('[data-c2s-path]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        c2sPath = btn.getAttribute('data-c2s-path') || 'simt';
+        c2sSel = null;
+        document.querySelectorAll('[data-c2s-path]').forEach(b => b.classList.toggle('active', b === btn));
+        syncC2sUi();
+        redrawAllCanvases();
+      });
+    });
+    document.querySelectorAll('[data-c2s-q]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        c2sQueues = parseInt(btn.getAttribute('data-c2s-q'), 10) || 2;
+        c2sSel = null;
+        document.querySelectorAll('[data-c2s-q]').forEach(b => b.classList.toggle('active', b === btn));
+        syncC2sUi();
+        redrawAllCanvases();
+      });
+    });
+    document.querySelectorAll('[data-c2s-sync]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        c2sSyncId = parseInt(btn.getAttribute('data-c2s-sync'), 10) || 0;
+        document.querySelectorAll('[data-c2s-sync]').forEach(b => b.classList.toggle('active', b === btn));
+        syncC2sUi();
+        redrawAllCanvases();
+      });
+    });
+    document.querySelectorAll('[data-c2s-lang]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        c2sLang = btn.getAttribute('data-c2s-lang') || 'cpp';
+        document.querySelectorAll('[data-c2s-lang]').forEach(b => b.classList.toggle('active', b === btn));
+        syncC2sUi();
+      });
+    });
+    document.querySelectorAll('[data-c2s-step]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const v = btn.getAttribute('data-c2s-step');
+        c2sLockStep = v === 'auto' ? null : parseInt(v, 10);
+        c2sSel = null;
+        syncC2sUi();
+        redrawAllCanvases();
+      });
+    });
+
+    attachCanvasInteractive('cC2Sync', C2S_W, C2S_H, getC2sBoxes, {
+      onHover: hit => { c2sHover = hit ? hit.id : null; },
+      onClick: hit => {
+        if (!hit) { c2sSel = null; updateC2sInfo(c2sLockStep !== null ? c2sLockStep : Math.max(0, c2sLastRenderedStep)); return; }
+        if (typeof hit.stepIdx === 'number') {
+          c2sLockStep = (c2sLockStep === hit.stepIdx) ? null : hit.stepIdx;
+          c2sSel = null;
+          syncC2sUi();
+        } else {
+          c2sSel = (c2sSel === hit.id) ? null : hit.id;
+          updateC2sInfo(c2sLockStep !== null ? c2sLockStep : Math.max(0, c2sLastRenderedStep));
+        }
+      }
+    });
+
+    syncC2sUi();
+  }
+
   // --- Init SIM C3 ---
   const c3Entry = initCanvas('cC3', C3_W, C3_H, drawC3);
   if (c3Entry) {
@@ -2046,6 +2760,7 @@ document.addEventListener('DOMContentLoaded', () => {
     chapters: [
       { type: 'ch', title: '01 · 三大通信模型与句柄解剖', sub: 'CollEngine::AIV / DmaEngine + AsyncSession / CollEngine::CCU (SIM C1)', href: '#sec-models' },
       { type: 'ch', title: '02 · SDMA 异步搬运与跨卡寻址', sub: 'SQ + 哨兵 SQE · SMMU 页表共享 VA · A3 vs A5 PUT/GET 差异 (SIM C2)', href: '#sec-sdma' },
+      { type: 'ch', title: '02-B · A5 SIMT 批量写 SQE 与同步教程', sub: '≥64 SQE SIMT 并行 __stg · V→S / MTE3→S set/wait_flag · dcci/dsb · PTO IR (SIM C2-B)', href: '#sec-sdma-simt-sync' },
       { type: 'ch', title: '03 · A5 URMA 灵衢高速点对点', sub: 'UB 灵衢互联 · peer + Jetty (WQ/CQ) + MemToken · 0B 占 UB (SIM C3)', href: '#sec-urma' },
       { type: 'ch', title: '04 · A5 CCU 协处理器与 MS 融合', sub: 'RegisterCcu/LaunchCcu · CKE 门铃 · TREDUCE→MS→TBROADCAST (SIM C4)', href: '#sec-ccu' },
       { type: 'ch', title: '05 · 五路径全景对比与 NVIDIA 对标', sub: '9 维度硬件对比表 · 选型决策 · IBGDA / SHARP / Graph Launch 对标', href: '#sec-compare' }

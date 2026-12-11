@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>昇腾多卡通信与硬件卸载引擎精解（SDMA / URMA / RDMA / CCU）— PTOAS 交互式指南</title>
-  <meta name="description" content="昇腾 A3 / A5 多卡通信架构精解：通过 4 组高精度实时交互动图系统拆解 AIV 同步、SDMA（SMMU 共享虚拟地址与 A3/A5 读写差异）、A5 URMA 灵衢 Jetty/Token 直驱、A5 CCU 独立通信协处理器与片上 MS 多阶段融合，附五路径全维度对比表与 NVIDIA 架构对标。" />
+  <meta name="description" content="昇腾 A3 / A5 多卡通信架构精解：通过 5 组高精度实时交互动图系统拆解 AIV 同步、SDMA（SMMU 共享虚拟地址、A5 SIMT 批量写 SQE 与核内/核外同步原语）、A5 URMA 灵衢 Jetty/Token 直驱、A5 CCU 独立通信协处理器与片上 MS 多阶段融合，附五路径全维度对比表与 NVIDIA 架构对标。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161922'/%3E%3Crect x='9' y='9' width='14' height='14' rx='2.5' fill='none' stroke='%2360a5fa' stroke-width='2.2'/%3E%3Crect x='13' y='13' width='6' height='6' fill='%2334d399'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -311,7 +311,7 @@
               <span class="fnz-c0-lbl">SQE 批量：</span>
               <div class="seg-group" role="tablist" aria-label="SDMA SQE 批量">
                 <button type="button" class="seg-btn active" data-c2-batch="4">4 条 (Scalar)</button>
-                <button type="button" class="seg-btn" data-c2-batch="16">16 条 (A5 SIMT)</button>
+                <button type="button" class="seg-btn" data-c2-batch="64">64 条 (A5 SIMT)</button>
               </div>
             </div>
             <div class="hud-right">
@@ -354,8 +354,93 @@
             </div>
           </div>
           <div class="info-panel" id="c2Info">
-            <strong>① 填任务单（SQE）：</strong>AIV 的 <code>Scalar (SU)</code>（A5 批量 SQE 较多时可调起 <code>SIMT Unit</code> 多线程并行写入）往本卡 HBM 的 <code>SQ</code> 环形队列写入若干条 64B 数据 SQE，并在末尾追加 1 条 <strong>8 字节哨兵 SQE</strong>（写 <code>postId → postDone</code>）。
+            <strong>① 填任务单（SQE）：</strong>AIV 的 <code>Scalar (SU)</code>（A5 单次拆出 <code>&ge; 64</code> 条 SQE 时自动调起 <code>SIMT Unit</code> 多线程并行写入）往本卡 HBM 的 <code>SQ</code> 环形队列写入 64B 数据 SQE，并在末尾追加 1 条 <strong>8 字节哨兵 SQE</strong>（写 <code>postId → postDone</code>）。
           </div>
+        </div>
+
+        <!-- SIM C2-B: Ascend A5 SIMT Parallel SQE Write & Synchronization Interactive Tutorial -->
+        <div class="card" id="sec-sdma-simt-sync">
+          <div class="card-head">
+            <h3><span class="sim-tag">SIM C2-B</span>交互式教程：A5 SIMT 批量写 SQE 与核内 / 核外同步全流程（含 PTO IR &amp; pto-isa）</h3>
+          </div>
+          <p class="card-sub">
+            当 Ascend A5 单核一次提交拆分出 <strong>&ge; 64 条 SQE</strong>（<code>iter_num = ceil(messageLen / block_bytes) &ge; kSdmaSimtSqeThreshold</code>，例如默认 <code>block_bytes=1MB</code> 搬运 &ge;64MB 或 <code>64KB</code> 细粒度切块搬运 &ge;4MB）时，底层会自动从 Scalar 切换为 <strong>SIMT 多线程并行 <code>__stg</code> 写 SQE</strong>。自由切换 <strong>写 SQE 路径（SIMT vs Scalar）</strong>、<strong>队列数（多队列 vs 单队列）</strong>与 <strong><code>syncId</code></strong>，对照右侧 <strong><code>pto-isa C++</code> / <code>PTO IR（高层）</code> / <code>PTO IR（同步展开）</code></strong> 实时观察 <code>pipe_barrier</code>、<code>set_flag/wait_flag</code>、<code>dcci</code> 与 <code>dsb(DSB_DDR)</code> 各自的作用。
+          </p>
+          <div class="fnz-c0-bar no-term-link">
+            <div class="fnz-c0-group">
+              <span class="fnz-c0-lbl">写 SQE 路径：</span>
+              <div class="seg-group" role="tablist" aria-label="SQE 写入路径">
+                <button type="button" class="seg-btn active" data-c2s-path="simt">A5 SIMT 并行 (&ge;64 条)</button>
+                <button type="button" class="seg-btn" data-c2s-path="scalar">Scalar 顺序 (&lt;64 条)</button>
+              </div>
+            </div>
+            <div class="fnz-c0-group">
+              <span class="fnz-c0-lbl">队列数：</span>
+              <div class="seg-group" role="tablist" aria-label="SDMA 队列数">
+                <button type="button" class="seg-btn active" data-c2s-q="2">多队列 (queue_num=2)</button>
+                <button type="button" class="seg-btn" data-c2s-q="1">单队列 (queue_num=1)</button>
+              </div>
+            </div>
+            <div class="fnz-c0-group">
+              <span class="fnz-c0-lbl">EventID：</span>
+              <div class="seg-group" role="tablist" aria-label="syncId 选择">
+                <button type="button" class="seg-btn active" data-c2s-sync="0">syncId = 0</button>
+                <button type="button" class="seg-btn" data-c2s-sync="3">syncId = 3</button>
+              </div>
+            </div>
+            <div class="hud-right">
+              <div class="seg-group">
+                <button type="button" class="seg-btn" data-speed-target="cC2Sync" data-speed="0.5">0.5×</button>
+                <button type="button" class="seg-btn active" data-speed-target="cC2Sync" data-speed="1">1×</button>
+                <button type="button" class="seg-btn" data-speed-target="cC2Sync" data-speed="2">2×</button>
+              </div>
+              <button type="button" class="btn btn-sm" id="pauseC2Sync">⏸ 暂停</button>
+            </div>
+          </div>
+          <div class="hud-bar no-term-link" id="c2sStepsBar" style="margin-top:-4px;">
+            <div class="seg-group" role="tablist" aria-label="跳转 SIMT 同步步骤">
+              <button type="button" class="seg-btn active" data-c2s-step="auto">↻ 自动轮播</button>
+              <button type="button" class="seg-btn" data-c2s-step="0">① 备参数+barrier</button>
+              <button type="button" class="seg-btn" data-c2s-step="1">② 写 SQE</button>
+              <button type="button" class="seg-btn" data-c2s-step="2">③ V→S 同步</button>
+              <button type="button" class="seg-btn" data-c2s-step="3">④ dcci+dsb 落盘</button>
+              <button type="button" class="seg-btn" data-c2s-step="4">⑤ 敲 Doorbell+M3→S</button>
+            </div>
+            <span class="fnz-probe-pill" id="c2sStateBadge">A5 SIMT (&ge;64 SQE) · 2 队列 · syncId=0</span>
+          </div>
+          <div class="sim-split" id="c2sSplit">
+            <div class="canvas-wrap"><canvas id="cC2Sync" class="sim" width="920" height="462"></canvas></div>
+            <div class="sim-splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整 SIM C2-B 同步动图与代码面板占比" tabindex="0" title="左右拖动调整占比 · 双击恢复默认">
+              <span class="sim-splitter-grip" aria-hidden="true"></span>
+              <span class="sim-splitter-badge" aria-hidden="true">60% / 40%</span>
+            </div>
+            <div class="sim-ir-panel" id="c2sCodePanel">
+              <div class="sim-ir-bar">
+                <span class="sim-ir-title"><span class="code-dot" style="background:var(--violet);"></span><span id="c2sCodeTitle">pto-isa C++ · A5 SIMT 写 SQE 与同步</span></span>
+                <div class="sim-ir-bar-actions">
+                  <button type="button" class="sim-ir-tab active" data-c2s-lang="cpp">C++</button>
+                  <button type="button" class="sim-ir-tab" data-c2s-lang="pto_high">IR 高层</button>
+                  <button type="button" class="sim-ir-tab" data-c2s-lang="pto_sync">IR 同步</button>
+                  <button type="button" class="code-act-btn" id="c2sCodeCopy">复制</button>
+                </div>
+              </div>
+              <div class="sim-ir-body compact-ir-body" id="c2sCodeBody"></div>
+              <div class="sim-ir-foot"><span>点击画布模块或代码行双向联动</span><span>支持切换 C++ / PTO IR</span></div>
+            </div>
+          </div>
+          <div class="info-panel" id="c2sInfo">
+            <strong>① 准备多队列参数 + <code>pipe_barrier(PIPE_ALL)</code>：</strong>多队列模式下，<code>PIPE_S</code> 先把各队列的 <code>sqTail / sqHead</code> 打包写进 UB <code>tmpBuf</code>，再插 <code>pipe_barrier(PIPE_ALL)</code> 排空核内流水线，确保后续 SIMT 线程读到的是最新参数。<strong>点击画布中任意硬件模块、同步标志槽或底部步骤条可定格查看细节。</strong>
+          </div>
+        </div>
+
+        <div class="callout info">
+          <div class="callout-title">四条同步原语的分工与 <code>syncId</code> 复用规则（新手必看）</div>
+          <p style="margin:0;">
+            • <strong><code>set_flag / wait_flag(PIPE_V, PIPE_S, syncId)</code></strong>：仅在 A5 SIMT 路径触发（<code>iter_num &ge; 64</code>）。因为 <code>cce::async_invoke</code> 异步运行在 <code>PIPE_V</code> 上，<code>PIPE_S</code> 必须停等 SIMT 线程把 <code>__stg</code> 发完后，才能继续做 <code>dsb</code> 与敲门铃。<br/>
+            • <strong><code>set_flag / wait_flag(PIPE_MTE3, PIPE_S, syncId)</code></strong>：SIMT 与 Scalar 路径均会触发。敲 Doorbell 与持久化 <code>sq_tail</code> 通过 <code>SetValue</code> 走 <code>UB tmpBuf → MTE3 → GM/MMIO</code>（绕开 DCache），需等 <code>MTE3</code> 写完后再允许 <code>PIPE_S</code> 复用 <code>tmpBuf</code>。<br/>
+            • <strong>为什么两处传同一个 <code>syncId (0..7)</code> 不冲突？</strong><code>PIPE_V → PIPE_S</code> 与 <code>PIPE_MTE3 → PIPE_S</code> 在硬件上是两条独立的事件通道，各自拥有 <code>0..7</code> 号标志槽；但算子内若手动编写同方向流对的 <code>set_flag/wait_flag</code>，需避开传给 <code>BuildAsyncSession</code> 的 <code>syncId</code>。<br/>
+            • <strong><code>dcci</code> vs <code>dsb(DSB_DDR)</code> 的边界</strong>：<code>set/wait_flag</code> 只保证<strong>核内指令执行完</strong>；Scalar 写的控制字（如 <code>flagPayload</code> 或 Scalar 路径下的 SQE）靠 <code>dcci</code> 从私有 DCache 刷出，而 SIMT 的 <code>__stg(..., NON_CACHEABLE)</code> 绕开 DCache，全靠 <code>dsb(DSB_DDR)</code> 确保写事务真正落盘到 HBM，核外 SDMA 才不会读到残缺 SQE。
+          </p>
         </div>
 
         <div class="concept-grid">
@@ -853,10 +938,10 @@
     </div>
   </div>
 
-  <script src="../../js/core.js?v=20261211d"></script>
-  <script src="../../js/glossary-data.js?v=20261211d"></script>
-  <script src="../../js/term-linker.js?v=20261211d"></script>
-  <script src="../../js/page-common.js?v=20261211d"></script>
-  <script src="../../js/page-ascend-comm.js?v=20261211d"></script>
+  <script src="../../js/core.js?v=20261212a"></script>
+  <script src="../../js/glossary-data.js?v=20261212a"></script>
+  <script src="../../js/term-linker.js?v=20261212a"></script>
+  <script src="../../js/page-common.js?v=20261212a"></script>
+  <script src="../../js/page-ascend-comm.js?v=20261212a"></script>
 </body>
 </html>
