@@ -601,15 +601,15 @@ document.addEventListener('DOMContentLoaded', () => {
       { type: 'ch', title: '04 · PTO IR、容量速算与自查清单', sub: 'tquant.mx + tmatmul.mx 标准写法与 UB 内存池复用要点', href: '#sec-ir' }
     ],
     crossPages: [
-      { type: 'page', title: '昇腾 · 分形布局（NZ / ZZ）与步长精解', sub: '5D [E,N1,M1,16,C0] 折叠动图 · NZ vs ZZ · C0 / Channel Split · 多核切分 stride[1]', href: '../fractal-nz/', pillCls: 'pill-ub', pillText: '昇腾分形' },
-      { type: 'page', title: '返回：Ascend EmitC 完整指南', sub: 'A2/A3/A5 架构动图 · PlanMemory · InsertSync · 118 Ops', href: '../', pillCls: 'pill-ascend', pillText: '昇腾 A3/A5' },
-      { type: 'page', title: '昇腾 · Ascend VPTO 原生后端', sub: 'TileLib/SoftOps · VMI/VMIPAT · 32-VReg 调度/Remat · 50 Ops', href: '../../vpto/', pillCls: 'pill-vpto', pillText: '昇腾 VPTO' },
-      { type: 'page', title: '返回：总览页', sub: '昇腾 (A3/A5/VPTO) · WSE (Linx/pyCircuit) · Agentic Chip Design', href: '../../', pillCls: 'pill-slate', pillText: '总览' },
+      { type: 'page', title: '昇腾 · 分形布局（NZ / ZZ）与步长精解（A3 / A5）', sub: '5D [E,N1,M1,16,C0] 折叠动图 · NZ vs ZZ · C0 / Channel Split · 多核切分 stride[1]', href: '../../fractal-nz/', pillCls: 'pill-ub', pillText: 'A3 / A5 共有' },
+      { type: 'page', title: '返回：Ascend EmitC 完整指南（A3 / A5）', sub: 'A2/A3/A5 架构动图 · PlanMemory · InsertSync · 118 Ops', href: '../../', pillCls: 'pill-ascend', pillText: '昇腾 A3/A5' },
+      { type: 'page', title: '昇腾 · Ascend VPTO 原生后端（A3 / A5）', sub: 'TileLib/SoftOps · VMI/VMIPAT · 32-VReg 调度/Remat · 50 Ops', href: '../../../vpto/', pillCls: 'pill-vpto', pillText: '昇腾 VPTO' },
+      { type: 'page', title: '返回：总览页', sub: '昇腾 (A3/A5/VPTO) · WSE (Linx/pyCircuit) · Agentic Chip Design', href: '../../../', pillCls: 'pill-slate', pillText: '总览' },
       { type: 'page', external: true, title: 'WSE · Linx Backend 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验', href: LINX_PRIVATE_SITE_URL, pillCls: 'pill-linx', pillText: 'WSE 私有站' },
       { type: 'page', external: true, title: 'WSE · pyCircuit 🔒', sub: '独立私有托管站 · GitHub OAuth 权限校验（与 Linx 同门禁）', href: PYCIRCUIT_PRIVATE_SITE_URL, pillCls: 'pill-pycircuit', pillText: 'WSE 私有站' },
-      { type: 'page', title: 'Agentic Chip Design（暂时入口）', sub: 'AI Agent 驱动芯片设计专题 · 内容待补充', href: '../../agentic-chip-design/', pillCls: 'pill-agentic', pillText: 'Agentic' },
-      { type: 'page', title: '术语大全（58 条核心词条）', sub: '硬件存储 · 计算微架构 · 同步流水线 · 编译器 IR · 微缩放量化', href: '../../glossary/', pillCls: 'pill-green', pillText: '术语大全' },
-      { type: 'page', title: '其他文档与资料索引', sub: 'PTOAS 186 篇原生文档在线阅读库', href: '../../docs/', pillCls: 'pill-slate', pillText: '其他文档' }
+      { type: 'page', title: 'Agentic Chip Design（暂时入口）', sub: 'AI Agent 驱动芯片设计专题 · 内容待补充', href: '../../../agentic-chip-design/', pillCls: 'pill-agentic', pillText: 'Agentic' },
+      { type: 'page', title: '术语大全（58 条核心词条）', sub: '硬件存储 · 计算微架构 · 同步流水线 · 编译器 IR · 微缩放量化', href: '../../../glossary/', pillCls: 'pill-green', pillText: '术语大全' },
+      { type: 'page', title: '其他文档与资料索引', sub: 'PTOAS 186 篇原生文档在线阅读库', href: '../../../docs/', pillCls: 'pill-slate', pillText: '其他文档' }
     ],
     codeBlocks: {
       codeMxIr: {

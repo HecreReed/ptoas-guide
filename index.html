@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261210a" />
+  <link rel="stylesheet" href="./styles.css?v=20261211b" />
 </head>
 <body data-root="./">
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -53,13 +53,35 @@
             <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
           </summary>
           <div class="nav-tree-body">
+            <!-- A3 / A5 共有特性与通用后端 -->
             <ul class="nav-list">
-              <li><a class="nav-link" href="./ascend/#sec-a3"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A3（EmitC）</span></a></li>
-              <li><a class="nav-link" href="./ascend/#sec-a5"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A5（EmitC）</span></a></li>
-              <li><a class="nav-link" href="./vpto/"><span class="nav-num" style="color:var(--violet);">→</span><span>Ascend VPTO（50 Ops）</span></a></li>
+              <li><a class="nav-link" href="./ascend/"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend EmitC（A3 / A5）</span></a></li>
+              <li><a class="nav-link" href="./vpto/"><span class="nav-num" style="color:var(--violet);">→</span><span>Ascend VPTO（A3 / A5）</span></a></li>
               <li><a class="nav-link" href="./ascend/fractal-nz/"><span class="nav-num" style="color:var(--teal);">→</span><span>分形布局（NZ / ZZ）精解</span></a></li>
-              <li><a class="nav-link" href="./ascend/mx-quant/"><span class="nav-num" style="color:var(--teal);">→</span><span>MX 微缩放分组量化精解</span></a></li>
             </ul>
+
+            <!-- Ascend A3 子目录 -->
+            <details class="nav-subtree" open>
+              <summary>
+                <span>Ascend A3</span>
+                <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+              </summary>
+              <ul class="nav-list">
+                <li><a class="nav-link" href="./ascend/#sec-a3"><span class="nav-num" style="color:var(--amber);">→</span><span>A2 / A3 硬件架构与同步</span></a></li>
+              </ul>
+            </details>
+
+            <!-- Ascend A5 子目录 -->
+            <details class="nav-subtree" open>
+              <summary>
+                <span>Ascend A5</span>
+                <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+              </summary>
+              <ul class="nav-list">
+                <li><a class="nav-link" href="./ascend/#sec-a5"><span class="nav-num" style="color:var(--violet);">→</span><span>A5 硬件架构与 VReg / BufID</span></a></li>
+                <li><a class="nav-link" href="./ascend/a5/mx-quant/"><span class="nav-num" style="color:var(--teal);">→</span><span>MX 微缩放分组量化精解</span></a></li>
+              </ul>
+            </details>
           </div>
         </details>
 
@@ -172,37 +194,37 @@
             <h3>昇腾（Ascend）</h3>
             <p>面向昇腾 NPU 的硬件架构与编译器交互手册，完整覆盖 A3 / A5 微架构、EmitC（118 Ops）与 VPTO 原生编译后端（50 Ops）。</p>
             <div class="portal-sublinks">
+              <a class="portal-sublink" href="./ascend/fractal-nz/">
+                <div class="portal-sublink-main">
+                  <span class="portal-sublink-title">A3 / A5 共有 · 分形布局（NZ / ZZ）精解</span>
+                  <span class="portal-sublink-sub">5D 折叠动图 · NZ vs ZZ · C0 / Channel Split · 多核切分 stride[1]</span>
+                </div>
+                <span class="portal-sublink-arrow">→</span>
+              </a>
+              <a class="portal-sublink" href="./vpto/">
+                <div class="portal-sublink-main">
+                  <span class="portal-sublink-title">A3 / A5 共有 · Ascend VPTO（LLVM 19 原生）</span>
+                  <span class="portal-sublink-sub">VMI · VMIPAT 布局求解 · 32-VReg 调度/Remat · 50 Ops</span>
+                </div>
+                <span class="portal-sublink-arrow">→</span>
+              </a>
               <a class="portal-sublink" href="./ascend/#sec-a3">
                 <div class="portal-sublink-main">
-                  <span class="portal-sublink-title">Ascend A3（EmitC）</span>
+                  <span class="portal-sublink-title">Ascend A3 · 硬件架构与同步</span>
                   <span class="portal-sublink-sub">192KB UB · 8 EventID · L2G2L FFTS+ · PlanMemory / InsertSync</span>
                 </div>
                 <span class="portal-sublink-arrow">→</span>
               </a>
               <a class="portal-sublink" href="./ascend/#sec-a5">
                 <div class="portal-sublink-main">
-                  <span class="portal-sublink-title">Ascend A5（EmitC）</span>
-                  <span class="portal-sublink-sub">256KB UB · 32×256B VReg · 32 BufID · MXFP8/4 · L2L 直通</span>
+                  <span class="portal-sublink-title">Ascend A5 · 硬件架构与 VReg / BufID</span>
+                  <span class="portal-sublink-sub">256KB UB · 32×256B VReg · 32 BufID · L2L 片上直通 · SC 信号量</span>
                 </div>
                 <span class="portal-sublink-arrow">→</span>
               </a>
-              <a class="portal-sublink" href="./vpto/">
+              <a class="portal-sublink" href="./ascend/a5/mx-quant/">
                 <div class="portal-sublink-main">
-                  <span class="portal-sublink-title">Ascend VPTO（LLVM 19 原生）</span>
-                  <span class="portal-sublink-sub">VMI · VMIPAT 布局求解 · 32-VReg 调度/Remat · 50 Ops</span>
-                </div>
-                <span class="portal-sublink-arrow">→</span>
-              </a>
-              <a class="portal-sublink" href="./ascend/fractal-nz/">
-                <div class="portal-sublink-main">
-                  <span class="portal-sublink-title">分形布局（NZ / ZZ）与多核切分步长精解</span>
-                  <span class="portal-sublink-sub">5D 折叠动图 · NZ vs ZZ · C0 / Channel Split · 多核切分 stride[1]</span>
-                </div>
-                <span class="portal-sublink-arrow">→</span>
-              </a>
-              <a class="portal-sublink" href="./ascend/mx-quant/">
-                <div class="portal-sublink-main">
-                  <span class="portal-sublink-title">MX 微缩放分组量化精解（A5）</span>
+                  <span class="portal-sublink-title">Ascend A5 专属 · MX 微缩放分组量化精解</span>
                   <span class="portal-sublink-sub">Group-of-32 · axis1 / axis0 · E8M0 &amp; scaling · 8 组（16B）读窗</span>
                 </div>
                 <span class="portal-sublink-arrow">→</span>
@@ -368,6 +390,6 @@
   <script src="./js/glossary-data.js?v=20261207j"></script>
   <script src="./js/term-linker.js?v=20261207j"></script>
   <script src="./js/page-common.js?v=20261207j"></script>
-  <script src="./js/page-portal.js?v=20261211a"></script>
+  <script src="./js/page-portal.js?v=20261211b"></script>
 </body>
 </html>

@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="../styles.css?v=20261210a" />
+  <link rel="stylesheet" href="../styles.css?v=20261211b" />
 </head>
 <body data-root="../">
   <div class="top-progress"><div class="top-progress-bar" id="topProgressBar"></div></div>
@@ -53,9 +53,9 @@
             <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
           </summary>
           <div class="nav-tree-body">
+            <!-- A3 / A5 共有特性与通用后端 -->
             <ul class="nav-list">
-              <li><a class="nav-link" href="#sec-a3"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A3（EmitC）</span></a></li>
-              <li><a class="nav-link" href="#sec-a5"><span class="nav-num" style="color:var(--accent);">→</span><span>Ascend A5（EmitC）</span></a></li>
+              <li><a class="nav-link is-current-page" href="./"><span class="nav-num">●</span><span>Ascend EmitC（A3 / A5）</span></a></li>
             </ul>
             <details class="nav-subtree" open>
               <summary>
@@ -73,10 +73,32 @@
               </ul>
             </details>
             <ul class="nav-list">
-              <li><a class="nav-link" href="../vpto/"><span class="nav-num" style="color:var(--violet);">→</span><span>Ascend VPTO（50 Ops）</span></a></li>
+              <li><a class="nav-link" href="../vpto/"><span class="nav-num" style="color:var(--violet);">→</span><span>Ascend VPTO（A3 / A5）</span></a></li>
               <li><a class="nav-link" href="./fractal-nz/"><span class="nav-num" style="color:var(--teal);">→</span><span>分形布局（NZ / ZZ）精解</span></a></li>
-              <li><a class="nav-link" href="./mx-quant/"><span class="nav-num" style="color:var(--teal);">→</span><span>MX 微缩放分组量化精解</span></a></li>
             </ul>
+
+            <!-- Ascend A3 子目录 -->
+            <details class="nav-subtree" open>
+              <summary>
+                <span>Ascend A3</span>
+                <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+              </summary>
+              <ul class="nav-list">
+                <li><a class="nav-link" href="#sec-a3"><span class="nav-num" style="color:var(--amber);">→</span><span>A2 / A3 硬件架构与同步</span></a></li>
+              </ul>
+            </details>
+
+            <!-- Ascend A5 子目录 -->
+            <details class="nav-subtree" open>
+              <summary>
+                <span>Ascend A5</span>
+                <svg class="nav-tree-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+              </summary>
+              <ul class="nav-list">
+                <li><a class="nav-link" href="#sec-a5"><span class="nav-num" style="color:var(--violet);">→</span><span>A5 硬件架构与 VReg / BufID</span></a></li>
+                <li><a class="nav-link" href="./a5/mx-quant/"><span class="nav-num" style="color:var(--teal);">→</span><span>MX 微缩放分组量化精解</span></a></li>
+              </ul>
+            </details>
           </div>
         </details>
 
@@ -146,7 +168,7 @@
           <div class="hero-actions">
             <a class="cta-primary" href="#sec-ops">浏览 118 个 Ascend Op 动图 →</a>
             <a class="cta-secondary" href="./fractal-nz/">分形布局（NZ / ZZ）精解 →</a>
-            <a class="cta-secondary" href="./mx-quant/">MX 分组量化精解 →</a>
+            <a class="cta-secondary" href="./a5/mx-quant/">A5 · MX 分组量化精解 →</a>
             <a class="cta-secondary" href="#sec-lab">IR ⇄ pto-isa C++ 双向对照</a>
             <button type="button" class="cta-secondary" id="heroSearchBtn">搜索 Op (⌘K)</button>
           </div>
@@ -555,10 +577,10 @@
           </p>
         </div>
 
-        <a class="fnz-callout-link" href="./mx-quant/">
+        <a class="fnz-callout-link" href="./a5/mx-quant/">
           <div class="fnz-callout-main">
-            <div class="fnz-callout-kicker">ASCEND A5 MICROSCALING · 3 组交互式动图</div>
-            <div class="fnz-callout-title">延伸精读：昇腾 A5 MX 微缩放分组量化精解（Group-of-32 · E8M0 · 8 组读窗）</div>
+            <div class="fnz-callout-kicker">ASCEND A5 EXCLUSIVE · 3 组交互式动图</div>
+            <div class="fnz-callout-title">延伸精读：Ascend A5 专属 · MX 微缩放分组量化精解（Group-of-32 · E8M0 · 8 组读窗）</div>
             <div class="fnz-callout-desc">拆解 32 元素分组（<code>axis1 / axis0 / 物理空列</code>）、<code>max → E8M0 → scaling (2⁻ᵉˣᵖ)</code> 实时倒数计算，以及 <code>scaling</code> 工作区逐格 2B 与 8 组（16B）硬件滑窗读取机制。</div>
           </div>
           <span class="fnz-callout-cta">进入 MX 分组量化精解 →</span>
@@ -736,6 +758,6 @@
   <script src="../js/viz-ascend-vpto.js?v=20261208a"></script>
   <script src="../js/labs.js?v=20261208a"></script>
   <script src="../js/page-common.js?v=20261208a"></script>
-  <script src="../js/page-ascend.js?v=20261211a"></script>
+  <script src="../js/page-ascend.js?v=20261211b"></script>
 </body>
 </html>
