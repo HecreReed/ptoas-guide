@@ -125,7 +125,7 @@ let c1Hover = null;   // hovered hitbox id
 let c1CodePanel = null;
 
 const C1_INFOS = {
-  paths: '<strong>三种通信路径核心分界：</strong><code>CollEngine::AIV</code> 由计算核经 UB 同步搬算；<code>DmaEngine</code>（SDMA/URMA/RDMA）把大块搬运卸载到外部引擎，但 AIV 仍通过 <code>AsyncSession</code> 管理底层队列与 CQ；<code>CollEngine::CCU</code> 将通道、微码执行与集合算术整体交给片上协处理器，控制句柄解耦为 8B <code>CcuExecContext</code> + 16B <code>CcuEvent</code>。<strong>点击画布任意模块或右侧代码行可聚焦检视。</strong>',
+  paths: '<strong>看 V 核做了什么：</strong>第一行搬数据，第二行写任务单，第三行触发已注册的集合程序。点每一行看对应代码。',
   lifecycle0: '<strong>CCU 集合 Program 模式（<code>bit 0 = 0</code> · <code>seq.bit63 = 0</code>）：</strong>Host 提前 <code>RegisterCcu / LaunchCcu</code> 合成 1~4 阶段集合微码，每完成一笔任务 <code>completedVA</code> 累加 +1；AIV 调无参 <code>ccuEv.Wait()</code> 检查 <code>*recordVA &gt;= seq</code>，达 <code>workItemCount</code> 后自动退出，无需调用 <code>FinishCcu</code>。<strong>点击画布中 <code>bit 0 tag</code> 可切换至 P2P FIFO！</strong>',
   lifecycle1: '<strong>CCU 点对点 P2P FIFO 模式（<code>bit 0 = 1</code> · <code>seq.bit63 = 1</code>）：</strong>Host 启动常驻 FIFO 轮询微码，支持多 <code>peer</code> 按序消费 <code>Put/Get/Notify/Wait</code>；<code>CcuEvent::seq.bit63 = 1</code> 表示检查单槽完成字 <code>*recordVA != 0</code>；全部提交完成后<strong>必须调用 <code>FinishCcu(ctx)</code></strong> 写入 <code>Stop</code>，否则 Host <code>Synchronize()</code> 永久阻塞！'
 };
@@ -134,7 +134,7 @@ function getC1Boxes() {
   if (c1Mode === 'paths') {
     return [
       { id: 'lane_aiv', lane: 0, x: 20, y: 42, w: 880, h: 104, r: 10, colorKey: 'muted',
-        desc: '<strong>路径 A · <code>CollEngine::AIV</code>（默认同步）：</strong>无需建立队列会话，由 AIV 核以 <code>MTE2 → UB → MTE3</code> 同步分块搬运，集合规约直接占用 Vector <code>SIMD ALU</code>。编程最简但全程阻塞 AIV 并消耗 UB 容量。' },
+        desc: '<strong>V 核自己搬：</strong>MTE2 读进片上 UB，MTE3 再写出去。做求和归约时还需要向量运算单元。' },
       { id: 'c1_aiv_ub', lane: 0, x: 232, y: 76, w: 224, h: 56, r: 8, colorKey: 'muted',
         desc: '<strong>AIV 核 + UB Staging Tile：</strong>每块数据必须先搬入 192/256KB 片上 UB 再写往远端 GM，Reduce 阶段还需额外 UB 临时槽与 Vector SIMD 算力，无法与计算核主算子完全重叠。' },
       { id: 'lane_dma', lane: 1, x: 20, y: 158, w: 880, h: 104, r: 10, colorKey: 'blue',
@@ -146,11 +146,11 @@ function getC1Boxes() {
       { id: 'c1_dma_wait', lane: 1, x: 668, y: 192, w: 216, h: 56, r: 8, colorKey: 'blue',
         desc: '<strong><code>ev.Wait(session)</code>（带会话等待）：</strong>SDMA 借 UB <code>scratch</code>（&ge;8B，推荐 256B）查 <code>postDone &gt;= id</code>；URMA 连续路径 0B 占 UB（SIMT Gather 需 &ge;1184B）；RDMA 大数据绕开 UB，但控制面仍需 UB <code>ScratchTile</code>（&ge;64B）与 <code>syncId</code>。' },
       { id: 'lane_ccu', lane: 2, x: 20, y: 274, w: 880, h: 104, r: 10, colorKey: 'green',
-        desc: '<strong>路径 C · <code>CollEngine::CCU</code>（Ascend A5 专属片上协处理器）：</strong>既能做 P2P FIFO 也能把 1~4 阶段集合（如 <code>TREDUCE → MS → TBROADCAST</code>）整链卸载到独立通信核，0 占 UB 且不依赖 <code>AsyncSession</code>。' },
+        desc: '<strong>CCU 集合模式：</strong>V 核把求和、广播交给同一个程序。若用点对点 FIFO，V 核还要逐次写入请求。' },
       { id: 'c1_ccu_ctx', lane: 2, x: 228, y: 308, w: 188, h: 56, r: 8, colorKey: 'green',
         desc: '<strong><code>CcuExecContext</code>（8 字节不透明句柄）：</strong>由 Host <code>mission.Context()</code> 传给核函数，高 63 位存 <code>stateVA</code>，<code>bit 0</code> 区分集合 Program (0) 与 P2P FIFO (1)，极低寄存器开销。' },
       { id: 'c1_ccu_eng', lane: 2, x: 460, y: 308, w: 190, h: 56, r: 8, colorKey: 'green',
-        desc: '<strong>片上 CCU 协处理器：</strong>独立于 AIC/AIV 的可编程通信核，拥有自有通信通道、微码执行器、集合归约 ALU 与片上 <code>MS</code> 缓存，相邻阶段无需落盘 HBM 即可直传。' },
+        desc: '<strong>CCU：</strong>它能执行事先编排好的通信步骤。中间结果能留在片上 MS 时，下一步可直接使用，放不下则需要其他缓冲区。' },
       { id: 'c1_ccu_wait', lane: 2, x: 668, y: 308, w: 216, h: 56, r: 8, colorKey: 'green',
         desc: '<strong><code>ccuEv.Wait()</code>（无参自包含等待）：</strong>16B <code>CcuEvent</code> 已自带 <code>recordVA</code> 与 <code>seq</code>，直接 <code>dcci</code> 轮询并执行 <code>pipe_barrier(PIPE_ALL)</code>，彻底解耦底层队列对象。' }
     ];
@@ -296,7 +296,7 @@ function drawC1(ctx, t) {
     rrect(ctx, 20, 42, 880, 104, 10, th.panel, activeLane === 0 ? th.ink2 : th.panelBorder, activeLane === 0 ? 1.8 : 1.3);
     rrect(ctx, 20, 42, 6, 104, 3, th.muted, null, 0);
     txt(ctx, '路径 A · AIV 同步搬运与归约（CollEngine::AIV）', 38, 60, th.ink, 12, 'left', '800');
-    txt(ctx, '同步阻塞 · 全程占用 AIV 算力与 UB', 884, 60, th.muted, 10.6, 'right', '700');
+    txt(ctx, 'MTE 搬运用 UB，归约才用向量算力', 884, 60, th.muted, 10.6, 'right', '700');
 
     rrect(ctx, 38, 76, 134, 56, 8, th.panel2, th.panelBorder, 1.2);
     txt(ctx, '本卡 GM', 105, 96, th.ink, 11.4, 'center', '700');
@@ -494,6 +494,34 @@ let c2Lang = 'cpp';     // 'cpp' | 'pto'
 let c2CodePanel = null;
 let c2LastRenderedStep = -1;
 
+// The small data views use the same step and clock as their hardware diagrams.
+function walkFrame(id, key, step, progress, packet) {
+  const view = document.getElementById(id);
+  const moving = progress !== null;
+  if (moving) view.style.setProperty('--progress', `${8 + progress * 84}%`);
+  const frame = `${key}:${step}:${packet}:${moving}`;
+  if (view.dataset.frame === frame) return null;
+  view.dataset.frame = frame;
+  view.dataset.step = step;
+  view.classList.toggle('is-moving', moving);
+  view.querySelector('.walk-packet').textContent = packet;
+  return view;
+}
+
+function drawDirectionWalk(step, p) {
+  const put = c2Dir === 'put';
+  const fallback = c2IsFallback();
+  const walk = walkFrame('c2Walk', c2Arch + c2Dir, step, step === 2 ? p : null, 'X');
+  if (!walk) return;
+  document.getElementById('pushRank').classList.toggle('is-caller', put);
+  document.getElementById('pullRank').classList.toggle('is-caller', !put);
+  document.getElementById('recvX').textContent = step > 2 ? '数据 X' : step === 2 ? '接收中' : '等待写入';
+  document.getElementById('directionEngine').textContent = fallback ? 'MTE2 → UB → MTE3' : `SDMA · ${put ? 'PUT' : 'GET'}`;
+  walk.querySelector('.walk-caption').textContent = fallback
+    ? 'Rank 0 推送。A5 这次不提交 SDMA 任务，V 核借用片上 UB 分块写到 Rank 1，搬完才返回。'
+    : `${put ? 'Rank 0 推送，用 Rank 0' : 'Rank 1 拉取，用 Rank 1'} 的 SDMA。${['先写地址和长度，还没有搬 X。', '通知引擎取任务，拿到事件。', 'X 从 0 到 1，不经过 V 核的 UB。', '数据写完，引擎记录本次序号。', '发起方检查完成记录。'][step]}`;
+}
+
 function c2IsFallback() { return c2Arch === 'a5' && c2Dir === 'put'; }
 function c2UseSimt() { return c2Arch === 'a5' && c2Batch >= 64 && !c2IsFallback(); }
 
@@ -501,22 +529,22 @@ const C2_STEPS_META = [
   { title: '① 写 SQE', sub: 'SQ + 哨兵' },
   { title: '② 敲 Doorbell', sub: 'dcci+dsb' },
   { title: '③ 并发搬运', sub: 'GM↔GM 0-UB' },
-  { title: '④ 哨兵落盘', sub: 'postDone=7' },
-  { title: '⑤ Wait 查完', sub: 'MTE2 8B' }
+  { title: '④ 写完成标志', sub: 'postDone=7' },
+  { title: '⑤ Wait 确认', sub: 'MTE2 8B' }
 ];
 
 function getC2StepInfo(step) {
   if (c2IsFallback()) {
-    return '<strong>⚠️ Ascend A5 <code>TPUT_ASYNC&lt;SDMA&gt;</code> 同步回退（<code>MTE2 → UB → MTE3</code>）：</strong>A5 的 SDMA 硬件不支持写方向（PUT），底层在 <code>while</code> 循环中退回由 AIV 核亲自用 <code>MTE2</code> 将数据块从本卡 HBM 读入 <code>UB scratch</code>、再用 <code>MTE3</code> 写往远端 HBM，全程占用 UB 并阻塞 <code>SIMD ALU</code>（返回已完成句柄 0）。在 A5 上做真异步 PUT 请切换至 <code>URMA</code> 或 <code>CCU</code>（或上方切回 <code>Ascend A2/A3</code> 观察双向真异步）。';
+    return '<strong>Rank 0 执行 PUT：</strong>MTE2 把 X 的一块从本卡 HBM 读入片上 UB，MTE3 再写到 Rank 1 已映射的接收区。逐块搬完才返回已完成的事件（<code>handle=0</code>）。这里 <code>Wait</code> 立即成功，往后挪它也不会让 SDMA 在后台搬运。';
   }
   const dirTxt = c2Dir === 'get' ? '<code>TGET_ASYNC&lt;SDMA&gt;</code>（远端 HBM → 本卡 HBM）' : '<code>TPUT_ASYNC&lt;SDMA&gt;</code>（本卡 HBM → 远端 HBM · A2/A3 原生异步）';
-  const simtNote = c2UseSimt() ? '<strong>当前批量 64 条（&ge; kSdmaSimtSqeThreshold）：A5 自动拉起 <code>SIMT Unit</code> 多线程并行写入 SQE！</strong>' : `当前批量 ${c2Batch} 条，由 <code>Scalar (SU)</code> 顺序写入。`;
+  const simtNote = c2UseSimt() ? '本例用 SIMT 线程并行写 64 条数据任务。' : `本例由标量单元顺序填写 ${c2Batch} 条数据任务。`;
   const arr = [
-    `<strong>① 填任务单（SQE · ${dirTxt}）：</strong>${simtNote} 向本卡 HBM 的 <code>SQ</code> 环形队列写入 64B 数据 SQE，并在末尾追加 1 条 <strong>8B 哨兵 SQE</strong>（写 <code>postId → postDone</code>）。`,
-    `<strong>② 刷盘敲门铃：</strong>执行 <code>DCache dcci + dsb</code> 确保 SQE 落盘至 HBM 后，<code>Scalar</code> 向 SDMA MMIO <code>Doorbell</code> 写入新队尾 <code>tail=${c2Batch}</code>，随即拿回 <code>AsyncEvent(id=7)</code> 立即返回。`,
-    `<strong>③ 后台直搬 + 算力重叠：</strong>AI Core 外部的 SDMA 引擎查 <strong>SMMU 页表</strong>经片间总线（${c2Arch === 'a3' ? 'HCCS' : 'UB 灵衢'}）直接执行 ${c2Dir === 'get' ? '<code>远端 HBM → 本卡 HBM</code>' : '<code>本卡 HBM → 远端 HBM</code>'} 搬运，<strong>完全绕开 UB</strong>；同时 AIV 的 <code>VReg + SIMD ALU</code> 无阻塞并发计算。`,
-    `<strong>④ 哨兵 SQE 保序落盘：</strong>同一条 SQ 内硬件严格保序，所有数据块落盘后才执行末尾哨兵 SQE，把 <code>postId = 7</code> 写入本卡 HBM 的 <code>postDone (8B)</code> 槽位。`,
-    `<strong>⑤ Wait 查完（仅借 8B UB）：</strong>AIV 调用 <code>ev.Wait(session)</code>，借用 <code>MTE2</code> 仅把这 <strong>8 字节</strong> <code>postDone</code> 搬入 <code>UB scratch</code>（绕开 DCache 脏缓存），<code>Scalar</code> 读到 <code>&gt;= 7</code> 即确认安全可用。`
+    `<strong>① 写任务单（${dirTxt}）：</strong>${simtNote} 每条 SQE 占 64 B，写明源地址、目的地址和长度。队尾还要加一条写完成标志的任务。`,
+    `<strong>② 敲门铃：</strong>让队列内容对 SDMA 可见，再更新队尾，通知它来取任务。调用方拿到事件，稍后用它检查进度。`,
+    `<strong>③ SDMA 搬 X：</strong>从 Rank 0 的 HBM 直接搬到 Rank 1 的 HBM。V 核可以先做不依赖 X 的计算；要读 X 的任务必须等它到齐。`,
+    '<strong>④ 写完成标志：</strong>同一队列里，排在数据任务后面的哨兵把序号 7 写到本卡的 <code>postDone</code>。8 B 是写入的标志大小。',
+    `<strong>⑤ Wait 确认（仅借 8B UB）：</strong>AIV 调用 <code>ev.Wait(session)</code>，借用 <code>MTE2</code> 仅把这 <strong>8 字节</strong> <code>postDone</code> 搬入 <code>UB scratch</code>（绕开 DCache 脏缓存），<code>Scalar</code> 读到 <code>&gt;= 7</code> 即确认安全可用。`
   ];
   return arr[step] || arr[0];
 }
@@ -525,7 +553,7 @@ function getC2Boxes() {
   const isFb = c2IsFallback();
   const boxes = [
     { id: 'c2_postdone', x: 40, y: 68, w: 226, h: 48, r: 7, colorKey: 'amber',
-      desc: '<strong><code>postDone (8B)</code> 完成标志槽：</strong>SDMA 无独立硬件 CQ，靠末尾哨兵 SQE 严格保序写入 <code>postId</code>；所有数据块落盘前该槽位绝不更新。' },
+      desc: '<strong><code>postDone (8B)</code> 完成标志槽：</strong>SDMA 无独立硬件 CQ，靠末尾哨兵 SQE 严格保序写入 <code>postId</code>；所有数据块写完前该槽位绝不更新。' },
     { id: 'c2_sq', x: 40, y: 124, w: 226, h: 74, r: 7, colorKey: 'blue',
       desc: '<strong><code>SQ</code> 环形任务队列（64B / 条）：</strong>由 Host <code>SdmaWorkspaceManager</code> 分配在 HBM 中；每条数据 SQE 携带源/目的 64 位共享 VA（不传 <code>peer</code>）与长度，末尾紧跟 1 条哨兵 SQE。' },
     { id: 'c2_locdata', x: 40, y: 206, w: 226, h: 54, r: 7, colorKey: 'green',
@@ -534,12 +562,12 @@ function getC2Boxes() {
         : (isFb ? '<strong>本卡源数据区 (GM · A5 回退)：</strong>因 A5 SDMA 不支持写方向，被 AIV <code>MTE2</code> 逐块读入 UB 再由 <code>MTE3</code> 写远端。' : '<strong>本卡源数据区 (GM · A2/A3 异步 PUT)：</strong>SDMA 硬件直接从本卡 HBM 读取并经 HCCS 写往远端 HBM，不经 UB。') },
     { id: 'c2_ub', x: 380, y: 68, w: 246, h: 86, r: 7, colorKey: isFb ? 'amber' : 'violet',
       desc: isFb
-        ? '<strong>Unified Buffer (UB · 回退占满)：</strong>A5 <code>TPUT_ASYNC&lt;SDMA&gt;</code> 回退路径把 <code>scratch</code> 当作数据中转站，持续占据 UB 带宽并阻塞向量计算。'
+        ? '<strong>UB 临时区：</strong>这次 V 核用它中转 X。每写完一块，再把下一块读进同一块临时区。'
         : '<strong>Unified Buffer (UB · 仅借 8B)：</strong>大块 Tensor 零字节经过 UB；仅在步骤 ⑤ <code>Wait</code> 时借用 8B <code>tmpBuf</code> 接收 <code>MTE2</code> 读回的 <code>postDone</code>，避免 Scalar 读到 DCache 旧缓存。' },
     { id: 'c2_alu', x: 638, y: 68, w: 250, h: 86, r: 7, colorKey: isFb ? 'rose' : 'green',
       desc: isFb
-        ? '<strong>VReg + SIMD ALU（被同步阻塞）：</strong>回退模式下 AIV 在 <code>while</code> 循环中同步搬运，算力流水线完全闲置，无法实现计算-通信重叠。'
-        : '<strong>VReg + SIMD ALU（满载重叠）：</strong>敲完 Doorbell 后即刻切回本地计算，与后台 SDMA <code>HBM ↔ HBM</code> 搬运完全并行。' },
+        ? '<strong>同步搬运：</strong>这里用到 MTE2、MTE3 和 UB。调用返回后才执行后面的代码，并不需要向量单元来算加法。'
+        : '<strong>向量计算：</strong>SDMA 在后台搬数据时，V 核有机会同时做另一批独立计算。' },
     { id: 'c2_dcache', x: 380, y: 164, w: 116, h: 96, r: 7, colorKey: 'amber',
       desc: '<strong>Scalar DCache（<code>dcci + dsb</code>）：</strong>写完 SQE 后必须刷出缓存行并插内存屏障，保证 AI Core 外部的 SDMA 硬件读到完整最新的 64B 任务单。' },
     { id: 'c2_su', x: 508, y: 164, w: 244, h: 96, r: 7, colorKey: 'blue',
@@ -550,10 +578,10 @@ function getC2Boxes() {
         : '<strong>SIMT Unit（仅 Ascend A5 具备）：</strong>Ascend A2/A3 无 SIMT 单元，所有 SQE 均由 Scalar (SU) 单线程顺序写入 SQ。' },
     { id: 'c2_sdma', x: 28, y: 300, w: 304, h: 96, r: 10, colorKey: 'amber',
       desc: isFb
-        ? '<strong>SDMA 硬件引擎（当前未唤醒）：</strong>A5 硬件仅支持 SDMA GET，不支持 PUT，故整个回退过程中 SDMA 保持空闲。'
+        ? '<strong>SDMA 没有收到任务：</strong>A5 的 PUT 走 PTO-ISA 的同步回退分支，不是 SDMA 在调用 MTE。'
         : '<strong>SDMA 系统级搬运引擎 + MMIO Doorbell：</strong>挂接在 AI Core 外部的 HBM 与片间总线之间；收到新 <code>tail</code> 后顺序取 SQE、查 SMMU 页表并直驱 HBM ↔ HBM 搬运。' },
     { id: 'c2_peer', x: 390, y: 300, w: 254, h: 96, r: 10, colorKey: 'blue',
-      desc: '<strong>远端卡 HBM（SMMU 共享 VA 路由）：</strong>Host 初始化时已把远端卡显存映射进本卡虚拟地址空间，因此 SDMA 接口<strong>无需传 <code>peer</code> 与 <code>MemToken</code></strong>，硬件查 SMMU 页表自动路由。' }
+      desc: '<strong>远端卡 HBM：</strong>这里只访问预先映射的通信窗口。目标地址已经指向相应的卡，SDMA 调用无需再传 peer。' }
   ];
   if (!isFb) {
     boxes.push(...getCanvasStepRects(C2_STEPS_META, 408, C2_W, { padX: 28, h: 38 }));
@@ -582,7 +610,7 @@ function getC2CodeDef() {
           ['%ev = pto.comm.tput_async(%rmt, %loc, %sess :', 2],
           ['    !pto.partition_tensor_view<1048576xf32>,', 2],
           ['    !pto.partition_tensor_view<1048576xf32>,', 2],
-          ['    !pto.async_session) -> !pto.async_event // 阻塞返 0', 2],
+          ['    !pto.async_session) -> !pto.async_event // 事件 handle = 0', 2],
           ['// ✅ A5 真异步 PUT 请改用 URMA 或 CCU', -1]
         ]
       };
@@ -591,13 +619,13 @@ function getC2CodeDef() {
       title: 'C++ · A5 PUT 同步回退',
       lang: 'cpp',
       lines: [
-        ['// ⚠️ Ascend A5 SDMA 硬件仅支持 GET，不支持 PUT！', -1],
+        ['// ⚠️ A5 的 SDMA PUT 接口走同步回退，GET 可异步', -1],
         ['AsyncSession sess;', 0],
         ['BuildAsyncSession<DmaEngine::SDMA>(ubBuf, ws, sess, 0);', 0],
         ['// 底层回退：同步分块循环 (MTE2→ubBuf→MTE3，占 syncId)', 2],
         ['AsyncEvent ev = TPUT_ASYNC<DmaEngine::SDMA>(', 2],
-        ['    remoteGm, localGm, sess); // 阻塞占 UB，返 0', 2],
-        ['// ✅ 修复：A5 异步 PUT 请改用 URMA 或 CCU：', -1],
+        ['    remoteGm, localGm, sess); // 同步完成，事件 handle = 0', 2],
+        ['ev.Wait(sess); // 已完成，本次直接返回 true', 2],
         ['// TPUT_ASYNC<DmaEngine::URMA>(rmt, loc, urmaSess, peer);', -1]
       ]
     };
@@ -612,10 +640,10 @@ function getC2CodeDef() {
         ['%sess = pto.comm.build_async_session(%ub_256b, %ws :', -1],
         ['    !pto.tile_buf<vec, 1x256xi8>, !pto.ptr<i8, gm>)', -1],
         ['    {sync_id = 0 : i32} -> !pto.async_session', -1],
-        [`// ① 写 ${c2Batch} 条 64B SQE + 末尾 8B 哨兵 SQE`, 0],
+        [`// ① 写 ${c2Batch} 条 64B SQE + 1 条写 8B 标志的哨兵 SQE`, 0],
         [`%ev = ${ptoOp}(%${isGet ? 'loc' : 'rmt'}, %${isGet ? 'rmt' : 'loc'}, %sess :`, 0],
-        ['    !pto.partition_tensor_view<1048576xf32>,', 0],
-        ['    !pto.partition_tensor_view<1048576xf32>,', 1],
+        [`    !pto.partition_tensor_view<${c2Batch * 262144}xf32>,`, 0],
+        [`    !pto.partition_tensor_view<${c2Batch * 262144}xf32>,`, 1],
         ['    !pto.async_session) -> !pto.async_event // ② 两阶段敲 DB', 1],
         ['// ③ 后台 SDMA HBM↔HBM 直搬，AIV 并行向量计算', 2],
         ['pto.tadd ins(%tileA, %tileB) outs(%tileC)', 2],
@@ -633,20 +661,21 @@ function getC2CodeDef() {
       ['// ubScratch 最小 8B（推荐 256B），scratch 在前 ws 在后', -1],
       ['AsyncSession sess;', -1],
       ['bool ok = BuildAsyncSession<DmaEngine::SDMA>(ubScratch, ws, sess, 0);', -1],
-      [`// ① ${c2UseSimt() ? 'SIMT 多线程 __stg 并行' : 'Scalar 顺序'}写 ${c2Batch} 条 SQE + 哨兵 SQE`, 0],
+      [`// ① ${c2UseSimt() ? 'SIMT 多线程 __stg 并行' : 'Scalar 顺序'}写 ${c2Batch} 条 SQE + 哨兵 SQE（每块 1 MiB）`, 0],
       [`AsyncEvent ev = ${api}<DmaEngine::SDMA>(`, 0],
       [`    ${isGet ? 'localGm, remoteGm' : 'remoteGm, localGm'}, sess); // ② 两阶段敲 DB`, 1],
-      ['// ③ 外部 SDMA 后台 HBM↔HBM 直搬，AIV 满载计算', 2],
-      ['TADD(tileC, tileA, tileB); // 零阻塞重叠！', 2],
-      ['// ④ 同一 SQ 严格保序：数据落盘后哨兵写 postDone=7', 3],
+      ['// ③ 外部 SDMA 后台 HBM↔HBM 直搬，可算另一批数据', 2],
+      ['TADD(tileC, tileA, tileB); // 不依赖接收区的计算', 2],
+      ['// ④ 同一 SQ 严格保序：数据写完后哨兵写 postDone=7', 3],
       ['// ⑤ 借 MTE2 搬 8B postDone→ubScratch，Scalar 查 >= 7', 4],
-      ['ev.Wait(sess); // ✓ 确认数据落盘后安全消费', 4]
+      ['ev.Wait(sess); // ✓ 确认数据写完后再使用', 4]
     ]
   };
 }
 
 function syncC2Ui() {
   const isFb = c2IsFallback();
+  document.querySelectorAll('[data-c2-batch]').forEach(b => { b.disabled = isFb; });
   const stepsBar = document.getElementById('c2StepsBar');
   if (stepsBar) {
     stepsBar.querySelectorAll('[data-c2-step]').forEach(b => {
@@ -702,7 +731,7 @@ function drawC2(ctx, t) {
   const ct = t % totalCycle;
   const step = isFallback ? 2 : (c2LockStep !== null ? c2LockStep : Math.floor(ct / stepDur));
   const p = isFallback ? ((t * 0.65) % 1) : (c2LockStep !== null ? ((t * 0.45) % 1) : (ct - step * stepDur) / stepDur);
-
+  drawDirectionWalk(step, p);
   if (c2LockStep === null && !isFallback && step !== c2LastRenderedStep) {
     c2LastRenderedStep = step;
     if (!c2Sel) updateC2Info(step);
@@ -716,7 +745,7 @@ function drawC2(ctx, t) {
 
   // ---------- TOP LEFT: LOCAL HBM ----------
   rrect(ctx, 28, 40, 250, 232, 10, th.panel, th.blue, 1.3);
-  txt(ctx, '本卡 Global Memory (HBM)', 40, 56, th.blueText, 11.4, 'left', '800');
+  txt(ctx, isPut ? '本卡 Rank 0 · HBM' : '本卡 Rank 1 · HBM', 40, 56, th.blueText, 11.4, 'left', '800');
 
   const postDoneWritten = !isFallback && (step > 3 || (step === 3 && p > 0.72));
   rrect(ctx, 40, 68, 226, 48, 7, th.panel2, (!isFallback && (step === 3 || step === 4)) ? th.amber : th.panelBorder, (!isFallback && (step === 3 || step === 4)) ? 2 : 1.1);
@@ -728,8 +757,8 @@ function drawC2(ctx, t) {
   // SQ Ring Queue
   const sqActive = !isFallback && step === 0;
   rrect(ctx, 40, 124, 226, 74, 7, th.panel2, sqActive ? th.blue : th.panelBorder, sqActive ? 2 : 1.1);
-  txt(ctx, `SQ 环形队列（${c2Batch} 条 × 64B）`, 50, 141, th.ink, 10.6, 'left', '700');
-  const sqLabels = c2Batch >= 64 ? ['D0..20', 'D21..41', 'D42..63', '哨兵'] : ['D0', 'D1', 'D2', '哨兵'];
+  txt(ctx, isFallback ? 'SQ 未使用' : `SQ：${c2Batch} 条数据任务 + 1 条哨兵`, 50, 141, th.ink, 10.6, 'left', '700');
+  const sqLabels = c2Batch >= 64 ? ['D0..20', 'D21..41', 'D42..63', '哨兵'] : ['D0', 'D1', 'D2..3', '哨兵'];
   const filledCount = isFallback ? 0 : (step === 0 ? Math.min(4, Math.floor(p * 4.4)) : 4);
   const consumedCount = isFallback ? 0 : (step < 2 ? 0 : (step === 2 ? Math.min(3, Math.floor(p * 3.5)) : 4));
   for (let i = 0; i < 4; i++) {
@@ -742,7 +771,7 @@ function drawC2(ctx, t) {
   }
 
   // Local Data Area
-  const locProg = isFallback ? (1 - p * 0.5) : (isPut ? 1 : (step < 2 ? 0 : (step === 2 ? Math.min(1, p * 1.1) : 1)));
+  const locProg = isPut ? 1 : (step < 2 ? 0 : (step === 2 ? Math.min(1, p * 1.1) : 1));
   rrect(ctx, 40, 206, 226, 54, 7, th.panel2, (!isFallback && step === 2) ? th.green : (isFallback ? th.amber : th.panelBorder), ((!isFallback && step === 2) || isFallback) ? 2 : 1.1);
   txt(ctx, isPut ? '本卡源数据区 (GM)' : '本卡目的数据区 (GM)', 50, 224, th.ink, 10.8, 'left', '700');
   rrect(ctx, 50, 237, 204, 14, 4, th.slotFill, th.slotBorder, 1);
@@ -760,11 +789,11 @@ function drawC2(ctx, t) {
   txt(ctx, `Unified Buffer (UB · ${c2Arch === 'a5' ? '256KB' : '192KB'})`, 392, 86, th.ink, 10.8, 'left', '700');
   dashedRect(ctx, 392, 99, 222, 44, 6, isFallback ? th.amberFill : (step === 2 ? th.greenFill : th.slotFill), isFallback ? th.amber : (step === 4 ? th.violet : th.slotBorder), 1.3);
   if (isFallback) {
-    txt(ctx, 'scratch 被大块循环占满！', 503, 114, th.amberText, 10.4, 'center', '800');
+    txt(ctx, 'scratch 逐块中转 X', 503, 114, th.amberText, 10.4, 'center', '800');
     txt(ctx, 'MTE2 读入 → MTE3 写出远端', 503, 131, th.muted, 9.6, 'center', '600');
   } else {
     txt(ctx, 'scratch (UB ≥8B / 推荐 256B)', 503, 113, th.muted, 9.6, 'center', '700', true);
-    const ubStatus = step === 2 ? 'UB 完全空闲可用！' : (step === 4 ? (p > 0.55 ? '*ubPtr == 7 (>= id) ✓' : 'MTE2 仅搬 8B 到 UB...') : '大块数据完全不经过 UB');
+    const ubStatus = step === 2 ? '数据无需 UB 中转' : (step === 4 ? (p > 0.55 ? '*ubPtr == 7 (>= id) ✓' : 'MTE2 仅搬 8B 到 UB...') : '大块数据完全不经过 UB');
     txt(ctx, ubStatus, 503, 131, step === 2 ? th.greenText : (step === 4 ? (p > 0.55 ? th.greenText : th.violetText) : th.muted), 10.2, 'center', '700', step === 4 && p > 0.55);
   }
 
@@ -775,10 +804,10 @@ function drawC2(ctx, t) {
   rrect(ctx, 650, 101, 226, 42, 6, aluRunning ? th.greenFill : (isFallback ? th.roseFill : th.slotFill), aluRunning ? th.green : (isFallback ? th.rose : th.slotBorder), 1.3);
   let aluText = '待命';
   let aluColor = th.muted;
-  if (isFallback) { aluText = '同步阻塞等待搬运（无法重叠）'; aluColor = th.roseText; }
+  if (isFallback) { aluText = '同步路径，搬完再返回'; aluColor = th.roseText; }
   else if (step === 0) { aluText = useSimt ? 'SIMT 并发填 64 条 SQE 中' : 'Scalar 写 SQE 中'; }
   else if (step === 1) { aluText = p > 0.65 ? '门铃已敲，立刻启动计算！' : '准备切换至向量计算'; aluColor = p > 0.65 ? th.greenText : th.muted; }
-  else if (step === 2) { aluText = '⚡ 并行计算中（零阻塞重叠）'; aluColor = th.greenText; }
+  else if (step === 2) { aluText = '计算不依赖 X 的另一批数据'; aluColor = th.greenText; }
   else if (step === 3) { aluText = '计算收尾，准备调用 Wait'; }
   else if (step === 4) { aluText = p > 0.55 ? '✓ 数据就绪，可安全消费' : '等待 8B 完成标志...'; aluColor = p > 0.55 ? th.greenText : th.violetText; }
   txt(ctx, aluText, 763, 122, aluColor, 10.4, 'center', '800');
@@ -786,7 +815,7 @@ function drawC2(ctx, t) {
   // DCache
   rrect(ctx, 380, 164, 116, 96, 7, th.panel2, (!isFallback && step === 1) ? th.amber : th.panelBorder, (!isFallback && step === 1) ? 2 : 1.1);
   txt(ctx, 'DCache', 438, 190, th.ink, 11, 'center', '700');
-  txt(ctx, 'dcci 刷盘', 438, 214, (!isFallback && step === 1) ? th.amberText : th.muted, 10, 'center', '700', true);
+  txt(ctx, 'dcci 刷新缓存', 438, 214, (!isFallback && step === 1) ? th.amberText : th.muted, 10, 'center', '700', true);
   txt(ctx, 'dsb 保序', 438, 234, (!isFallback && step === 1) ? th.amberText : th.muted, 10, 'center', '700', true);
 
   // Scalar SU + AsyncSession
@@ -843,17 +872,17 @@ function drawC2(ctx, t) {
     rrect(ctx, 40, 342, Math.round(280 * Math.min(1, p * 1.05)), 40, 6, th.amberFill, null, 0);
   }
   const sdmaStatus = isFallback
-    ? '空闲（A5 SDMA 硬件不支持 PUT）'
+    ? '空闲（本次 PUT 由 V 核完成）'
     : (step === 0 ? '空闲 · 等待 Doorbell 唤醒'
       : (step === 1 ? (p > 0.72 ? '🔔 已唤醒！准备取 SQE' : '空闲 · 等待 Doorbell')
         : (step === 2 ? `${isPut ? '本卡→远端' : '远端→本卡'}直搬 ${Math.round(Math.min(100, p * 105))}%`
-          : (step === 3 ? '数据落盘 → 执行末尾哨兵 SQE' : '本轮完成 · 回到空闲'))));
+          : (step === 3 ? '数据写完 → 执行末尾哨兵 SQE' : '本轮完成 · 回到空闲'))));
   txt(ctx, sdmaStatus, 180, 362, isFallback ? th.muted : (step === 2 ? th.amberText : th.ink2), 10.4, 'center', '700');
 
   // Peer HBM
-  const peerFill = isFallback ? Math.min(1, p + 0.15) : (isPut ? (step < 2 ? 0 : (step === 2 ? Math.min(1, p * 1.1) : 1)) : 1);
+  const peerFill = isFallback ? Math.max(0, 2 * p - 1) : (isPut ? (step < 2 ? 0 : (step === 2 ? Math.min(1, p * 1.1) : 1)) : 1);
   rrect(ctx, 390, 300, 254, 96, 10, th.panel, (isFallback || step === 2) ? th.green : th.blue, (isFallback || step === 2) ? 2 : 1.3);
-  txt(ctx, isPut ? '远端卡 HBM (目的 Peer GM)' : '远端卡 HBM (源 Peer GM)', 402, 320, th.blueText, 11.2, 'left', '800');
+  txt(ctx, isPut ? '远端 Rank 1 · 接收区' : '远端 Rank 0 · 发送区', 402, 320, th.blueText, 11.2, 'left', '800');
   rrect(ctx, 402, 336, 230, 48, 6, th.panel2, th.slotBorder, 1);
   txt(ctx, 'SMMU 共享 VA 路由（无需 peer）', 517, 353, th.ink2, 10, 'center', '600');
   rrect(ctx, 414, 366, 206, 10, 3, th.slotFill, th.slotBorder, 1);
@@ -929,14 +958,14 @@ function drawC2(ctx, t) {
     drawOrthoTrack(ctx, trIn, true, th.amber, 3.6);
     drawOrthoTrack(ctx, trOut, true, th.amber, 3.6);
 
-    drawGapBadge(ctx, 322, 174, 'MTE2 读UB', th.amberText, th.amberFill);
+    drawGapBadge(ctx, 322, 174, 'MTE2 读入 UB', th.amberText, th.amberFill);
     drawGapBadge(ctx, 503, 276, 'MTE3 写远端', th.amberText, th.amberFill);
 
     if (p < 0.5) drawPolyPacket(ctx, trIn, p * 2, th.amber);
     else drawPolyPacket(ctx, trOut, (p - 0.5) * 2, th.amber);
 
     rrect(ctx, 28, 410, C2_W - 56, 36, 8, th.roseFill, th.rose, 1.4);
-    txt(ctx, '⚠️ 当前组合 [Ascend A5 + TPUT_ASYNC<SDMA>] 触发同步回退：请切回 A2/A3 或改用下方 SIM C3 (URMA) / SIM C4 (CCU)', C2_W / 2, 428.5, th.roseText, 10.6, 'center', '800');
+    txt(ctx, 'A5 默认 PUT：发送方逐块搬完才返回，Wait 不再等。换成 GET，让 Rank 1 用自己的 SDMA 来拉。', C2_W / 2, 428.5, th.roseText, 10.6, 'center', '800');
     drawStageNote(ctx, 'A5 SDMA PUT 回退：不走外部 SDMA 硬件，AIV 同步循环 MTE2→UB→MTE3 搬完才返回；点击画布模块查看详情', th.amberText);
   }
 
@@ -971,7 +1000,7 @@ function getC2sStepsMeta() {
     { title: '① 备参数+barrier', sub: c2sQueues > 1 ? 'UB + ALL' : '单队列免UB' },
     { title: '② 写 SQE', sub: simt ? 'SIMT __stg' : 'Scalar 循环' },
     { title: '③ V→S 同步', sub: simt ? `flag(V→S,${c2sSyncId})` : 'Scalar 跳过' },
-    { title: '④ dcci+dsb', sub: simt ? 'dsb 落盘' : 'dcci+dsb' },
+    { title: '④ dcci+dsb', sub: simt ? 'dsb 等写完' : 'dcci+dsb' },
     { title: '⑤ 敲 Doorbell', sub: `flag(M3→S,${c2sSyncId})` }
   ];
 }
@@ -991,8 +1020,8 @@ function getC2sStepInfo(step) {
       ? `<strong>③ 核心同步 #1 — <code>set_flag / wait_flag(PIPE_V, PIPE_S, ${sid})</code>：</strong>由于 <code>async_invoke</code> 异步跑在 <code>PIPE_V</code> 上，<code>PIPE_S</code> 必须在 <code>wait_flag(PIPE_V, PIPE_S, ${sid})</code> 停住，等所有 SIMT 线程执行完 <code>__stg</code> 把 <code>V→S[${sid}]</code> 标志置 1 后才能放行，防止提前敲门铃导致 SDMA 读到残缺 SQE。`
       : `<strong>③ Scalar 路径无需 <code>PIPE_V → PIPE_S</code> 同步：</strong>当前全程在 <code>PIPE_S</code> 内写 SQE，没有调用 <code>PIPE_V</code>，因此跳过 <code>set_flag/wait_flag(PIPE_V, PIPE_S)</code>，直接进入 <code>pipe_barrier + dcci + dsb</code> 阶段。`,
     simt
-      ? `<strong>④ 核内收口 + <code>dcci</code> + <code>dsb(DSB_DDR)</code> 确保落盘 HBM：</strong>第 ③ 步只保证核内指令发完，不保证写事务已到 HBM。<code>dcci</code> 刷出 Scalar 写的元数据（如 <code>flagPayload</code>），而 SIMT 的 <code>__stg</code> 不经过 Scalar DCache，全靠 <code>dsb(DSB_DDR)</code> 强制等所有 SQE 真正落盘到 HBM，核外 SDMA 才可见。`
-      : `<strong>④ 核内收口 + <code>dcci</code> + <code>dsb(DSB_DDR)</code>：</strong>Scalar 路径下 SQE 与 <code>flagPayload</code> 都暂存在私有 <code>Scalar DCache</code> 中，必须先 <code>dcci(..., ENTIRE_DATA_CACHE)</code> 把脏缓存行刷出，再经 <code>dsb(DSB_DDR)</code> 确保全部落盘到片外 HBM。`,
+      ? `<strong>④ <code>dcci</code> + <code>dsb(DSB_DDR)</code> 确保写入 HBM：</strong>第 ③ 步只确认核内同步，不保证写事务已到 HBM。<code>dcci</code> 刷出 Scalar 写的元数据（如 <code>flagPayload</code>），而 SIMT 的 <code>__stg</code> 不经过 Scalar DCache，用 <code>dsb(DSB_DDR)</code> 等写入完成，再通知 SDMA 读取任务单。`
+      : `<strong>④ <code>dcci</code> + <code>dsb(DSB_DDR)</code>：</strong>Scalar 路径下 SQE 与 <code>flagPayload</code> 都暂存在私有 <code>Scalar DCache</code> 中，必须先 <code>dcci(..., ENTIRE_DATA_CACHE)</code> 把脏缓存行刷出，再经 <code>dsb(DSB_DDR)</code> 确保全部写入片外 HBM。`,
     `<strong>⑤ MTE3 写 Doorbell + 核心同步 #2 — <code>set_flag / wait_flag(PIPE_MTE3, PIPE_S, ${sid})</code>：</strong><code>RingDoorbell → SetValue</code> 先把新队尾写入 8B UB <code>tmpBuf</code>，经 <code>pipe_barrier(PIPE_ALL)</code> 后由 <code>PIPE_MTE3</code> 直接写进 SDMA Doorbell 寄存器（绕开 DCache）；随后用 <code>MTE3→S[${sid}]</code> 让 <code>PIPE_S</code> 等门铃写完再复用 <code>tmpBuf</code>（与 <code>V→S[${sid}]</code> 属于不同流对，复用同一 <code>syncId=${sid}</code> 不冲突）。`
   ];
   return arr[step] || arr[0];
@@ -1004,21 +1033,21 @@ function getC2sBoxes() {
   const boxes = [
     { id: 'c2s_sq', x: 30, y: 66, w: 240, h: 60, r: 7, colorKey: 'blue',
       desc: simt
-        ? '<strong>GM SQ 环形队列（64+ 条 × 64B）：</strong>SIMT 线程以 <code>__stg(..., NON_CACHEABLE)</code> 并行写入，绕开 Scalar DCache；在步骤 ④ <code>dsb(DSB_DDR)</code> 完成前呈橙色在途态，完成后全员落盘 HBM（绿色 ✓）。'
-        : '<strong>GM SQ 环形队列（&lt;64 条 × 64B）：</strong>由 Scalar 顺序写入，先进入私有 <code>Scalar DCache</code>，经步骤 ④ <code>dcci + dsb(DSB_DDR)</code> 刷盘后对核外 SDMA 引擎可见。' },
+        ? '<strong>GM SQ 环形队列（64+ 条 × 64B）：</strong>SIMT 线程以 <code>__stg(..., NON_CACHEABLE)</code> 并行写入，绕开 Scalar DCache；在步骤 ④ <code>dsb(DSB_DDR)</code> 完成前呈橙色在途态，完成后全员写入 HBM（绿色 ✓）。'
+        : '<strong>GM SQ 环形队列（&lt;64 条 × 64B）：</strong>由 Scalar 顺序写入，先进入私有 <code>Scalar DCache</code>，经步骤 ④ <code>dcci + dsb(DSB_DDR)</code> 刷新缓存后对核外 SDMA 引擎可见。' },
     { id: 'c2s_meta', x: 30, y: 134, w: 108, h: 40, r: 6, colorKey: 'amber',
       desc: '<strong><code>flagPayload</code> 等 Scalar 元数据：</strong>由 <code>PIPE_S</code> 写入的 8B <code>postId</code> 源值，暂留在 <code>Scalar DCache</code> 中，在步骤 ④ 靠 <code>dcci</code> 刷出到 GM。' },
     { id: 'c2s_db', x: 146, y: 134, w: 124, h: 40, r: 6, colorKey: 'green',
       desc: '<strong>SDMA Doorbell 寄存器 (MMIO)：</strong>步骤 ⑤ 由 <code>PIPE_MTE3</code>（<code>SetValue</code>）直接写入新队尾 <code>sqTail</code>，绕开 Scalar DCache，写完即唤醒核外 SDMA 引擎。' },
     { id: 'c2s_sdma', x: 30, y: 184, w: 240, h: 42, r: 7, colorKey: 'green',
-      desc: '<strong>核外 SDMA 硬件搬运引擎：</strong>只有等步骤 ④ <code>dsb(DSB_DDR)</code> 确保 SQE 全部落盘 HBM，且步骤 ⑤ Doorbell 更新后，SDMA 才会启动顺序读取 SQE 并执行后台 HBM↔HBM 搬运。' },
+      desc: '<strong>核外 SDMA 硬件搬运引擎：</strong>只有等步骤 ④ <code>dsb(DSB_DDR)</code> 确保 SQE 全部写入 HBM，且步骤 ⑤ Doorbell 更新后，SDMA 才会启动顺序读取 SQE 并执行后台 HBM↔HBM 搬运。' },
     { id: 'c2s_ub', x: 324, y: 72, w: 160, h: 48, r: 7, colorKey: 'blue',
       desc: '<strong>UB <code>tmpBuf</code>：</strong>两处借用：① 多队列模式下暂存 <code>packedTailHead</code>（写后须 <code>pipe_barrier(PIPE_ALL)</code>）；② 步骤 ⑤ <code>SetValue</code> 暂存 4B <code>sqTail</code> 供 <code>PIPE_MTE3</code> 写 Doorbell。' },
     { id: 'c2s_mte3', x: 324, y: 128, w: 160, h: 42, r: 7, colorKey: 'green',
       desc: `<strong><code>PIPE_MTE3</code>（UB → GM/MMIO 搬出流水线）：</strong>步骤 ⑤ 执行 <code>copy_ubuf_to_gm_align_v2</code> 把新队尾写入 Doorbell，写完后置位 <code>PIPE_MTE3 → PIPE_S [${sid}]</code> 唤醒 <code>PIPE_S</code>。` },
     { id: 'c2s_dcache', x: 324, y: 180, w: 160, h: 46, r: 7, colorKey: 'amber',
       desc: simt
-        ? '<strong>Scalar DCache（SIMT 不经此缓存）：</strong>SIMT 写 SQE 使用 <code>L1CacheType::NON_CACHEABLE</code> 完全绕开本缓存，故 SQE 靠 <code>dsb(DSB_DDR)</code> 落盘；<code>dcci</code> 用于刷出 Scalar 写的 <code>flagPayload</code> 等控制字段。'
+        ? '<strong>Scalar DCache（SIMT 不经此缓存）：</strong>SIMT 写 SQE 使用 <code>L1CacheType::NON_CACHEABLE</code> 完全绕开本缓存，用 <code>dsb(DSB_DDR)</code> 等待写入完成；<code>dcci</code> 用于刷出 Scalar 写的 <code>flagPayload</code> 等控制字段。'
         : '<strong>Scalar DCache：</strong>Scalar 顺序写 SQE 时脏数据停留在本地缓存行，步骤 ④ 必须执行 <code>dcci(..., ENTIRE_DATA_CACHE)</code> + <code>dsb(DSB_DDR)</code> 才能让核外 SDMA 读到最新 SQE。' },
     { id: 'c2s_s', x: 514, y: 72, w: 174, h: 72, r: 7, colorKey: 'blue',
       desc: '<strong><code>PIPE_S</code>（Scalar 标量核）：</strong>负责控制流与异步发射指令。因为发射给 <code>PIPE_V</code> 或 <code>PIPE_MTE3</code> 后不会自动停等，所以必须靠 <code>wait_flag</code> 在关键边界卡住，防止乱序提前敲门铃或覆写 <code>tmpBuf</code>。' },
@@ -1048,7 +1077,7 @@ function getC2sCodeDef() {
       title: `PTO IR 高层 · ${simt ? 'SIMT ≥64' : 'Scalar'}`,
       lang: 'pto',
       lines: [
-        [`// 高层 PTO IR：单核搬 4MB，block_bytes=${blkBytes} → ${sqeCnt} 条 SQE`, -1],
+        [`// 高层 PTO IR：单核搬 4 MiB，block_bytes=${blkBytes} → ${sqeCnt} 条 SQE`, -1],
         ['%ub = pto.alloc_tile : !pto.tile_buf<vec, 1x256xi8>', 0],
         ['// ① 构造 AsyncSession：sync_id 供内部 V→S 与 MTE3→S 同步使用', 0],
         ['%sess = pto.comm.build_async_session(%ub, %ws :', 0],
@@ -1086,7 +1115,7 @@ function getC2sCodeDef() {
           [`// ③ PIPE_S 在 wait_flag 停等 PIPE_V (SIMT) 全部写完`, 2],
           [`pto.set_flag[<PIPE_V>, <PIPE_S>, <${evTok}>]`, 2],
           [`pto.wait_flag[<PIPE_V>, <PIPE_S>, <${evTok}>]`, 2],
-          ['// ④ 核内收口 + 刷 Scalar DCache + 等 SIMT 写事务落盘 HBM', 3],
+          ['// ④ 刷新标量缓存，等 SIMT 写入 HBM', 3],
           ['pto.barrier <PIPE_ALL>', 3],
           ['pto.dcci %sq_gm "ENTIRE_DATA_CACHE" : !pto.ptr<i8, gm>', 3],
           ['pto.dsb "DDR"            // SIMT SQE 对核外 SDMA 可见!', 3],
@@ -1109,7 +1138,7 @@ function getC2sCodeDef() {
         ['  pto.store %sqe_word, %sq_gm[%off] : !pto.ptr<i64, gm>, index, i64', 1],
         ['}', 1],
         ['// ③ 未使用 PIPE_V，无需 set_flag/wait_flag(PIPE_V, PIPE_S)', 2],
-        ['// ④ 必须 dcci 刷出 DCache 中的 SQE，再 dsb "DDR" 落盘', 3],
+        ['// ④ 必须 dcci 刷出 DCache 中的 SQE，再用 dsb "DDR" 等写入完成', 3],
         ['pto.barrier <PIPE_ALL>', 3],
         ['pto.dcci %sq_gm "ENTIRE_DATA_CACHE" : !pto.ptr<i8, gm>', 3],
         ['pto.dsb "DDR"', 3],
@@ -1139,10 +1168,10 @@ function getC2sCodeDef() {
         [`// ③ 【同步 #1】PIPE_S 停等 PIPE_V (SIMT) 全部写完 SQE`, 2],
         [`set_flag(PIPE_V, PIPE_S, ${sid});`, 2],
         [`wait_flag(PIPE_V, PIPE_S, ${sid});`, 2],
-        ['// ④ 核内收口 + 刷 Scalar DCache + 等 SIMT 写事务落盘 HBM', 3],
+        ['// ④ 刷新标量缓存，等 SIMT 写入 HBM', 3],
         ['pipe_barrier(PIPE_ALL);', 3],
         ['dcci((__gm__ void*)channels->sq_base, ENTIRE_DATA_CACHE);', 3],
-        ['dsb(DSB_DDR); // SIMT __stg 不进 DCache，靠 dsb 落盘!', 3],
+        ['dsb(DSB_DDR); // SIMT __stg 不进 DCache，靠 dsb 等写完!', 3],
         [`// ⑤ RingDoorbell -> SetValue：MTE3 写门铃 + 【同步 #2】`, 4],
         ['*ubPtr = sqTail; pipe_barrier(PIPE_ALL);', 4],
         ['copy_ubuf_to_gm_align_v2(doorbellReg, ubPtr, 0, 1, 4, ...);', 4],
@@ -1163,7 +1192,7 @@ function getC2sCodeDef() {
       ['    AddOneMemcpySqe(channels + q, src, dst, op, bytes, ...);', 1],
       ['}', 1],
       ['// ③ 未用到 PIPE_V，无需 set_flag/wait_flag(PIPE_V, PIPE_S)', 2],
-      ['// ④ 刷出 Scalar DCache 中的 SQE 与 flagPayload 并落盘', 3],
+      ['// ④ 刷出 Scalar DCache 中的 SQE 与 flagPayload 并等写入完成', 3],
       ['pipe_barrier(PIPE_ALL);', 3],
       ['dcci((__gm__ void*)channels->sq_base, ENTIRE_DATA_CACHE);', 3],
       ['dsb(DSB_DDR);', 3],
@@ -1324,7 +1353,7 @@ function drawC2Sync(ctx, t) {
     else { sStatus = '无 V→S 同步 (跳过)'; sSub = '未调 PIPE_V, 直接向下'; }
   } else if (step === 3) {
     sStatus = u < 0.46 ? 'pipe_barrier + dcci' : 'dsb(DSB_DDR)';
-    sSub = u < 0.46 ? (simt ? '刷出 Scalar 元数据' : '刷出 DCache 中 SQE') : '等写事务全部落盘 HBM';
+    sSub = u < 0.46 ? (simt ? '刷出 Scalar 元数据' : '刷出 DCache 中 SQE') : '等待写入 HBM';
   } else {
     if (u < 0.24) { sStatus = '*ubPtr = sqTail'; sSub = '写 UB + pipe_barrier'; }
     else if (u < 0.82) { sStatus = `wait_flag(M3→S,${sid})`; sSub = '等 MTE3 写完 Doorbell'; }
@@ -1433,7 +1462,7 @@ function drawC2Sync(ctx, t) {
     ctx.restore();
     rrect(ctx, 260, 108, 72, 20, 5, th.panel, th.teal, 1.5);
     rrect(ctx, 260, 108, 72, 20, 5, th.tealFill, null, 0);
-    txt(ctx, 'dsb 落盘', 296, 118.5, th.tealText, 9.6, 'center', '800');
+    txt(ctx, 'dsb 等写完', 296, 118.5, th.tealText, 9.6, 'center', '800');
   }
 
   // Step 4: PIPE_S -> UB -> MTE3 -> Doorbell -> SDMA + set_flag(MTE3->S) -> wake PIPE_S
@@ -1570,7 +1599,7 @@ function drawC2Sync(ctx, t) {
   // Bottom Step Bar + Stage Note
   drawCanvasStepBar(ctx, 378, C2S_W, getC2sStepsMeta(), step, u, simt ? th.violet : th.blue, simt ? th.violetFill : th.blueFill, simt ? th.violetText : th.blueText, { padX: 24, h: 38, hoverId: c2sHover, lockedStep: c2sLockStep });
   drawStageNote(ctx, simt
-    ? `A5 SIMT 同步要点：V→S[${sid}] 等核内 SIMT 发完，dsb(DDR) 等 HBM 落盘，M3→S[${sid}] 等 Doorbell 写完`
+    ? `A5 SIMT 同步要点：V→S[${sid}] 等核内 SIMT 发完，dsb(DDR) 等显存写入完成，M3→S[${sid}] 等 Doorbell 写完`
     : `Scalar 同步要点：不经 PIPE_V（免 V→S），靠 dcci+dsb 刷出 DCache 中的 SQE，M3→S[${sid}] 等 Doorbell 写完`,
     simt ? th.violetText : th.blueText);
 
@@ -1587,7 +1616,7 @@ function drawC2Sync(ctx, t) {
 // =========================================================================
 // SIM C3: ASCEND A5 URMA (PUT / GET / GATHER + PEER + JETTY WQ/CQ + 0-UB)
 // =========================================================================
-let c3Op = 'put';       // 'put' | 'get' | 'gather'
+let c3Op = 'put'; // put | get | small (4 segments) | gather (32 segments)
 let c3Peer = 1;         // 1 | 2 | 3
 let c3LockStep = null;
 let c3Sel = null;
@@ -1599,54 +1628,56 @@ let c3LastRenderedStep = -1;
 const C3_STEPS_META = [
   { title: '① 写 Jetty WQE', sub: 'WQ + Token' },
   { title: '② 敲 Jetty 门铃', sub: 'dcci+dsb' },
-  { title: '③ UB 灵衢直传', sub: '0B 占 UB' },
+  { title: '③ 灵衢搬数据', sub: '绕过片上 UB' },
   { title: '④ 硬件写 CQE', sub: 'owner 翻转' },
-  { title: '⑤ dcci 轮询 CQ', sub: '零 MTE2' }
+  { title: '⑤ 查完成队列', sub: 'Wait' }
 ];
 
 function getC3TokenHex() { return '0xA' + c3Peer; }
 
 function getC3StepInfo(step) {
   const tok = getC3TokenHex();
-  const isGather = c3Op === 'gather';
+  const simt = c3Op === 'gather';
+  const isGather = simt || c3Op === 'small';
   const isGet = c3Op === 'get';
   const opName = isGather ? 'TPUT_ASYNC&lt;URMA&gt; (Gather 重载)' : (isGet ? 'TGET_ASYNC&lt;URMA&gt;' : 'TPUT_ASYNC&lt;URMA&gt;');
   const arr = [
-    `<strong>① 写 Jetty WQE（<code>${opName}</code> · <code>peer=${c3Peer}</code>）：</strong>AIV 从 <code>AsyncSession&lt;URMA&gt;</code> 索引 <code>Jetty[${c3Peer}]</code> 写入带 <code>MemToken(${tok})</code> 的 WQE${isGather ? '；<strong>本例 32 段 / 4 目标满足 SIMT 阈值（<code>dst&gt;2 || seg&gt;24</code>），配合 <code>&ge;1184B</code> UB scratch 启动 SIMT 并行填单（内部占 <code>V→S EVENT_ID0</code>）！</strong>' : '。'}`,
-    `<strong>② 刷盘敲 Jetty 门铃：</strong><code>DCache dcci + dsb</code> 确保 WQE 落盘后敲响 <code>Jetty[${c3Peer}] Doorbell</code>，AIV 立即拿到 <code>AsyncEvent(cqe)</code> 返回，零等待继续计算。`,
-    `<strong>③ UB 灵衢直传 + 算力重叠：</strong>AI Core 外部 URMA 硬件凭 <code>peer=${c3Peer} + Token(${tok})</code> 经 <strong>UB 灵衢高速总线</strong>直接完成 ${isGet ? `<code>远端[${c3Peer}] HBM → 本卡 HBM</code>` : (isGather ? `<code>本卡 32 段非连续 GM 聚合 → 4 专家远端 HBM</code>` : `<code>本卡 HBM → 远端[${c3Peer}] HBM</code>`)}，AIV <code>VReg + SIMD ALU</code> 满载并发。`,
-    `<strong>④ 硬件原生写回 CQE：</strong>与 SDMA 不同，URMA 硬件结束后<strong>原生向 <code>CQ[${c3Peer}]</code> 写入完成条目（CQE）并翻转 <code>owner</code> 位</strong>，无需软件伪造哨兵任务。`,
-    `<strong>⑤ <code>dcci</code> 轮询 CQ：</strong><code>ev.Wait(session)</code> 直接通过 <code>DCache dcci</code> 轮询 <code>CQ[${c3Peer}]</code> 的 <code>owner == 1</code> 与 <code>status == 0</code>，${isGather ? '轮询本身 0 占 UB（仅 SIMT 填 WQE 阶段借用 &ge;1184B UB scratch）。' : '连续路径全程 <strong>0 字节经过 UB 与 MTE2</strong>。'}`
+    `<strong>① 填 WQE（<code>${opName}</code>）：</strong>${simt ? "32 个小段分成 12、12、8 三组。SIMT 并行填写三条数据任务，临时区存的是规划信息。" : (isGather ? "标量单元在一条 WRITE 任务中写入 A、C、F、H 的四个地址和长度。" : "标量单元写一个连续区间，只用一个 SGE。")} 对端是 Rank ${c3Peer}，令牌 ${tok} 是示意值。`,
+    `<strong>② 敲 Jetty 门铃：</strong>V 核更新队尾，让引擎知道有新任务。拿到 <code>AsyncEvent</code> 后可先处理独立工作。`,
+    `<strong>③ 引擎搬运：</strong>${isGet ? `从 Rank ${c3Peer} 读到本卡。` : (isGather ? `按源段列表的顺序，依次写入 Rank ${c3Peer} 的连续接收区。` : `把连续的 A 到 D 写到 Rank ${c3Peer}。`)} 实际数据经过灵衢，不用 V 核先在片上 UB 打包。`,
+    `<strong>④ 硬件写完成记录：</strong>引擎把本次完成信息写入 CQ。任务单（WQE）说的是“要做什么”，完成记录（CQE）说的是“做得怎么样”。`,
+    `<strong>⑤ 确认结果：</strong><code>ev.Wait(session)</code> 检查本次事件对应的完成记录和状态。本例等待成功后可以复用本地缓冲区；若要让对端开始处理，还需双方约定通知。`
   ];
   return arr[step] || arr[0];
 }
 
 function getC3Boxes() {
   const tok = getC3TokenHex();
-  const isGather = c3Op === 'gather';
+  const simt = c3Op === 'gather';
+  const isGather = simt || c3Op === 'small';
   return [
     { id: 'c3_cq', x: 40, y: 68, w: 226, h: 48, r: 7, colorKey: 'amber',
       desc: `<strong>硬件完成队列 <code>CQ[peer=${c3Peer}]</code>：</strong>由 URMA 硬件在传输完毕后直接写入 CQE 并翻转 <code>owner</code> 位，免去 SDMA 的末尾哨兵 SQE 技巧。` },
     { id: 'c3_wq', x: 40, y: 124, w: 226, h: 68, r: 7, colorKey: 'blue',
-      desc: `<strong>发送队列 <code>Jetty WQ[peer=${c3Peer}]</code>：</strong>存放携带目标地址、长度与远端授权凭证 <code>MemToken(${tok})</code> 的 WQE${isGather ? '（Gather 模式支持 32 段 <code>GatherSegment</code> 多目标列表）' : ''}。` },
+      desc: `<strong>发送队列 WQ：</strong>任务头写目标地址和令牌 ${tok}。${simt ? "三条 WRITE 各带 12、12、8 个 SGE。" : isGather ? "一条 WRITE 带 4 个 SGE。" : "这里只需要 1 个 SGE。"}` },
     { id: 'c3_locdata', x: 40, y: 200, w: 226, h: 54, r: 7, colorKey: 'green',
       desc: isGather
-        ? '<strong>本卡非连续多段数据区（例：MoE 32 段 → 4 目标）：</strong>URMA 按 <code>GatherSegment</code> 数组自动聚合多段本地 GM 并直写远端目标，免去在 UB/GM 手工打包。'
+        ? '<strong>本地源段：</strong>按列表顺序取各个地址上的数据，远端紧挨着存放，无须事先打包。'
         : (c3Op === 'get' ? '<strong>本卡目的数据区（已注册 Token）：</strong>URMA 硬件直接从远端卡拉取并写入本卡 HBM，完全绕开 AIV UB。' : '<strong>本卡源数据区（已注册 Token）：</strong>URMA 硬件直接读取本卡 HBM 并经灵衢 UB 总线推往远端，零字节占 UB。') },
-    { id: 'c3_ub', x: 380, y: 68, w: 240, h: 82, r: 7, colorKey: isGather ? 'amber' : 'green',
-      desc: isGather
+    { id: 'c3_ub', x: 380, y: 68, w: 240, h: 82, r: 7, colorKey: simt ? 'amber' : 'green',
+      desc: simt
         ? '<strong>Unified Buffer（SIMT Gather 需 &ge;1184B scratch）：</strong>大块数据不经 UB，但启用 SIMT 并行填 WQE 须给 <code>BuildAsyncSession</code> 传入 32B 对齐的 <code>UrmaGatherSimtScratch</code>（推荐 <code>1x1280xi8</code>），且内部占用 <code>PIPE_V→PIPE_S EVENT_ID0</code>；未传 scratch 则自动退回 0B UB 标量填单。'
-        : '<strong>Unified Buffer（连续路径 0B 占用 ✓）：</strong>连续 PUT/GET 与标量 Gather 不仅大块数据绕开 UB，完成查询也直接 <code>dcci</code> 查 HBM <code>CQ</code>，256KB UB 100% 留给计算！' },
+        : '<strong>片上 UB：</strong>连续传输和标量 Gather 不用它中转数据，也不需要为 SIMT 填单预留临时区。' },
     { id: 'c3_alu', x: 632, y: 68, w: 256, h: 82, r: 7, colorKey: 'green',
-      desc: '<strong>VReg + SIMD ALU（零阻塞并发）：</strong>AIV 写完 WQE 敲响 Jetty 门铃即可全速执行向量算子，实现计算与灵衢跨卡通信的深度重叠。' },
+      desc: '<strong>向量计算：</strong>大量填单可能占用 V 核的 SIMT 资源。提交以后可以做和这次搬运无关的工作。' },
     { id: 'c3_dcache', x: 380, y: 160, w: 116, h: 94, r: 7, colorKey: 'violet',
-      desc: '<strong>Scalar DCache：</strong>发射阶段 <code>dcci</code> 将 WQE 刷出至 HBM；等待阶段 <code>dcci</code> 使 CQ 缓存行失效从而读到硬件刚写入的最新 CQE。' },
+      desc: '<strong>标量缓存：</strong>发布任务前要保证引擎可见最新的任务单。检查完成时同样要读到硬件刚写回的状态。' },
     { id: 'c3_su', x: 508, y: 160, w: 244, h: 94, r: 7, colorKey: 'blue',
       desc: `<strong>Scalar + <code>AsyncSession&lt;URMA&gt;</code>：</strong>按 <code>peer=${c3Peer}</code> 路由至独立 <code>Jetty</code> 通道并查表填入 <code>MemToken(${tok})</code>，不再受共享 VA 窗口大小限制。` },
     { id: 'c3_simt', x: 764, y: 160, w: 124, h: 94, r: 7, colorKey: 'violet',
-      desc: isGather
-        ? '<strong>Ascend A5 <code>SIMT Unit</code>（已激活 ⚡）：</strong>触发阈值为 <code>destinationCount &gt; 2 || sourceSegmentCount &gt; 24</code>（本例 32 段 / 4 目标），并行填 WQE 并使用 <code>&ge;1184B</code> UB scratch 与 <code>V→S EVENT_ID0</code>。'
-        : '<strong>Ascend A5 <code>SIMT Unit</code>：</strong>切换到「Gather PUT（32段/4目标 SIMT）」可观察满足 <code>dst&gt;2 || seg&gt;24</code> 阈值后的并行写 WQE 流程。' },
+      desc: simt
+        ? '<strong>SIMT 并行填单：</strong>本例给了足够的临时区，32 段超过 24 段门槛，使用 V→S 事件 0。SIMT 不负责把这 32 段搬到远端。'
+        : '<strong>SIMT 待命：</strong>小例子由 Scalar 填单。切到 32 段可观察并行填单。' },
     { id: 'c3_urma', x: 28, y: 296, w: 304, h: 96, r: 10, colorKey: 'blue',
       desc: '<strong>URMA 硬件引擎（Ascend A5 专属）：</strong>挂接于 UB 灵衢互联，原生双向异步支持 PUT / GET / Gather PUT / Scatter GET / Put+Notify，自带硬件 CQ/CQE。' },
     { id: 'c3_peer', x: 404, y: 296, w: 248, h: 96, r: 10, colorKey: 'green',
@@ -1657,29 +1688,30 @@ function getC3Boxes() {
 
 function getC3CodeDef() {
   const tok = getC3TokenHex();
-  const isGather = c3Op === 'gather';
+  const simt = c3Op === 'gather';
+  const isGather = simt || c3Op === 'small';
   const isGet = c3Op === 'get';
   if (c3Lang === 'pto') {
     if (isGather) {
       return {
-        title: `PTO IR · URMA Gather (SIMT)`,
+        title: `PTO IR · Gather ${simt ? 32 : 4} 段 / 1 目标`,
         lang: 'pto',
         lines: [
-          ['// A5 URMA 多段 Gather（例：32 段 → 4 目标触发 SIMT）', -1],
-          ['%ub = pto.alloc_tile : !pto.tile_buf<vec, 1x1280xi8> // >=1184B', -1],
+          [`// 目标描述符指定 peer=${c3Peer}，只写一个连续区间`, -1],
+          ...(simt ? [['%ub = pto.alloc_tile : !pto.tile_buf<vec, 1x1280xi8> // >=1184B', -1]] : []),
           ['%sess, %ok = pto.comm.build_urma_session', -1],
           ['    workspace(%ws : !pto.ptr<i8, gm>)', -1],
-          ['    scratch(%ub : !pto.tile_buf<vec, 1x1280xi8>)', -1],
+          ...(simt ? [['    scratch(%ub : !pto.tile_buf<vec, 1x1280xi8>)', -1]] : []),
           ['    -> !pto.async_session<urma>, i1', -1],
-          ['// ① SIMT 并行写 WQE (dst>2 || seg>24)；② 敲 Jetty DB', 0],
+          [simt ? '// ① SIMT 写 3 条数据 WQE' : '// ① Scalar 写一条带 4 个 SGE 的 WQE', 0],
           ['%ev, %pok = pto.comm.tput_async_gather', 0],
-          ['    destinations(%dsts, %c4_u32 : !pto.ptr<i8, gm>, ui32)', 0],
-          ['    segments(%segs, %c32_u32 : !pto.ptr<i8, gm>, ui32)', 1],
+          ['    destinations(%dsts, %c1_u32 : !pto.ptr<i8, gm>, ui32)', 0],
+          [`    segments(%segs, %c${simt ? 32 : 4}_u32 : !pto.ptr<i8, gm>, ui32)`, 1],
           ['    session(%sess : !pto.async_session<urma>)', 1],
           ['    -> !pto.async_event<urma>, i1', 1],
           ['// ③ 灵衢直传与向量计算重叠；④ 硬件写 CQE', 2],
           ['pto.tmul ins(%t0, %t1) outs(%t2)', 2],
-          ['// ⑤ dcci 轮询 CQ（对偶读操作：pto.comm.tget_async_scatter）', 4],
+          ['// ⑤ 查询完成队列（对偶读操作：pto.comm.tget_async_scatter）', 4],
           ['%done = pto.comm.wait_async_event(%ev, %sess :', 4],
           ['    !pto.async_event<urma>, !pto.async_session<urma>) -> i1', 4]
         ]
@@ -1689,7 +1721,7 @@ function getC3CodeDef() {
       title: `PTO IR 说明 · URMA 连续 ${isGet ? 'GET' : 'PUT'}`,
       lang: 'pto',
       lines: [
-        ['// 注：当前 PTOAS IR 仅对 URMA 提供 Gather/Scatter 接口：', -1],
+        ['// 注：本页对应的 PTOAS IR 仅对 URMA 提供 Gather/Scatter 接口：', -1],
         ['//   build_urma_session / tput_async_gather / tget_async_scatter', -1],
         ['// （pto.comm.tput_async / tget_async 仅接受 SDMA session 且无 peer）', -1],
         [`// 连续 URMA ${isGet ? 'GET' : 'PUT'} 请切左侧 C++ 标签调用 pto-isa 接口；`, 0],
@@ -1708,21 +1740,21 @@ function getC3CodeDef() {
   }
   if (isGather) {
     return {
-      title: `URMA Gather (32段/4目标 SIMT)`,
+      title: `URMA Gather · ${simt ? 32 : 4} 段 → Rank ${c3Peer}`,
       lang: 'cpp',
       lines: [
-        ['// A5 URMA 多段 Gather：重载 TPUT_ASYNC<DmaEngine::URMA>', -1],
-        ['// 触发 SIMT 阈值: dstCount > 2 || segCount > 24，需 >=1184B UB', -1],
-        ['Tile<TileType::Vec, int8_t, 1, 1280> ubSimt; // 32B 对齐 >=1184B', -1],
+        ['// 单目标 C++ 重载：segs 是本地 GatherSegment 数组', -1],
+        [simt ? '// 32 个小段：12 + 12 + 8' : '// segs 按 A、C、F、H 排列，dst 是连续远端地址', -1],
+        ...(simt ? [['Tile<TileType::Vec, uint8_t, 1, 1280> scratch;', -1], ['// 按内存规划给 scratch 分配片上地址', -1]] : []),
         ['AsyncSession sess;', -1],
-        ['BuildAsyncSession<DmaEngine::URMA>(ws, ubSimt, sess); // 3参启用SIMT', -1],
-        ['// ① SIMT 并行写 32 段 WQE（内部占 PIPE_V→PIPE_S EVENT_ID0）', 0],
+        [`if (!BuildAsyncSession<DmaEngine::URMA>(ws, ${simt ? 'scratch, ' : ''}sess)) return;`, -1],
+        [simt ? '// ① SIMT 填单，用 V→S 事件 0' : '// ① Scalar 写入 4 个 SGE', 0],
         ['AsyncEvent ev = TPUT_ASYNC<DmaEngine::URMA>(', 0],
-        ['    dsts, /*dstCount=*/4, segs, /*segCount=*/32, sess); // ② 敲 DB', 1],
-        ['// ③ URMA 经 UB 灵衢聚合直写，AIV 零阻塞计算', 2],
+        [`    dst, segs, ${simt ? 32 : 4}u, sess, /*peer=*/${c3Peer}u);`, 1],
+        ['// ③ 此时可计算其他不依赖这批数据的 tile', 2],
         ['TMUL(tileOut, tileA, tileB);', 2],
-        [`// ④ 硬件原生写 CQ[peer] 翻转 owner；⑤ dcci 轮询 CQ`, 3],
-        ['ev.Wait(sess); // ✓ status==0 安全复用缓冲', 4]
+        ['// ④ 硬件写回完成记录', 3],
+        ['if (!ev.Wait(sess)) return; // ⑤ 检查是否成功', 4]
       ]
     };
   }
@@ -1737,10 +1769,10 @@ function getC3CodeDef() {
       [`// ① 按 peer=${c3Peer} 写 WQ[${c3Peer}] WQE + MemToken(${tok})`, 0],
       [`AsyncEvent ev = ${fn}<DmaEngine::URMA>(`, 0],
       [`    ${isGet ? 'localGm, remoteGm' : 'remoteGm, localGm'}, sess, /*peer=*/${c3Peer}); // ② 敲 DB`, 1],
-      ['// ③ URMA 经 UB 灵衢直传，AIV 并行计算重叠', 2],
-      ['TMUL(tileOut, tileA, tileB); // UB 完全空闲！', 2],
+      ['// ③ URMA 经 灵衢直传，AIV 并行计算重叠', 2],
+      ['TMUL(tileOut, tileA, tileB); // 独立的另一批数据', 2],
       [`// ④ URMA 硬件原生写 CQ[${c3Peer}] CQE (owner=1)`, 3],
-      ['// ⑤ dcci 直接轮询 CQ，0B 占 UB、不碰 MTE2', 4],
+      ['// ⑤ 检查 CQ 中本次传输的完成记录', 4],
       ['ev.Wait(sess); // ✓ CQE ok! 传输完成', 4]
     ]
   };
@@ -1753,7 +1785,7 @@ function syncC3Ui() {
   });
   const badge = document.getElementById('c3StateBadge');
   if (badge) {
-    const opTag = c3Op === 'gather' ? 'Gather 32段/4目标 (SIMT)' : (c3Op === 'get' ? 'TGET_ASYNC' : 'TPUT_ASYNC');
+    const opTag = { put: '连续 PUT', get: '连续 GET', small: 'Gather · 4 段 · Scalar', gather: 'Gather · 32 段 · SIMT' }[c3Op];
     const ubTag = c3Op === 'gather' ? 'SIMT ≥1184B UB' : '0B 占 UB';
     badge.textContent = `${opTag} · Jetty[peer=${c3Peer}] · Token=${getC3TokenHex()} · ${ubTag}`;
   }
@@ -1774,11 +1806,43 @@ function updateC3Info(step) {
   el.innerHTML = getC3StepInfo(step);
 }
 
+function drawSegmentWalk(step, p) {
+  const get = c3Op === 'get';
+  const large = c3Op === 'gather';
+  const small = c3Op === 'small';
+  const blocks = large ? ['0–11', '12–23', '24–31'] : [...'ABCDEFGH'];
+  const selected = large ? blocks : [...(small ? 'ACFH' : 'ABCD')];
+  const index = step < 2 ? 0 : step === 2 ? Math.floor(p * selected.length) : selected.length;
+  const packet = selected[index] || '';
+  const walk = walkFrame('c3Walk', c3Op + c3Peer, step, step === 2 ? (p * selected.length) % 1 : null, packet);
+  if (!walk) return;
+  const peer = `Rank ${c3Peer}`;
+  document.getElementById('segSource').textContent = `${get ? peer : '本卡'} · ${large ? '按源段编号分组' : '源数据'}`;
+  document.getElementById('segTarget').textContent = `${get ? '本卡' : peer} · 连续接收区`;
+  document.getElementById('segWqe').textContent = large ? '3 WQE · 12+12+8' : `1 WQE · ${small ? 4 : 1} SGE`;
+  const tile = (text, state) => {
+    const cell = document.createElement('span');
+    cell.textContent = text;
+    cell.className = state;
+    return cell;
+  };
+  document.getElementById('segInput').replaceChildren(...blocks.map(b =>
+    tile(b, step === 2 && b === packet ? 'reading' : selected.includes(b) ? 'chosen' : '')));
+  document.getElementById('segOutput').replaceChildren(...selected.map((b, i) => tile(i < index ? b : '·', i < index ? 'chosen' : '')));
+  const task = large ? '32 个小段分成三条数据任务。SIMT 只填任务单。' : small
+    ? '四段不相邻，一条 WRITE 用四个 SGE 分别指向 A、C、F、H。'
+    : `A 到 D 挨在一起，一条 ${get ? 'READ' : 'WRITE'} 只要一个起点和总长度。`;
+  walk.querySelector('.walk-caption').textContent = [task, '任务已经提交，接收区还不能用。',
+    'URMA 按指定顺序搬运。图中逐块显示的是数据排布，不是硬件发包顺序。',
+    '接收区已经写好。引擎写回完成记录。', '发起方检查完成记录。对端程序什么时候读，还需要双方约定。'][step];
+}
+
 function drawC3(ctx, t) {
   const th = T();
   drawGridBg(ctx, C3_W, C3_H);
 
-  const isGather = c3Op === 'gather';
+  const simt = c3Op === 'gather';
+  const isGather = simt || c3Op === 'small';
   const isGet = c3Op === 'get';
   const tok = getC3TokenHex();
   const stepDur = 2.6;
@@ -1786,15 +1850,16 @@ function drawC3(ctx, t) {
   const step = c3LockStep !== null ? c3LockStep : Math.floor(ct / stepDur);
   const p = c3LockStep !== null ? ((t * 0.45) % 1) : (ct - step * stepDur) / stepDur;
 
+  drawSegmentWalk(step, p);
   if (c3LockStep === null && step !== c3LastRenderedStep) {
     c3LastRenderedStep = step;
     if (!c3Sel) updateC3Info(step);
   }
   if (c3CodePanel) c3CodePanel.syncStep(step);
 
-  const opLabel = isGather ? 'TPUT_ASYNC<URMA> Gather (32段/4目标 SIMT)' : (isGet ? 'TGET_ASYNC (远端→本卡)' : 'TPUT_ASYNC (本卡→远端)');
+  const opLabel = isGather ? `Gather PUT · ${simt ? '32 段 / SIMT' : '4 段 / Scalar'}` : (isGet ? 'TGET_ASYNC (远端→本卡)' : 'TPUT_ASYNC (本卡→远端)');
   txt(ctx, `SIM C3 · Ascend A5 URMA 灵衢直驱 — ${opLabel}`, 22, 22, th.tealText, 11.8, 'left', '800', true);
-  txt(ctx, `步骤 ${step + 1} / 5 · peer=${c3Peer} · Token=${tok} · ${isGather ? 'SIMT ≥1184B UB' : '0 字节占 UB'}`, C3_W - 22, 22, th.greenText, 10.2, 'right', '700', true);
+  txt(ctx, `步骤 ${step + 1} / 5 · peer=${c3Peer} · Token=${tok} · ${simt ? 'SIMT ≥1184B UB' : '0 字节占 UB'}`, C3_W - 22, 22, th.greenText, 10.2, 'right', '700', true);
 
   // ---------- TOP LEFT: LOCAL HBM ----------
   rrect(ctx, 28, 40, 250, 226, 10, th.panel, th.blue, 1.3);
@@ -1813,19 +1878,20 @@ function drawC3(ctx, t) {
   rrect(ctx, 40, 124, 226, 68, 7, th.panel2, step === 0 ? th.blue : th.panelBorder, step === 0 ? 2 : 1.1);
   txt(ctx, `Jetty WQ[peer=${c3Peer}] 发送队列`, 50, 141, th.ink, 10.6, 'left', '700');
   rrect(ctx, 48, 154, 210, 28, 5, hasWqe ? th.blueFill : th.slotFill, hasWqe ? th.blue : th.slotBorder, 1.3);
-  const wqeTxt = hasWqe ? (isGather ? `32×GatherWQE + ${tok}` : `${isGet ? 'GET' : 'PUT'} WQE + ${tok}`) : `空（待写 WQE + ${tok}）`;
+  const wqeTxt = hasWqe ? (simt ? '3 WRITE · SGE 12+12+8' : `${isGet ? 'READ' : 'WRITE'} · ${isGather ? 4 : 1} SGE + ${tok}`) : `空（待写 WQE + ${tok}）`;
   txt(ctx, wqeTxt, 153, 168, hasWqe ? th.blueText : th.muted, 10, 'center', '700', true);
 
   // Local Data Buffer
   const locFill = isGet ? (step < 2 ? 0 : (step === 2 ? Math.min(1, p * 1.12) : 1)) : 1;
   rrect(ctx, 40, 200, 226, 54, 7, th.panel2, step === 2 ? th.green : th.panelBorder, step === 2 ? 2 : 1.1);
-  txt(ctx, isGather ? '本卡非连续多段 (32×GatherSeg)' : (isGet ? '本卡目的数据区（已注册）' : '本卡源数据区（已注册）'), 50, 218, th.ink, 10.2, 'left', '700');
+  txt(ctx, isGather ? (simt ? '本卡 32 段，按任务分组' : '本卡 4 段，合为一条任务') : (isGet ? '本卡目的数据区（已注册）' : '本卡源数据区（已注册）'), 50, 218, th.ink, 10.2, 'left', '700');
   if (isGather) {
-    const segTags = ['Seg0..10', 'Seg11..21', 'Seg22..31'];
-    for (let s = 0; s < 3; s++) {
-      const sx = 46 + s * 71;
-      rrect(ctx, sx, 230, 64, 16, 4, step === 2 ? th.greenFill : th.blueFill, step === 2 ? th.green : th.blue, 1.2);
-      txt(ctx, segTags[s], sx + 32, 238.5, step === 2 ? th.greenText : th.blueText, 8.2, 'center', '800', true);
+    const segTags = simt ? ['0..11', '12..23', '24..31'] : ['A', 'C', 'F', 'H'];
+    const pitch = simt ? 71 : 53;
+    for (let s = 0; s < segTags.length; s++) {
+      const sx = 46 + s * pitch;
+      rrect(ctx, sx, 230, pitch - 7, 16, 4, step === 2 ? th.greenFill : th.blueFill, step === 2 ? th.green : th.blue, 1.2);
+      txt(ctx, segTags[s], sx + (pitch - 7) / 2, 238.5, step === 2 ? th.greenText : th.blueText, 8.2, 'center', '800', true);
     }
   } else {
     rrect(ctx, 50, 231, 204, 14, 4, th.slotFill, th.slotBorder, 1);
@@ -1837,43 +1903,43 @@ function drawC3(ctx, t) {
   txt(ctx, 'AIV · Vector Core（Ascend A5 · URMA 异步直驱）', 382, 56, th.greenText, 11.4, 'left', '800');
 
   // UB (0B for contiguous, >=1184B scratch for SIMT Gather)
-  rrect(ctx, 380, 68, 240, 82, 7, th.panel2, (isGather && step === 0) ? th.amber : th.panelBorder, (isGather && step === 0) ? 2 : 1.1);
+  rrect(ctx, 380, 68, 240, 82, 7, th.panel2, (simt && step === 0) ? th.amber : th.panelBorder, (simt && step === 0) ? 2 : 1.1);
   txt(ctx, 'Unified Buffer (UB · 256KB)', 392, 86, th.ink, 10.8, 'left', '700');
-  dashedRect(ctx, 392, 99, 216, 40, 6, (isGather && step === 0) ? th.amberFill : ((step === 2 || step === 4) ? th.greenFill : th.slotFill), (isGather && step === 0) ? th.amber : ((step === 2 || step === 4) ? th.green : th.slotBorder), 1.3);
-  const ubMsg = isGather
+  dashedRect(ctx, 392, 99, 216, 40, 6, (simt && step === 0) ? th.amberFill : ((step === 2 || step === 4) ? th.greenFill : th.slotFill), (simt && step === 0) ? th.amber : ((step === 2 || step === 4) ? th.green : th.slotBorder), 1.3);
+  const ubMsg = simt
     ? (step === 0 ? 'SIMT scratch ≥1184B (1280B)' : (step === 4 ? '轮询 CQ 0B 占 UB ✓' : '大块数据零字节经过 UB'))
-    : (step === 4 ? '全程 0 字节经过 UB ✓' : (step === 2 ? 'UB 完全空闲可用！' : '大数据与轮询均不占 UB'));
-  txt(ctx, ubMsg, 500, 119, (isGather && step === 0) ? th.amberText : ((step === 2 || step === 4) ? th.greenText : th.muted), 10.1, 'center', '700');
+    : (step === 4 ? '全程 0 字节经过 UB ✓' : (step === 2 ? '数据无需 UB 中转' : '大数据与轮询均不占 UB'));
+  txt(ctx, ubMsg, 500, 119, (simt && step === 0) ? th.amberText : ((step === 2 || step === 4) ? th.greenText : th.muted), 10.1, 'center', '700');
 
   // VReg + SIMD ALU
   const aluOn = step === 2;
   rrect(ctx, 632, 68, 256, 82, 7, th.panel2, aluOn ? th.green : th.panelBorder, aluOn ? 2 : 1.1);
   txt(ctx, 'VReg + SIMD ALU', 644, 86, th.ink, 11, 'left', '700');
   rrect(ctx, 644, 99, 232, 40, 6, aluOn ? th.greenFill : th.slotFill, aluOn ? th.green : th.slotBorder, 1.3);
-  const uAlu = step === 0 ? (isGather ? 'SIMT 并行填 32×WQE' : 'Scalar 填 WQE 中') : (step === 1 ? (p > 0.65 ? '立即切回算力！' : '准备启动计算') : (step === 2 ? '⚡ AIV 并行计算中（无阻塞）' : (step === 3 ? '计算收尾，准备 Wait' : '✓ 传输完成，可安全复用')));
+  const uAlu = step === 0 ? (simt ? 'SIMT 并行填 3 条 WQE' : 'Scalar 填 WQE 中') : (step === 1 ? (p > 0.65 ? '可开始独立计算' : '准备启动计算') : (step === 2 ? 'AIV 可计算另一批数据' : (step === 3 ? '计算收尾，准备 Wait' : '✓ 传输完成，可安全复用')));
   txt(ctx, uAlu, 760, 119, (step === 2 || step === 4 || (step === 1 && p > 0.65)) ? th.greenText : th.muted, 10.4, 'center', '800');
 
   // DCache
   rrect(ctx, 380, 160, 116, 94, 7, th.panel2, (step === 1 || step === 4) ? (step === 1 ? th.amber : th.violet) : th.panelBorder, (step === 1 || step === 4) ? 2 : 1.1);
   txt(ctx, 'DCache', 438, 179, th.ink, 11, 'center', '700');
   txt(ctx, 'dcci 刷 WQE', 438, 200, step === 0 ? th.blueText : th.muted, 9.8, 'center', step === 0 ? '800' : '600', true);
-  txt(ctx, 'dcci 读 CQE', 438, 219, step === 4 ? th.violetText : th.muted, 9.8, 'center', step === 4 ? '800' : '600', true);
+  txt(ctx, '查询 CQE', 438, 219, step === 4 ? th.violetText : th.muted, 9.8, 'center', '600');
 
   // Scalar + AsyncSession<URMA>
   rrect(ctx, 508, 160, 244, 94, 7, th.panel2, (step === 0 || step === 1 || step === 4) ? (step === 1 ? th.amber : th.blue) : th.panelBorder, (step === 0 || step === 1 || step === 4) ? 2 : 1.1);
   txt(ctx, 'Scalar + AsyncSession<URMA>', 520, 180, th.ink, 10.6, 'left', '700');
   txt(ctx, `索引 Jetty[peer=${c3Peer}] · Token ${tok}`, 520, 199, th.muted, 9.6, 'left', '600', true);
   rrect(ctx, 520, 212, 220, 32, 6, th.slotFill, (step === 4 && p > 0.62) ? th.green : th.slotBorder, 1.2);
-  const uEv = step === 0 ? (isGather ? '派发 SIMT 填 32×WQE' : `写 WQ[${c3Peer}] + ${tok}`) : (step === 1 ? (p > 0.6 ? '返 AsyncEvent(cqe#1)' : 'dcci + 敲 Jetty 门铃') : (step === 2 ? 'URMA 灵衢传输在途...' : (step === 3 ? '等待 CQ owner 翻转' : (p > 0.62 ? '✓ CQE ok! 传输完成' : `ev.Wait(sess) 查 CQ[${c3Peer}]`))));
+  const uEv = step === 0 ? (simt ? '派发 SIMT 填 3 条 WQE' : `写 WQ[${c3Peer}] + ${tok}`) : (step === 1 ? (p > 0.6 ? '返 AsyncEvent(cqe#1)' : 'dcci + 敲 Jetty 门铃') : (step === 2 ? 'URMA 灵衢传输在途...' : (step === 3 ? '等待 CQ owner 翻转' : (p > 0.62 ? '✓ CQE ok! 传输完成' : `ev.Wait(sess) 查 CQ[${c3Peer}]`))));
   const uEvCol = step === 0 ? th.blueText : (step === 1 ? (p > 0.6 ? th.greenText : th.amberText) : (step === 3 ? th.amberText : (step === 4 ? (p > 0.62 ? th.greenText : th.violetText) : th.muted)));
   txt(ctx, uEv, 630, 228, uEvCol, 10.2, 'center', '700', true);
 
   // SIMT Unit
-  const simtHot = isGather && step === 0;
-  rrect(ctx, 764, 160, 124, 94, 7, simtHot ? th.violetFill : th.panel2, simtHot ? th.violet : (isGather ? th.blue : th.panelBorder), simtHot ? 2.2 : 1.1);
+  const simtHot = simt && step === 0;
+  rrect(ctx, 764, 160, 124, 94, 7, simtHot ? th.violetFill : th.panel2, simtHot ? th.violet : (simt ? th.blue : th.panelBorder), simtHot ? 2.2 : 1.1);
   txt(ctx, 'SIMT Unit', 826, 184, simtHot ? th.violetText : th.ink, 11, 'center', '800');
-  txt(ctx, simtHot ? '⚡ 并行填 32×WQE' : 'dst>2 || seg>24', 826, 207, simtHot ? th.violetText : th.muted, 9.2, 'center', simtHot ? '800' : '600', true);
-  txt(ctx, isGather ? '占 V→S EV0' : '连续时待命', 826, 227, th.muted, 9.2, 'center', '600');
+  txt(ctx, simtHot ? '并行填 3 条任务' : '单目标 > 24 段', 826, 207, simtHot ? th.violetText : th.muted, 9.2, 'center', simtHot ? '800' : '600', true);
+  txt(ctx, simt ? '占 V→S EV0' : '本例待命', 826, 227, th.muted, 9.2, 'center', '600');
 
   // ---------- SEPARATOR ----------
   ctx.save();
@@ -1925,7 +1991,7 @@ function drawC3(ctx, t) {
   const trPoll = [{ x: 266, y: 92 }, { x: 316, y: 92 }, { x: 316, y: 155 }, { x: 520, y: 155 }, { x: 520, y: 160 }];
 
   drawOrthoTrack(ctx, trWqe, step === 0, th.blue, 2.5);
-  if (isGather) drawOrthoTrack(ctx, trSimtWqe, step === 0, th.violet, 2.2, true);
+  if (simt) drawOrthoTrack(ctx, trSimtWqe, step === 0, th.violet, 2.2, true);
   drawOrthoTrack(ctx, trBell, step === 1, th.amber, 2.5);
   drawOrthoTrack(ctx, trDin, step === 2, th.green, 4.5);
   drawOrthoTrack(ctx, trDout, step === 2, th.green, 4.5);
@@ -1936,8 +2002,8 @@ function drawC3(ctx, t) {
 
   if (step === 0) {
     drawPolyPacket(ctx, trWqe, Math.min(1, p * 1.15), th.blue);
-    if (isGather) drawPolyPacket(ctx, trSimtWqe, (p * 2.5) % 1, th.violet);
-    drawGapBadge(ctx, 322, 134, isGather ? 'SIMT×32 WQE' : `WQE+${tok}`, isGather ? th.violetText : th.blueText, isGather ? th.violetFill : th.blueFill);
+    if (simt) drawPolyPacket(ctx, trSimtWqe, (p * 2.5) % 1, th.violet);
+    drawGapBadge(ctx, 322, 134, simt ? '3 WQE' : '1 WQE', simt ? th.violetText : th.blueText, simt ? th.violetFill : th.blueFill);
   } else if (step === 1) {
     drawPolyPacket(ctx, trBell, Math.min(1, p * 1.12), th.amber);
     drawGapBadge(ctx, 476, 272, `Jetty[${c3Peer}] DB`, th.amberText, th.amberFill);
@@ -1952,7 +2018,7 @@ function drawC3(ctx, t) {
     drawPolyPacket(ctx, trCqe, Math.min(1, p * 1.15), th.amber);
   } else if (step === 4) {
     drawPolyPacket(ctx, trPoll, Math.min(1, p * 1.15), th.violet);
-    drawGapBadge(ctx, 322, 120, 'dcci 读CQ', th.violetText, th.violetFill);
+    drawGapBadge(ctx, 322, 120, '查 CQ', th.violetText, th.violetFill);
   }
 
   drawCanvasStepBar(ctx, 402, C3_W, C3_STEPS_META, step, p, th.teal, th.tealFill, th.tealText, { padX: 28, h: 38, hoverId: c3Hover, lockedStep: c3LockStep });
@@ -1992,7 +2058,7 @@ function getC4StepsMeta() {
   return [
     { title: '① 写参数行', sub: c4UseXn ? '映射 XN' : '64B+dcci' },
     { title: '② 敲 CKE 门铃', sub: 'AIC 并发' },
-    { title: '③ 规约入 ' + (c4Mode === 'ms' ? 'MS' : 'GM'), sub: 'TREDUCE' },
+    { title: '③ 归约入 ' + (c4Mode === 'ms' ? 'MS' : 'GM'), sub: 'TREDUCE' },
     { title: '④ 广播+计数', sub: 'TBROADCAST' },
     { title: '⑤ 无参 Wait', sub: '*rec>=seq' }
   ];
@@ -2001,26 +2067,26 @@ function getC4StepsMeta() {
 function getC4StepInfo(step) {
   const xnNote = c4UseXn
     ? '<strong>已开启 <code>useMappedXN</code>（仅 Compact Program 支持，非 Compact 返回 <code>nullopt</code>）：</strong>Scalar 写映射 XN 寄存器跳过写 GM 参数行，但仍逐字执行 <code>DcciCke + dsb(DSB_DDR)</code>。'
-    : '通过 8B <code>CcuExecContext</code> 找到本轮 64B GM 参数槽，Scalar 写入参数并执行 <code>dcci</code> 刷盘。';
+    : '通过 8B <code>CcuExecContext</code> 找到本轮 64B GM 参数槽，Scalar 写入参数并执行 <code>dcci</code> 刷新缓存。';
 
   if (c4Mode === 'p2p_fifo') {
     const arr = [
       `<strong>① 写入 P2P FIFO 请求（<code>bit0 = 1</code>）：</strong>唯一绑定的单核 AIV 提交者 ${xnNote}`,
-      '<strong>② 敲 <code>CKE</code> 门铃立即返回：</strong>AIV 敲响门铃后立刻获得 16B <code>CcuEvent{recordVA, seq(bit63=1)}</code>，32 个 AIC 与其他 AIV 零阻塞继续执行矩阵/向量算子。',
+      '<strong>② 敲 <code>CKE</code> 门铃立即返回：</strong>AIV 敲响门铃后立刻获得 16B <code>CcuEvent{recordVA, seq(bit63=1)}</code>，其他核可以处理没有数据依赖的计算。',
       '<strong>③ CCU 常驻 FIFO 按序消费：</strong>片上 CCU 按序取出 <code>TPUT_ASYNC_NOTIFY</code>（支持多 <code>peer</code> 共用同一 FIFO），凭注册 <code>MemToken</code> 经 UB 灵衢直写远端 HBM 并置位远端信号。',
-      '<strong>④ 单槽完成字落盘：</strong>本条请求完成后，CCU 向 <code>recordVA</code> 写入非零完成标志（区别于集合模式的累加计数器）。',
+      '<strong>④ 写入完成标志：</strong>本条请求完成后，CCU 向 <code>recordVA</code> 写入非零完成标志（区别于集合模式的累加计数器）。',
       '<strong>⑤ 无参 <code>ev.Wait()</code> + 必调 <code>FinishCcu(ctx)</code>：</strong><code>ev.Wait()</code> 按 <code>seq.bit63=1</code> 检查 <code>*recordVA != 0</code>；全部提交完成后<strong>必须调用 <code>FinishCcu(ctx)</code></strong> 写入 <code>Stop</code> 指令令常驻流优雅退出！'
     ];
     return arr[step] || arr[0];
   }
   if (c4Mode === 'gm_fallback' && (step === 2 || step === 3)) {
-    return '<strong>GM 中间缓冲回退模式（无片上 MS 交接）：</strong>当片上 MS 空间不足或显式回退 GM 时，第一阶段 <code>TREDUCE</code> 的规约和须先<strong>写回本卡 HBM 临时缓冲</strong>，第二阶段 <code>TBROADCAST</code> 再从 HBM 读出，相比片上 MS Handoff <strong>多消耗一次完整的 HBM 写+读带宽往返</strong>。';
+    return '<strong>GM 中间缓冲回退模式（无片上 MS 交接）：</strong>当片上 MS 空间不足或显式回退 GM 时，第一阶段 <code>TREDUCE</code> 的归约和须先<strong>写回本卡 HBM 临时缓冲</strong>，第二阶段 <code>TBROADCAST</code> 再从 HBM 读出，相比片上 MS Handoff <strong>多消耗一次完整的 HBM 写+读带宽往返</strong>。';
   }
   const arr = [
     `<strong>① 写参数行（<code>bit0 = 0</code> · 集合 Program）：</strong>唯一绑定的单核 AIV 提交者（<code>get_block_idx() == submitterBlockId</code>）${xnNote}`,
-    '<strong>② 敲 <code>CKE</code> 门铃立即返回：</strong>AIV 执行 <code>dsb</code> 后敲响 <code>CKE</code> 门铃，立即返回 16B <code>CcuEvent{recordVA, seq=1}</code>；32 个 <code>AIC Cube Core</code> 马上并发计算第 k+1 组 GEMM，零阻塞重叠。',
-    '<strong>③ 跨卡 <code>TREDUCE</code> → 片上 MS 暂存：</strong>CCU 协处理器并行拉取本卡与远端各卡 GEMM 分片，使用自身算术单元完成跨卡求和规约；在 <strong>MS Handoff 模式</strong>下中间结果直接留在 CCU <strong>片上 MS 缓存</strong>（免写 HBM）。',
-    '<strong>④ <code>TBROADCAST</code> 广播 + 计数推进：</strong>CCU 直接从片上 MS 缓存读取规约和并广播写回本卡及远端各卡 <code>output</code>，随后向本卡 HBM 的 <code>completedVA</code> 递增完成计数 <code>seq + 1</code>。',
+    '<strong>② 敲 <code>CKE</code> 门铃立即返回：</strong>AIV 执行 <code>dsb</code> 后敲响 <code>CKE</code> 门铃，立即返回 16B <code>CcuEvent{recordVA, seq=1}</code>；如果下一组 GEMM 不依赖这次的结果，就有机会并行计算。',
+    '<strong>③ 跨卡 <code>TREDUCE</code> → 片上 MS 暂存：</strong>CCU 协处理器并行拉取本卡与远端各卡 GEMM 分片，使用自身算术单元完成跨卡求和归约；在 <strong>MS Handoff 模式</strong>下中间结果直接留在 CCU <strong>片上 MS 缓存</strong>（免写 HBM）。',
+    '<strong>④ <code>TBROADCAST</code> 广播 + 计数推进：</strong>CCU 直接从片上 MS 缓存读取归约和并广播写回本卡及远端各卡 <code>output</code>，随后向本卡 HBM 的 <code>completedVA</code> 写回更新后的完成计数。',
     '<strong>⑤ 无参 <code>ccuEv.Wait()</code> 确认完成：</strong>AIV 无需传入 <code>AsyncSession</code>，直接通过 <code>dcci</code> 轮询 <code>*recordVA &gt;= seq</code> + <code>pipe_barrier(PIPE_ALL)</code> 确认结束。'
   ];
   return arr[step] || arr[0];
@@ -2037,29 +2103,29 @@ function getC4Boxes() {
     { id: 'c4_param', x: 40, y: 122, w: 226, h: 62, r: 7, colorKey: 'blue',
       desc: c4UseXn
         ? '<strong>GM 参数行（已由映射 XN 旁路）：</strong>仅 Compact Program 模式支持 <code>useMappedXN=true</code>，跳过写 GM 参数行，但仍逐字执行 <code>DcciCke + dsb(DSB_DDR)</code> 推送参数。'
-        : '<strong>任务参数行（64B GM 环槽）：</strong>存放 <code>inOff / outOff / bytes</code> 等 8 个 64 位参数字，Scalar 写完后需 <code>dcci</code> 刷盘再敲 <code>CKE</code>。' },
+        : '<strong>任务参数行（64B GM 环槽）：</strong>存放 <code>inOff / outOff / bytes</code> 等 8 个 64 位参数字，Scalar 写完后需 <code>dcci</code> 刷新缓存再敲 <code>CKE</code>。' },
     { id: 'c4_locdata', x: 40, y: 192, w: 226, h: 64, r: 7, colorKey: isMs ? 'green' : (isP2p ? 'blue' : 'rose'),
       desc: c4Mode === 'gm_fallback'
         ? '<strong>本卡 GM（被迫暂存中间 Sum）：</strong>因绕过片上 MS，<code>TREDUCE</code> 结果先写回 HBM，<code>TBROADCAST</code> 再重读，平白多出一次 HBM 读写往返。'
         : '<strong>本卡 GEMM partial / output 数据区：</strong>由 CCU 硬件直接经 HBM 控制器读写，全程不占 AIV UB。' },
     { id: 'c4_aic', x: 380, y: 68, w: 508, h: 68, r: 7, colorKey: 'green',
-      desc: '<strong>AIC Cube Core ×32（满载并发计算）：</strong>通信卸载给片上 CCU 后，32 颗矩阵核不受任何跨卡规约/广播拖累，立即计算下一组 GEMM 实现极致重叠。' },
+      desc: '<strong>AIC 矩阵核：</strong>可以同时计算独立的下一组 GEMM。两个任务仍可能竞争显存带宽。' },
     { id: 'c4_aiv', x: 380, y: 146, w: 346, h: 108, r: 7, colorKey: 'blue',
-      desc: '<strong>单核 AIV 提交者（仅用 Scalar）：</strong>校验 <code>get_block_idx() == submitterBlockId</code>，通过 8B <code>CcuExecContext</code> 极轻量触发 CCU，0 占 UB 与 Vector 算力。' },
+      desc: '<strong>单核 AIV 提交者（仅用 Scalar）：</strong>校验 <code>get_block_idx() == submitterBlockId</code>，通过 8B <code>CcuExecContext</code> 极轻量触发 CCU，归约不占用 V 核向量单元。' },
     { id: 'c4_host', x: 738, y: 146, w: 150, h: 108, r: 7, colorKey: 'blue',
       desc: '<strong>Host 预注册（<code>RegisterCcu / LaunchCcu</code>）：</strong>在 <code>CcuDevice</code> 上预合成融合微码、绑定窗口与 <code>MemToken</code>，使 Device 侧无需管理复杂通道状态。' },
     { id: 'c4_stage1', x: 40, y: 332, w: 158, h: 52, r: 7, colorKey: 'blue',
       desc: isP2p
         ? '<strong>① FIFO 调度器（P2P 模式）：</strong>按提交顺序从 FIFO 取出 <code>TPUT / TGET / TNOTIFY / TWAIT</code> 指令并分发至 CCU 搬运通道。'
-        : '<strong>① <code>TREDUCE</code>（片上硬件规约）：</strong>CCU 直接拉取本卡与远端各卡分片并用自带集合 ALU 完成求和规约，零消耗 AIV Vector 算力。' },
+        : '<strong>① <code>TREDUCE</code>（片上硬件归约）：</strong>CCU 直接拉取本卡与远端各卡分片并用自带集合 ALU 完成求和归约，零消耗 AIV Vector 算力。' },
     { id: 'c4_ms', x: 232, y: 332, w: 156, h: 52, r: 7, colorKey: isMs ? 'amber' : (isP2p ? 'blue' : 'rose'),
       desc: isMs
-        ? '<strong>片上 MS 缓存（MS Handoff 融合核心）：</strong><code>ccu::ScratchLike()</code> 优先分配在 CCU 片上高速 SRAM（MS）中，<code>TREDUCE</code> 结果零落盘直接喂给 <code>TBROADCAST</code>！'
+        ? '<strong>片上 MS 缓存（MS Handoff 融合核心）：</strong><code>ccu::ScratchLike()</code> 优先分配在 CCU 片上高速 SRAM（MS）中，<code>TREDUCE</code> 结果直接交给 <code>TBROADCAST</code>！'
         : (isP2p ? '<strong>有序保序管线：</strong>P2P FIFO 保证同一条流上的 <code>TPUT_ASYNC_NOTIFY</code> 数据严格先于信号到达远端。' : '<strong>MS 已绕过（GM 缓冲回退）：</strong>临时中间结果被迫写回 HBM 再重读，带宽开销显著高于片上 MS 融合。') },
     { id: 'c4_stage2', x: 422, y: 332, w: 168, h: 52, r: 7, colorKey: 'green',
       desc: isP2p
         ? '<strong>② 写远端 + 信号 / Stop 退出：</strong>完成搬运后写单槽完成字，最终收到 <code>FinishCcu(ctx)</code> 的 <code>Stop</code> 指令后退出常驻流。'
-        : '<strong>② <code>TBROADCAST</code>（硬件广播）：</strong>直接从片上 MS 缓存（或回退 GM）将规约结果广播写回本卡及远端各卡 <code>output</code>，随后递增 <code>completedVA</code>。' },
+        : '<strong>② <code>TBROADCAST</code>（硬件广播）：</strong>直接从片上 MS 缓存（或回退 GM）将归约结果广播写回本卡及远端各卡 <code>output</code>，随后递增 <code>completedVA</code>。' },
     { id: 'c4_peer', x: 656, y: 294, w: 244, h: 100, r: 10, colorKey: 'blue',
       desc: '<strong>远端多卡 HBM（Rank 1..N）：</strong>通过 UB 灵衢互联与 <code>CcuP2pPeerWindows + MemToken</code> 授权直通，无需经 Host CPU 中转。' },
     ...getCanvasStepRects(getC4StepsMeta(), 408, C4_W, { padX: 28, h: 38 })
@@ -2081,7 +2147,7 @@ function getC4CodeDef() {
           [`// ① ${c4UseXn ? 'Compact 模式写映射 XN + DcciCke/dsb' : '写 FIFO 参数行 + dcci'}`, 0],
           ['%ev = /* ccu.tput_async_notify */ dst(%rmt) src(%loc)', 0],
           ['    ccu_ctx(%ctx) {notify = "set"} // ② 敲 CKE', 1],
-          ['// ③ CCU 后台按序搬运 + Notify，AIC 满载算 GEMM', 2],
+          ['// ③ CCU 后台按序搬运 + Notify，AIC 可算独立 GEMM', 2],
           ['pto.tmatmul ins(%l0a, %l0b) outs(%l0c)', 2],
           ['// ④ CCU 写单槽完成字 (*recordVA = 1)', 3],
           ['// ⑤ 无参 Wait (bit63=1) + 必调 FinishCcu Stop', 4],
@@ -2095,11 +2161,11 @@ function getC4CodeDef() {
       lang: 'pto',
       lines: [
         ['// 概念规划伪代码（当前 CCU 提供 pto-isa C++ 接口）', -1],
-        [`// A5 CCU 两阶段融合（${isMs ? '片上 MS 0 落盘' : 'GM 中间缓冲回退'}）`, -1],
+        [`// A5 CCU 两阶段融合（${isMs ? '片上 MS 不写回中间结果' : 'GM 中间缓冲回退'}）`, -1],
         [`// ① 单核 AIV ${c4UseXn ? 'Compact 模式写映射 XN + DcciCke/dsb' : '写 64B 参数行 + dcci'}`, 0],
         ['%e1 = /* ccu.treduce */ ins(%partial) outs(%tmp)', 0],
         ['    ccu_ctx(%ctx) {op = #pto<reduce_op sum>} // ② CKE', 1],
-        [`// ③ CCU 跨卡规约入 ${isMs ? '片上 MS' : 'HBM tmp'}，AIC 算下一组`, 2],
+        [`// ③ CCU 跨卡归约入 ${isMs ? '片上 MS' : 'HBM tmp'}，AIC 算下一组`, 2],
         ['pto.tmatmul ins(%next_a, %next_b) outs(%l0c)', 2],
         [`// ④ 从 ${isMs ? 'MS 直读' : 'HBM 重读'} 广播 + completedVA++`, 3],
         ['%e2 = /* ccu.tbroadcast */ ins(%tmp) outs(%out) dep(%e1)', 3],
@@ -2118,7 +2184,7 @@ function getC4CodeDef() {
         ['CcuEvent ev = TPUT_ASYNC_NOTIFY<CollEngine::CCU>(', 0],
         ['    dst, src, sig, 1, NotifyOp::Set, ctx, peer); // ② CKE', 1],
         ['// ③ CCU 按序执行 Put+Notify(仅支持 Set)，32 AIC 并发计算', 2],
-        ['TMATMUL(l0c, l0a, l0b); // 与 CCU 零阻塞并发', 2],
+        ['TMATMUL(l0c, l0a, l0b); // 与 CCU 独立计算', 2],
         ['// ④ 传输完毕 CCU 写单槽完成字 (!= 0)', 3],
         ['// ⑤ 无参 Wait (seq.bit63=1) + 必调 FinishCcu', 4],
         ['ev.Wait();       // dcci 轮询 *recordVA != 0', 4],
@@ -2135,8 +2201,8 @@ function getC4CodeDef() {
       [`// ① 单核 AIV ${c4UseXn ? 'useMappedXN(Compact): 写XN+DcciCke/dsb' : '写 64B 参数行 + dcci'}`, 0],
       ['CcuEvent e1 = TREDUCE<CCU>(partial, tmp, ReduceOp::Sum, ctx);', 0],
       ['CcuEvent e2 = TBROADCAST<CCU>(out, tmp, ctx, e1); // ② CKE', 1],
-      ['// ③ 32 AIC 算下组 GEMM，CCU 后台规约入 ' + (isMs ? 'MS' : 'GM'), 2],
-      ['TMATMUL(l0c_next, l0a_next, l0b_next); // 满载重叠!', 2],
+      ['// ③ 32 AIC 算下组 GEMM，CCU 后台归约入 ' + (isMs ? 'MS' : 'GM'), 2],
+      ['TMATMUL(l0c_next, l0a_next, l0b_next); // 独立的下一批', 2],
       [`// ④ CCU 从 ${isMs ? 'MS 片上直喂' : 'HBM 重读'} 广播 + completedVA++`, 3],
       ['// ⑤ 16B 自包含无参 Wait（无需传 AsyncSession）', 4],
       ['e2.Wait(); // dcci 轮询 *recordVA >= seq + barrier', 4]
@@ -2145,6 +2211,14 @@ function getC4CodeDef() {
 }
 
 function syncC4Ui() {
+  const fifo = c4Mode === 'p2p_fifo';
+  if (fifo) c4UseXn = false;
+  document.querySelectorAll('[data-c4-xn]').forEach(btn => {
+    btn.disabled = fifo && btn.dataset.c4Xn === '1';
+    btn.classList.toggle('active', (btn.dataset.c4Xn === '1') === c4UseXn);
+  });
+  document.querySelector('[data-c4-step="2"]').textContent = fifo ? '③ 写数据与信号' : '③ 求和';
+  document.querySelector('[data-c4-step="3"]').textContent = fifo ? '④ 写完成标志' : '④ 广播';
   document.querySelectorAll('[data-c4-step]').forEach(b => {
     const v = b.getAttribute('data-c4-step');
     b.classList.toggle('active', c4LockStep === null ? v === 'auto' : v === String(c4LockStep));
@@ -2152,7 +2226,7 @@ function syncC4Ui() {
   const badge = document.getElementById('c4StateBadge');
   if (badge) {
     const xnStr = c4UseXn ? ' · 映射 XN 直写' : ' · 64B GM 参数行';
-    if (c4Mode === 'ms') badge.textContent = `bit0=0 · 片上 MS 融合 · 0 中间 HBM 往返${xnStr}`;
+    if (c4Mode === 'ms') badge.textContent = `bit0=0 · 中间结果留在 MS${xnStr}`;
     else if (c4Mode === 'gm_fallback') badge.textContent = `bit0=0 · GM 回退 · 多 1 次 HBM 读写${xnStr}`;
     else badge.textContent = `bit0=1 · P2P FIFO · 必调 FinishCcu${xnStr}`;
   }
@@ -2173,6 +2247,27 @@ function updateC4Info(step) {
   el.innerHTML = getC4StepInfo(step);
 }
 
+function drawCollectiveWalk(step, p) {
+  const fifo = c4Mode === 'p2p_fifo';
+  const ms = c4Mode === 'ms';
+  const moving = fifo ? step === 2 : step === 3;
+  const walk = walkFrame('c4Walk', c4Mode, step, moving ? p : null, fifo ? 'X' : '7');
+  if (!walk) return;
+  document.getElementById('sumSource').textContent = fifo ? 'Rank 0 · 发送区' : 'Rank 0 和 Rank 1 的输入';
+  document.getElementById('sumInputs').textContent = fifo ? '数据 X' : step < 2 ? '2 和 5' : '2 + 5 = 7';
+  document.getElementById('sumEngine').textContent = fifo ? 'FIFO · PUT' : step < 2 ? 'CCU 程序' : ms ? 'MS 暂存 7' : 'HBM 暂存 7';
+  document.getElementById('sumTarget').textContent = fifo ? 'Rank 1 · 接收区' : '广播后的两份结果';
+  document.getElementById('sumOutputs').textContent = fifo ? (step >= 3 ? '收到 X 和通知' : '等待写入')
+    : step < 3 ? '等待广播' : step === 3 ? '正在分发 7' : 'Rank 0：7　Rank 1：7';
+  const notes = fifo
+    ? ['V 核提交一条写入并通知的请求。', 'CCU 收到通知，准备按队列顺序执行。', '先写 X，再给 Rank 1 发信号。', '这次只复制 X，没有归约或广播。', '检查请求完成；本轮结束时还要调用 FinishCcu。']
+    : ['主机已注册两步程序，V 核填入这批数据的位置。', 'V 核触发一次，CCU 自己推进求和与广播。',
+       ms ? '求和得到 7。下一步直接从片上 MS 取。' : '求和得到 7。先把它写回 HBM 临时区。',
+       ms ? '从 MS 取出 7，广播给两张卡。' : '从 HBM 临时区重新读出 7，广播给两张卡。',
+       '两卡都得到 7。MS 省的是中间结果的一次写和一次读，最终输出仍要写回。'];
+  walk.querySelector('.walk-caption').textContent = notes[step];
+}
+
 function drawC4(ctx, t) {
   const th = T();
   drawGridBg(ctx, C4_W, C4_H);
@@ -2184,6 +2279,7 @@ function drawC4(ctx, t) {
   const step = c4LockStep !== null ? c4LockStep : Math.floor(ct / stepDur);
   const p = c4LockStep !== null ? ((t * 0.45) % 1) : (ct - step * stepDur) / stepDur;
 
+  drawCollectiveWalk(step, p);
   if (c4LockStep === null && step !== c4LastRenderedStep) {
     c4LastRenderedStep = step;
     if (!c4Sel) updateC4Info(step);
@@ -2236,7 +2332,7 @@ function drawC4(ctx, t) {
   rrect(ctx, 380, 68, 508, 68, 7, th.panel2, aicBusy ? th.green : th.panelBorder, aicBusy ? 2 : 1.1);
   txt(ctx, 'AIC Cube Core ×32（矩阵算力）', 392, 86, th.ink, 11, 'left', '800');
   rrect(ctx, 392, 98, 484, 30, 6, aicBusy ? th.greenFill : th.slotFill, aicBusy ? th.green : th.slotBorder, 1.3);
-  const aicTxt = step === 0 ? '第 k 组 GEMM 已写好，准备切往第 k+1 组' : (step === 1 ? (p > 0.6 ? '⚡ 门铃已敲，立刻开始算第 k+1 组 GEMM！' : '准备切去算第 k+1 组...') : (step === 2 ? '⚡ AIC 满载计算第 k+1 组 GEMM（与 CCU 全程并发重叠）' : (step === 3 ? '⚡ AIC 持续并发计算第 k+1 组 GEMM...' : '✓ 本轮通信完成，流水线无缝衔接')));
+  const aicTxt = step === 0 ? '第 k 组 GEMM 已写好，准备切往第 k+1 组' : (step === 1 ? (p > 0.6 ? '⚡ 门铃已敲，立刻开始算第 k+1 组 GEMM！' : '准备切去算第 k+1 组...') : (step === 2 ? '⚡ AIC 可并行计算独立的第 k+1 组 GEMM' : (step === 3 ? '⚡ AIC 持续并发计算第 k+1 组 GEMM...' : '✓ 本轮通信完成，流水线无缝衔接')));
   txt(ctx, aicTxt, 634, 113, (aicBusy || step === 4 || (step === 1 && p > 0.6)) ? th.greenText : th.muted, 10.4, 'center', '800');
 
   // Single AIV Submitter
@@ -2251,7 +2347,7 @@ function drawC4(ctx, t) {
       : (step === 2
         ? 'CCU 后台执行（0 AIV 算力与 UB 消耗）'
         : (step === 3
-          ? (isP2p ? '传输完毕写单槽完成字 (!=0)' : '广播落盘后 CCU 递增 completedVA')
+          ? (isP2p ? '传输完毕写单槽完成字 (!=0)' : '广播写完后 CCU 递增 completedVA')
           : (p > 0.6 ? (isP2p ? '✓ Wait() + FinishCcu(Stop)!' : '✓ ccuEv.Wait() 成功返回！') : (isP2p ? 'dcci 轮询 *rec != 0' : 'dcci 轮询 *rec >= 1')))));
   const cEvCol = step === 0 ? (c4UseXn ? th.tealText : th.blueText) : (step === 1 ? (p > 0.55 ? th.greenText : th.amberText) : (step === 3 ? th.amberText : (step === 4 ? (p > 0.6 ? th.greenText : th.violetText) : th.muted)));
   txt(ctx, cEv, 553, 220, cEvCol, 10.1, 'center', '700', true);
@@ -2285,13 +2381,13 @@ function drawC4(ctx, t) {
   // Stage 1
   rrect(ctx, 40, 332, 158, 52, 7, step === 2 ? th.blueFill : th.panel2, step === 2 ? th.blue : th.panelBorder, step === 2 ? 2 : 1.1);
   txt(ctx, isP2p ? '① FIFO 消费' : '① TREDUCE', 119, 349, step === 2 ? th.blueText : th.ink, 11, 'center', '800', true);
-  txt(ctx, isP2p ? '按序取 Put/Get/Sig' : '跨卡硬件求和规约', 119, 369, th.muted, 9.6, 'center', '600');
+  txt(ctx, isP2p ? '按序取 Put/Get/Sig' : '跨卡硬件求和归约', 119, 369, th.muted, 9.6, 'center', '600');
 
   // Stage Mid
   if (isMs) {
     dashedRect(ctx, 232, 332, 156, 52, 7, (step === 2 || step === 3) ? th.amberFill : th.panel2, th.amber, (step === 2 || step === 3) ? 2.2 : 1.3);
     txt(ctx, '片上 MS 缓存', 310, 349, th.amberText, 11, 'center', '800');
-    txt(ctx, step === 2 ? (p > 0.5 ? 'Sum 直留片上！' : '接收规约和...') : (step === 3 ? '片上直喂 Broadcast' : 'MS Handoff 免落盘'), 310, 369, (step === 2 || step === 3) ? th.amberText : th.muted, 9.6, 'center', '700');
+    txt(ctx, step === 2 ? (p > 0.5 ? 'Sum 直留片上！' : '接收归约和...') : (step === 3 ? '片上直喂 Broadcast' : 'MS 暂存中间结果'), 310, 369, (step === 2 || step === 3) ? th.amberText : th.muted, 9.6, 'center', '700');
   } else if (isP2p) {
     dashedRect(ctx, 232, 332, 156, 52, 7, (step === 2 || step === 3) ? th.blueFill : th.panel2, th.blue, (step === 2 || step === 3) ? 2.0 : 1.3);
     txt(ctx, '有序 P2P 管线', 310, 349, th.blueText, 10.8, 'center', '800');
@@ -2402,6 +2498,21 @@ function drawC4(ctx, t) {
 // PAGE INITIALIZATION
 // =========================================================================
 document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('.sim-split .canvas-wrap').forEach(wrap => {
+    const zoom = document.createElement('button');
+    zoom.type = 'button';
+    zoom.className = 'btn btn-sm comm-zoom';
+    zoom.setAttribute('aria-controls', wrap.querySelector('canvas').id);
+    zoom.setAttribute('aria-pressed', 'false');
+    zoom.textContent = '放大硬件图';
+    zoom.addEventListener('click', () => {
+      const large = wrap.classList.toggle('is-zoomed');
+      zoom.setAttribute('aria-pressed', String(large));
+      zoom.textContent = large ? '还原全图 · 当前可左右滑动' : '放大硬件图';
+      wrap.scrollLeft = 0;
+    });
+    wrap.closest('.sim-split').before(zoom);
+  });
   // --- Init SIM C1 ---
   if (initCanvas('cC1', C1_W, C1_H, drawC1)) {
     visObs.observe(document.getElementById('cC1'));
@@ -2783,11 +2894,11 @@ document.addEventListener('DOMContentLoaded', () => {
   // --- Chrome, Code Blocks & Cmd+K ---
   initPageChrome({
     chapters: [
-      { type: 'ch', title: '01 · 三大通信模型与句柄解剖', sub: 'CollEngine::AIV / DmaEngine + AsyncSession / CollEngine::CCU (SIM C1)', href: '#sec-models' },
-      { type: 'ch', title: '02 · SDMA 异步搬运与跨卡寻址', sub: 'SQ + 哨兵 SQE · SMMU 页表共享 VA · A3 vs A5 PUT/GET 差异 (SIM C2)', href: '#sec-sdma' },
+      { type: 'ch', title: '01 · V 核、DMA 和 CCU 的分工', sub: 'CollEngine::AIV / DmaEngine + AsyncSession / CollEngine::CCU (SIM C1)', href: '#sec-models' },
+      { type: 'ch', title: '02 · SDMA · 谁推，谁拉？', sub: 'SQ + 哨兵 SQE · SMMU 页表共享 VA · A3 vs A5 PUT/GET 差异 (SIM C2)', href: '#sec-sdma' },
       { type: 'ch', title: '02-B · A5 SIMT 批量写 SQE 与同步教程', sub: '≥64 SQE SIMT 并行 __stg · V→S / MTE3→S set/wait_flag · dcci/dsb · PTO IR (SIM C2-B)', href: '#sec-sdma-simt-sync' },
-      { type: 'ch', title: '03 · A5 URMA 灵衢高速点对点', sub: 'UB 灵衢互联 · peer + Jetty (WQ/CQ) + MemToken · 0B 占 UB (SIM C3)', href: '#sec-urma' },
-      { type: 'ch', title: '04 · A5 CCU 协处理器与 MS 融合', sub: 'RegisterCcu/LaunchCcu · CKE 门铃 · TREDUCE→MS→TBROADCAST (SIM C4)', href: '#sec-ccu' },
+      { type: 'ch', title: '03 · URMA · 离散数据怎么拼？', sub: 'UB 灵衢互联 · peer + Jetty (WQ/CQ) + MemToken · 普通 PUT、Gather PUT、SGE 和 SIMT (SIM C3)', href: '#sec-urma' },
+      { type: 'ch', title: '04 · CCU · 谁来求和与广播？', sub: 'RegisterCcu/LaunchCcu · CKE 门铃 · TREDUCE→MS→TBROADCAST (SIM C4)', href: '#sec-ccu' },
       { type: 'ch', title: '05 · 五路径全景对比与 NVIDIA 对标', sub: '9 维度硬件对比表 · 选型决策 · IBGDA / SHARP / Graph Launch 对标', href: '#sec-compare' }
     ],
     crossPages: [
@@ -2832,7 +2943,7 @@ reg->Mission().Synchronize(timeoutMs);`
 auto scratch = ccu::ScratchLike(partialView); // 标记片上 MS 缓存交接
 CcuEvent ev1 = TREDUCE<CollEngine::CCU>(partialView, scratch, ReduceOp::Sum, ctx); // input 在前, output 在后
 CcuEvent ev2 = TBROADCAST<CollEngine::CCU>(outView, scratch, ctx, ev1);            // output 在前, input 在后
-// ... 32 AIC Cube Core 在此期间零阻塞并发计算下一组 GEMM ...
+// ... 32 AIC Cube Core 在此期间可并发计算独立的下一组 GEMM ...
 ev2.Wait(); // 无参自包含等待：dcci 轮询 *recordVA >= seq + pipe_barrier(PIPE_ALL)
 
 // 场景 B：P2P FIFO 模式（bit 0 = 1，不同 peer 共享 FIFO 按序消费）
