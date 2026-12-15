@@ -1,0 +1,242 @@
+{
+  "tand": {
+    "api": "TAND(dst, src0, src1)",
+    "purpose": "两块整数 UB Tile 逐位逻辑与：`dst = src0 & src1`（标量版 `tands`）。",
+    "operands": "输入：整数 UB Tile `%src0, %src1`；输出：`%dst`。",
+    "semantics": "按位与，常用于掩码清位、低比特解包或符号位提取。",
+    "rules": [
+      "仅接受整数类型（i8/i16/i32 等），浮点需先 `bitcast`"
+    ],
+    "tip": "同族按位指令还包括 `pto.tor`/`tors`、`pto.txor`/`txors`、`pto.tnot`。",
+    "stmt": "pto.tand ins(%src0, %src1) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tand() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tand ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tand() {\n  Tile<TileType::Vec, int32_t, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TAND(dst, src0, src1);\n}",
+    "vpto": "// VPTO A5: pto.vand；A3: pto.ub.vand"
+  },
+  "tor": {
+    "api": "TOR(dst, src0, src1)",
+    "purpose": "两块整数 UB Tile 逐位逻辑或：`dst = src0 | src1`（标量版 `tors`）。",
+    "operands": "输入：整数 UB Tile `%src0, %src1`；输出：`%dst`。",
+    "semantics": "按位或，常用于将高位/低位打包合成为紧凑格式。",
+    "rules": [
+      "要求整数类型且两操作数位宽一致"
+    ],
+    "tip": "常与 `tshl` 配合组装压缩整数或自定义浮点编码。",
+    "stmt": "pto.tor ins(%src0, %src1) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tor() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tor ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tor() {\n  Tile<TileType::Vec, int32_t, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TOR(dst, src0, src1);\n}",
+    "vpto": "// VPTO A5: pto.vor；A3: pto.ub.vor"
+  },
+  "txor": {
+    "api": "TXOR(dst, src0, src1)",
+    "purpose": "两块整数 UB Tile 逐位异或：`dst = src0 ^ src1`（标量版 `txors`）。",
+    "operands": "输入：整数 UB Tile `%src0, %src1`；输出：`%dst`。",
+    "semantics": "按位异或，常用于伪随机数生成或符号位翻转。",
+    "rules": [
+      "仅支持整数类型"
+    ],
+    "tip": "标量异或请用 `pto.txors`。",
+    "stmt": "pto.txor ins(%src0, %src1) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_txor() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.txor ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_txor() {\n  Tile<TileType::Vec, int32_t, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TXOR(dst, src0, src1);\n}",
+    "vpto": "// VPTO A5: pto.vxor",
+    "diffSummary": "A3 硬件无单指令 XOR，必须传真实 UB %tmp 拆解实现；A5 %tmp 仅为兼容占位，在 VReg 内直接异或",
+    "a3": {
+      "operands": "输入：`ins(%src0, %src1, %tmp)`（**A3 必须提供真实 UB `%tmp` 暂存块**）；输出：`outs(%dst)`。",
+      "semantics": "A3 向量单元无单拍 UB-to-UB 异或指令，底层借 `%tmp` 拆解为按位与/或/非组合完成，额外消耗一份 UB 空间与中间 `pipe_barrier`。",
+      "rules": [
+        "A3 必须分配并传入与输入同形的 `%tmp` UB Tile",
+        "仅支持整型位宽（`i16`/`u16`/`i32`/`u32`）",
+        "计入 192 KB UB 峰值占用"
+      ],
+      "tip": "`pto.txor` 在 A5 保留第 3 个 `%tmp` 操作数以保持与 A2/A3 IR 签名兼容，不会触发 UB 读写。",
+      "module": "module attributes {\"pto.device-spec\" = \"Ascend910B3\"} {\n  func.func @demo_txor_a3() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %a = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %b = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %tmp = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %d = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    // A3 真实使用 %tmp 做按位组合拆解\n    pto.txor ins(%a, %b, %tmp : !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%d : !pto.tile_buf<loc=vec, dtype=i16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+      "cpp": "// Ascend A3 EmitC: 真实消耗 UB tmp 拆解按位异或\nTXOR(d, a, b, tmp);",
+      "vpto": "// A3 VPTO: UB-to-UB 按位指令序列（使用 %tmp）"
+    },
+    "a5": {
+      "operands": "输入：`ins(%src0, %src1, %tmp)`（**A5 中 `%tmp` 仅为跨代际兼容占位，不实际写入 UB**）；输出：`outs(%dst)`。",
+      "semantics": "A5 在 256B VReg 寄存器堆内直接完成按位异或，保留 `%tmp` 仅使同一份 Tile IR 无需修改即可在 A3/A5 通编（`08-bitwise-shift-ops.md`）。",
+      "rules": [
+        "A5 `%tmp` 为无副作用兼容占位符，不产生额外 UB 读写",
+        "直接运行于 256B VReg，可与相邻位运算无缝融合"
+      ],
+      "tip": "在 A5 上写跨代际核时保留 `%tmp` 参数即可，编译器不会为它浪费额外执行周期。",
+      "cpp": "// Ascend A5 EmitC: 256B VReg 原生按位异或（%tmp 为兼容占位）\nTXOR(d, a, b, tmp);",
+      "vpto": "// A5 VPTO: vlds -> VReg 原生 vxor -> vsts（零 %tmp 开销）"
+    }
+  },
+  "tshl": {
+    "api": "TSHL(dst, src0, src1) / TSHLS",
+    "purpose": "整数 Tile 按位左移（`tshl` 逐元素移位，`tshls` 按标量位数移位）。",
+    "operands": "输入：整数 Tile `%src0` + 移位量 Tile `%src1`（或标量）；输出：`%dst`。",
+    "semantics": "低位补 0，等价于乘以 2^k，用于快速计算字节偏移或位域拼装。",
+    "rules": [
+      "移位量超过位宽时行为依目标硬件截断，应显式限制范围"
+    ],
+    "tip": "配对右移指令为 `pto.tshr` / `pto.tshrs`（区分有符号算术右移与无符号逻辑右移）。",
+    "stmt": "pto.tshl ins(%src0, %shift) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tshl() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tshl ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tshl() {\n  Tile<TileType::Vec, int32_t, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TSHL(dst, src0, src1);\n}",
+    "vpto": "// VPTO A5: pto.vshl / pto.vshls；A3: pto.ub.vshl"
+  },
+  "tshr": {
+    "api": "TSHR(dst, src0, src1) / TSHRS",
+    "purpose": "整数 Tile 按位右移（`tshr` 逐元素移位，`tshrs` 按标量位数移位）。",
+    "operands": "输入：整数 Tile `%src0` + 移位量 `%src1`；输出：`%dst`。",
+    "semantics": "对有符号整数执行算术右移（保符号位），对无符号整数执行逻辑右移（补 0）。",
+    "rules": [
+      "注意 signed (`i32`) 与 unsigned (`ui32`) 在右移高位填充上的语义差别"
+    ],
+    "tip": "常用于将字节偏移转为元素索引或解包低比特权重。",
+    "stmt": "pto.tshr ins(%src0, %shift) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tshr() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tshr ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tshr() {\n  Tile<TileType::Vec, int32_t, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TSHR(dst, src0, src1);\n}",
+    "vpto": "// VPTO A5: pto.vshr / pto.vshrs；A3: pto.ub.vshr"
+  },
+  "tcmp": {
+    "api": "TCMP(mask, src0, src1, cmpMode) / TCMPS",
+    "purpose": "逐元素比较两块 UB Tile（或 Tile 与标量 `tcmps`），生成位掩码（mask Tile）供 `tsel` 使用。",
+    "operands": "输入：`%src0, %src1` + `cmpMode`（`EQ`/`NE`/`LT`/`LE`/`GT`/`GE`）；输出：紧凑位掩码 Tile `%mask`（`ui8`）。",
+    "semantics": "每个元素的比较结果压缩成 1 bit 存入 `%mask`（8 个元素占 1 字节）。",
+    "rules": [
+      "掩码 Tile 物理列数按位打包，需满足 8 元素/字节及对齐约束",
+      "支持标量比较版 `pto.tcmps`"
+    ],
+    "tip": "在 Vector 核里写条件分支（如 `where(x > 0, a, b)`）不能用标量 `if`，标准写法是 `tcmp` + `tsel`。",
+    "stmt": "pto.tcmp ins(%src0, %src1 {cmpMode = #pto<cmp gt>}) outs(%mask)",
+    "module": "func.func @demo_tcmp() {\n  %a = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  %b = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  %m = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=ui8, rows=32, cols=32, v_row=32, v_col=4, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  pto.tcmp ins(%a, %b {cmpMode = #pto<cmp gt>} : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n           outs(%m : !pto.tile_buf<loc=vec, dtype=ui8, rows=32, cols=32, v_row=32, v_col=4, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n  return\n}",
+    "cpp": "TCMP(m, a, b, CmpMode::GT); // 产出 bit-packed mask",
+    "vpto": "// VPTO A5: TileOps/a5/tcmp.py -> vmi.cmpf -> pto.vcmp (产出 !pto.mask)",
+    "diffSummary": "A3 比较位掩码必须落回 UB；A5 可直接停留在 7 个物理 Predicate 寄存器 (P1..P7) 供后续 vsel/compress 消费",
+    "a3": {
+      "semantics": "A3 逐元素比较后将紧凑 bitmask（1 byte = 8 lanes）写回 UB Mask Tile，下游 `tsel` 再经 `pipe_barrier(PIPE_V)` 从 UB 读出。",
+      "rules": [
+        "A3 输出必须写入 32B 对齐的 UB Mask Tile",
+        "下游 `tsel` 前须 `pipe_barrier(PIPE_V)`"
+      ]
+    },
+    "a5": {
+      "semantics": "A5 硬件内置 7 个物理 Predicate 寄存器（P1..P7）：在 `vecscope`/VPTO 路径下比较结果直接驻留 `!pto.mask` 寄存器，零 UB 写回即可驱动 `tsel` 或 `vmi.compress_store`。",
+      "rules": [
+        "A5 同时活跃掩码数受限于 7 个硬件 Predicate 寄存器",
+        "支持与数据 VReg 保持 `deinterleaved=2` 等一致布局避免多余重排"
+      ]
+    }
+  },
+  "tsel": {
+    "api": "TSEL(dst, mask, src0, src1) / TSELS",
+    "purpose": "按位掩码逐元素二选一：`dst[i] = mask[i] ? src0[i] : src1[i]`（无分支 `where`）。",
+    "operands": "输入：掩码 `%mask` + 真值源 `%src0` + 假值源 `%src1`（`tsels` 用标量作为假值源）；输出：`%dst`。",
+    "semantics": "根据 `tcmp`/`tcmps` 产出的 bitmask，逐元素选择 `%src0` 或 `%src1`，全程无控制流分歧。",
+    "rules": [
+      "掩码 bit 顺序与源 Tile 元素线性顺序严格对应",
+      "常用于 Causal Attention Mask（把上三角置 `-inf`）与 Dropout"
+    ],
+    "tip": "仅按条件更新局部元素时也可看 `pto.tpartsel`。",
+    "stmt": "pto.tsel ins(%mask, %src0, %src1) outs(%dst)",
+    "module": "func.func @demo_tsel() {\n  %m = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=ui8, rows=32, cols=32, v_row=32, v_col=4, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  %a = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  %b = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  %d = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  pto.tsel ins(%m, %a, %b : !pto.tile_buf<loc=vec, dtype=ui8, rows=32, cols=32, v_row=32, v_col=4, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n           outs(%d : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n  return\n}",
+    "cpp": "TSEL(d, m, a, b);",
+    "vpto": "// VPTO A5: TileOps/a5/tsel.py -> vmi.select -> pto.vsel",
+    "diffSummary": "A3 须真实 %tmp 与 UB 压缩 bitmask；A5 %tmp 仅为占位，TileLib 特化于 i8 掩码与 7 个物理 Predicate 寄存器 P1..P7",
+    "a3": {
+      "operands": "输入：`ins(%mask, %src0, %src1, %tmp)`（**A3 需真实 `%tmp` 暂存块**，mask 为 UB 压缩位掩码）；输出：`outs(%dst)`。",
+      "semantics": "A3 上从 UB 读取位掩码并借助 `%tmp` 在 192 KB UB 中完成条件选择写回，前后同流依赖须插 `pipe_barrier(PIPE_V)`。",
+      "rules": [
+        "A3 必须提供真实 UB `%tmp` 工作区",
+        "位掩码须由 `tcmp`/`tcmps` 按 1-bit/elem 紧凑生成并满足 32B 对齐",
+        "注意与上游 `tcmp` 间的 `pipe_barrier(PIPE_V)`"
+      ],
+      "tip": "A3 上 `tcmp → pipe_barrier(V) → tsel` 必须走 UB 中转掩码 Tile。",
+      "cpp": "// Ascend A3 EmitC: UB 位掩码 + 真实 tmp 工作区\nTSEL(dst, mask, src0, src1, tmp);\npipe_barrier(PIPE_V);",
+      "vpto": "// A3 VPTO: pto.ub.* 条件选择（读 UB 位掩码）"
+    },
+    "a5": {
+      "operands": "输入：`ins(%mask, %src0, %src1, %tmp)`（`%tmp` 仅跨代际占位；**A5 TileLib 模板特化 `i8` 掩码**，VPTO 直连 7 个物理 `!pto.mask` P1..P7）。",
+      "semantics": "A5 在 `vecscope` 内可直接将 `tcmp` 结果保活在物理 Predicate 寄存器（P1..P7）中立即驱动 `vsel`，零 UB 掩码落地与 `%tmp` 消耗（`11-selection-ops.md`）。",
+      "rules": [
+        "A5 TileLib 模板特化于 `i8` mask 元素类型，`%tmp` 仅作跨代际占位",
+        "物理 Predicate 寄存器上限 **7 个（P1..P7）**，由 VPTOScheduler 自动控压",
+        "与 `tcmp` 同处 `vecscope` 时零 UB 写回"
+      ],
+      "tip": "A5 上如果单个融合块内条件选择太多（活跃 mask > 7），VPTOScheduler 会自动触发有界重算避免掩码溢出。",
+      "cpp": "// Ascend A5 EmitC: 物理 Predicate 寄存器 P1..P7（%tmp 为占位）\nTSEL(dst, mask, src0, src1, tmp);",
+      "vpto": "// A5 VPTO: !pto.vmi.mask -> 物理 P1..P7 + VReg vsel（零 UB 掩码落地）"
+    }
+  },
+  "tpartsel": {
+    "api": "TPARTSEL(dst, mask, src0, src1)",
+    "purpose": "部分选择指令：与 `tpartadd`/`tpartmax`/`tpartmin` 同族，按掩码/局部维度做分段归约或选择。",
+    "operands": "输入：掩码与两源 Tile；输出：目标 Tile。",
+    "semantics": "只对指定分段/局部区域执行选择操作，适合多头或分组并行规约。",
+    "rules": [
+      "同族 `tpartadd`/`tpartmax`/`tpartmin`/`tpartmul`/`tpartargmax`/`tpartargmin` 用于块内分段规约",
+      "当前 `tpartsel` 走 EmitC 路径"
+    ],
+    "tip": "当一行包含多个独立分组（如 GQA 多组并行）时，`tpart*` 家族可一次处理所有分组。",
+    "stmt": "pto.tpartsel ins(%mask, %src0, %src1) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tpartsel() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %mask = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=ui8, rows=32, cols=32, v_row=32, v_col=4, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tpartsel ins(%mask, %src0, %src1 : !pto.tile_buf<loc=vec, dtype=ui8, rows=32, cols=32, v_row=32, v_col=4, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tpartsel() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TPARTSEL(dst, mask, src0, src1);\n}",
+    "vpto": "// VPTO 路径暂仅支持 EmitC"
+  },
+  "tnot": {
+    "api": "TNOT(dst, src)",
+    "purpose": "整数 Tile 逐位按位取反：`dst = ~src`。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "整数 Tile 逐位按位取反：`dst = ~src`。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.tnot ins(%src0 : !pto.tile_buf<vec, 32x32xi32>) outs(%dst : !pto.tile_buf<vec, 32x32xi32>)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tnot() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<vec, 32x32xi32>\n    %dst = pto.alloc_tile : !pto.tile_buf<vec, 32x32xi32>\n    pto.tnot ins(%src0 : !pto.tile_buf<vec, 32x32xi32>) outs(%dst : !pto.tile_buf<vec, 32x32xi32>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tnot() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TNOT(dst, src0);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级"
+  },
+  "tcmps": {
+    "api": "TCMPS(mask, src, scalar, cmp)",
+    "purpose": "Tile 与标量逐元素比较并生成紧凑 bitmask（物理列按 32B 对齐）。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "Tile 与标量逐元素比较并生成紧凑 bitmask（物理列按 32B 对齐）。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.tcmps ins(%src0, %s {cmpMode = #pto<cmp gt>} : $T, f32) outs(%mask : !pto.tile_buf<loc=vec, dtype=ui8, rows=32, cols=32, v_row=32, v_col=4, blayout=row_major, slayout=none_box, fractal=512, pad=0>)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tcmps() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %s = arith.constant 0.0 : f32\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %mask = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=ui8, rows=32, cols=32, v_row=32, v_col=4, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tcmps ins(%src0, %s {cmpMode = #pto<cmp gt>} : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, f32) outs(%mask : !pto.tile_buf<loc=vec, dtype=ui8, rows=32, cols=32, v_row=32, v_col=4, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tcmps() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TCMPS(mask, src0, s, CmpMode::GT);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级"
+  },
+  "tsels": {
+    "api": "TSELS(dst, mask, src, scalar)",
+    "purpose": "按位掩码在源 Tile 与标量常数之间二选一：`mask ? src : s`。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "按位掩码在源 Tile 与标量常数之间二选一：`mask ? src : s`。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.tsels ins(%mask, %src0, %s : !pto.tile_buf<loc=vec, dtype=ui8, rows=32, cols=32, v_row=32, v_col=4, blayout=row_major, slayout=none_box, fractal=512, pad=0>, $T, f32) outs(%dst : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tsels() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %s = arith.constant 0.0 : f32\n    %mask = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=ui8, rows=32, cols=32, v_row=32, v_col=4, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tsels ins(%mask, %src0, %s : !pto.tile_buf<loc=vec, dtype=ui8, rows=32, cols=32, v_row=32, v_col=4, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, f32) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tsels() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TSELS(dst, mask, src0, s);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级",
+    "diffSummary": "A3 须真实 %tmp；A5 %tmp 仅为兼容占位，支持直接由物理 Predicate P1..P7 选标量",
+    "a3": {
+      "operands": "输入：`ins(%mask, %src, %tmp, %scalar)`（A3 真实消耗 `%tmp` UB 工作区）；输出：`outs(%dst)`。",
+      "rules": [
+        "A3 须分配真实 `%tmp` UB 缓冲",
+        "与 `tcmps` 配对时须插 `pipe_barrier(PIPE_V)`"
+      ]
+    },
+    "a5": {
+      "operands": "输入：`ins(%mask, %src, %tmp, %scalar)`（A5 `%tmp` 为兼容占位，特化 `i8` 掩码 / P1..P7）；输出：`outs(%dst)`。",
+      "rules": [
+        "A5 `%tmp` 仅为兼容占位，零额外 UB 带宽",
+        "常用于 A5 Softmax/ReLU 掩码置 `-∞` 或 `0` 并在 VReg 中直接融合"
+      ]
+    }
+  }
+}

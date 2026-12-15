@@ -1,0 +1,441 @@
+{
+  "trowsum": {
+    "api": "TROWSUM(dst, src, tmp)",
+    "purpose": "沿行方向（对每一行的所有列）求和，将 `R×C` Tile 归约为 `R×1` 列向量。",
+    "operands": "输入：源 Tile `%src`（`R×C`）+ 临时暂存 `%tmp`（部分架构/模式下可由 `PTOMaterializeImplicitTmp` 自动补全）；输出：`R×1` Tile `%dst`。",
+    "semantics": "逐行累加 `dst[r, 0] = sum_c src[r, c]`。Softmax 求分母和、LayerNorm 求均值都靠它。",
+    "rules": [
+      "存在动态 `v_col < cols` 时，归约前应确保尾部已 `tfillpad` 补 0（或确认指令按 valid_col 掩码）",
+      "A3 往往需要 `tmp` 暂存块；A5 VCG 硬件指令（`vcgadd`）可高效归约 32B 组"
+    ],
+    "tip": "注意区分：`trowsum` 是“压缩列，保留行（结果 `R×1`）”；`tcolsum` 是“压缩行，保留列（结果 `1×C`）”。",
+    "stmt": "pto.trowsum ins(%src) outs(%row_sum)",
+    "module": "func.func @demo_trowsum() {\n  %src = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  %tmp = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n  pto.trowsum ins(%src, %tmp : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n              outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>)\n  return\n}",
+    "cpp": "TROWSUM(dst, src, tmp); // R×C -> R×1",
+    "vpto": "// VPTO A5: TileOps/a5/_row_reductions.py -> vmi.group_reduce<add> -> pto.vcgadd",
+    "diffSummary": "A3 必须分配真实 UB %tmp 做多轮 UB-to-UB 树形归约 + pipe_barrier；A5 %tmp 仅为兼容占位，在 32-VReg 内用 vcgadd 一步折叠",
+    "a3": {
+      "operands": "输入：`ins(%src, %tmp : !pto.tile_buf<vec>, !pto.tile_buf<vec>)`（**A3 必须提供真实有效 UB `%tmp` 工作区**）；输出：`outs(%dst : !pto.tile_buf<vec, Rx1>)`。",
+      "semantics": "A3 无 VReg 寄存器文件，必须借助 `%tmp` 在 192 KB UB 中执行多轮 UB-to-UB 块折半累加（repeat + stride），每步中间结果落 UB 并受 `pipe_barrier(PIPE_V)` 保序。",
+      "rules": [
+        "A3 要求 `%tmp` 占用真实 UB 空间（通常与 `%src` 同尺寸），计入 192 KB UB 峰值",
+        "A3 支持 `f32`/`f16`/`i16`/`i32`（不支持 `bf16` 原生行归约，须先 `tcvt` 转 `f32`）",
+        "紧邻下游 `trowexpanddiv` 前须插 `pipe_barrier(PIPE_V)`"
+      ],
+      "tip": "在 A3 上核算 UB 峰值时需把 `trowsum` 所需的 `%tmp` Tile 计入 192 KB 预算。",
+      "module": "module attributes {\"pto.device-spec\" = \"Ascend910B3\"} {\n  func.func @demo_trowsum_a3() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %tmp = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n    // A3 真实消耗 %tmp 做 UB-to-UB 树形归约\n    pto.trowsum ins(%src, %tmp : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+      "cpp": "// Ascend A3 EmitC: 真实占用 UB tmp 缓冲 + UB-to-UB 折半累加\nTROWSUM(dst, src, tmp); // 192KB UB 内读写 tmp\npipe_barrier(PIPE_V);",
+      "vpto": "// A3 VPTO (--pto-arch=a3): 降级为 pto.ub.* 块归约指令，真实读写 UB tmp"
+    },
+    "a5": {
+      "operands": "输入：`ins(%src, %tmp)`（**A5 中 `%tmp` 仅作跨代际接口兼容占位，TileLib 模板不实际占用 UB 读写**）；输出：`outs(%dst : col_major Rx1)`。",
+      "semantics": "A5 将行数据载入 256B VReg 后，直接调用硬件 32B VCG 组归约指令 `vcgadd` 在寄存器堆内完成折叠，无需中间写回 UB，可与上游 `texp` / 下游 `trowexpanddiv` 深度融合在同一个 `strict_vecscope` 内。",
+      "rules": [
+        "A5 保留 `%tmp` 参数仅为了与 A2/A3 保持同一份 `.pto` IR 签名，实际不触发 `%tmp` UB 访存",
+        "在 VReg 内利用 8×32B VCG (`vcgadd`) 折叠，免除 `pipe_barrier(PIPE_V)`",
+        "基础 dtype 支持 `f32`/`f16`/`i16`/`i32`（`bf16` 须先 `tcvt` 转 `f32`）"
+      ],
+      "tip": "在 A5 上把 `texp → trowsum → trowexpanddiv` 放进同一融合链，可省去整块中间张量的 UB 往返。",
+      "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_trowsum_a5() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %tmp = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n    // A5: %tmp 仅跨代际兼容占位，底层在 32×256B VReg 中用 vcgadd 归约\n    pto.trowsum ins(%src, %tmp : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+      "cpp": "// Ascend A5 EmitC: 32×256B VReg + 硬件 vcgadd 折叠 (%tmp 为兼容占位)\nTROWSUM(dst, src, tmp); // 零中间 UB 写回",
+      "vpto": "// A5 VPTO (--pto-arch=a5): vlds -> pto.vmi.group_reduce (pto.vcgadd) -> vsts"
+    }
+  },
+  "trowmax": {
+    "api": "TROWMAX(dst, src, tmp)",
+    "purpose": "沿行方向求最大值，将 `R×C` Tile 归约为 `R×1` 列向量（Softmax 数值稳定第一步）。",
+    "operands": "输入：`%src`（`R×C`）+ 可选 `%tmp`；输出：`%dst`（`R×1`）。",
+    "semantics": "逐行计算 `dst[r, 0] = max_c src[r, c]`。",
+    "rules": [
+      "同族还有 `trowmin`、`trowprod`",
+      "若需同时得到最大值下标，请用 `pto.trowargmax`"
+    ],
+    "tip": "算出 `rowmax` 后直接喂给 `pto.trowexpandsub` 或 `pto.trowexpandexpdif`，不要再手动广播成二维矩阵。",
+    "stmt": "pto.trowmax ins(%src) outs(%row_max)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_trowmax() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n    pto.trowmax ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_trowmax() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TROWMAX(dst, src0, tmp);\n}",
+    "vpto": "// VPTO A5: vmi.group_reduce<max> -> pto.vcgmax",
+    "diffSummary": "A3 须真实 %tmp（f32/f16/i16/i32）；A5 %tmp 仅为兼容占位，在 VReg 内走 vcgmax 并新增支持 i8/si8/ui8",
+    "a3": {
+      "operands": "输入：`ins(%src, %tmp)`（**A3 须真实 UB `%tmp` 工作区**，dtype 支持 `f32`/`f16`/`i16`/`i32`）；输出：`outs(%dst : col_major Rx1)`。",
+      "semantics": "A3 在 192 KB UB 中用 `%tmp` 执行多轮 UB-to-UB 归约求行最大值，结束后须 `pipe_barrier(PIPE_V)` 再喂给 `trowexpandsub`。",
+      "rules": [
+        "A3 真实消耗 `%tmp` UB 空间，且不支持 8-bit 整数 (`i8`/`ui8`) 与 `bf16` 原生行归约",
+        "非对齐尾块归约前必须先 `tfillpad` 填 `-∞`（不可填 `0`）",
+        "与下游 `trowexpandsub` 之间须插 `pipe_barrier(PIPE_V)`"
+      ],
+      "tip": "A3 Softmax 必须严格保证 `tfillpad(-inf) → pipe_barrier(V) → trowmax → pipe_barrier(V) → trowexpandsub`。",
+      "cpp": "// Ascend A3 EmitC: 真实读写 UB tmp + pipe_barrier\nTROWMAX(dst, src, tmp);\npipe_barrier(PIPE_V);",
+      "vpto": "// A3 VPTO: pto.ub.* UB-to-UB 块最大值归约（使用 %tmp）"
+    },
+    "a5": {
+      "operands": "输入：`ins(%src, %tmp)`（`%tmp` 仅兼容占位；支持 `f32`/`f16`/`i16`/`i32` 及 **A5 新增 `i8`/`si8`/`ui8`**）；输出：`outs(%dst : col_major Rx1)`。",
+      "semantics": "A5 在 32×256B VReg 内经硬件 `vcgmax` 折叠；对于 8-bit 整数输入，A5 TileLib 模板无损宽化到 16-bit 归约后再落盘（`bf16` 须先转 `f32`）。",
+      "rules": [
+        "A5 额外接受 `i8`/`si8`/`ui8` 源 Tile（不支持 `bf16` 原生行归约）",
+        "`%tmp` 仅作跨代际兼容占位，不实际消耗 UB 带宽",
+        "与下游 `trowexpandsub`/`trowexpandexpdif` 在 VReg 内直接融合，免 `pipe_barrier`"
+      ],
+      "tip": "A5 上做 Per-Row 量化统计 absmax 时，配合 `i8` 支持与 VReg `vcgmax` 吞吐远超 A3。",
+      "cpp": "// Ascend A5 EmitC: VReg vcgmax（支持 f32/f16/i16/i32 及新增 i8/ui8）\nTROWMAX(dst, src, tmp); // %tmp 为占位符，零中间 UB 往返",
+      "vpto": "// A5 VPTO: vlds -> pto.vmi.group_reduce<max> (vcgmax) -> 驻留 VReg 供后续融合"
+    }
+  },
+  "trowmin": {
+    "api": "TROWMIN(dst, src, tmp)",
+    "purpose": "沿行方向求最小值，将 `R×C` Tile 归约为 `R×1` 列向量。",
+    "operands": "输入：`%src`（`R×C`）+ 可选 `%tmp`；输出：`%dst`（`R×1`）。",
+    "semantics": "逐行计算 `dst[r, 0] = min_c src[r, c]`。",
+    "rules": [
+      "动态尾块需先刷 `PadValue::Max` 避免 0 干扰负数最小值"
+    ],
+    "tip": "非对称量化（`INT8_ASYM`）求每行 `[min, max]` 范围时常与 `trowmax` 成对使用。",
+    "stmt": "pto.trowmin ins(%src) outs(%row_min)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_trowmin() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n    pto.trowmin ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_trowmin() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TROWMIN(dst, src0, tmp);\n}",
+    "vpto": "// VPTO A5: vmi.group_reduce<min> -> pto.vcgmin",
+    "diffSummary": "A3 须真实 %tmp（f32/f16/i16/i32）；A5 %tmp 为占位符，走 VReg vcgmin 并额外支持 i8/si8/ui8",
+    "a3": {
+      "operands": "输入：`ins(%src, %tmp)`（A3 真实消耗 `%tmp` UB 缓冲，支持 `f32`/`f16`/`i16`/`i32`）；输出：`outs(%dst : col_major Rx1)`。",
+      "semantics": "A3 在 192 KB UB 中用 `%tmp` 做多轮 UB-to-UB 最小值折叠，归约前尾块须 `tfillpad(+∞)`。",
+      "rules": [
+        "A3 真实使用 `%tmp` 工作区，不支持 `i8`/`ui8` 与 `bf16` 输入",
+        "尾块归约前必须填充 `+∞`",
+        "相邻向量算子间须插 `pipe_barrier(PIPE_V)`"
+      ],
+      "tip": "注意求最小值时尾块填充安全值是 `+∞`（或 dtype 最大值），切勿误填 `0`。",
+      "cpp": "// Ascend A3 EmitC\nTROWMIN(dst, src, tmp);\npipe_barrier(PIPE_V);",
+      "vpto": "// A3 VPTO: pto.ub.* UB-to-UB 块最小值归约"
+    },
+    "a5": {
+      "operands": "输入：`ins(%src, %tmp)`（`%tmp` 兼容占位；支持 `f32`/`f16`/`i16`/`i32` 及 **A5 新增 `i8`/`si8`/`ui8`**）；输出：`outs(%dst : col_major Rx1)`。",
+      "semantics": "A5 在 256B VReg 内经 `vcgmin` 折叠，8-bit 整数由 TileLib 无损宽化至 16-bit 归约（`bf16` 须先转 `f32`）。",
+      "rules": [
+        "A5 新增 `i8`/`si8`/`ui8` 支持（不支持 `bf16` 原生行归约）",
+        "`%tmp` 仅跨代际兼容占位，零 UB 临时写回",
+        "可在 `strict_vecscope` 内与后续算子直接融合"
+      ],
+      "tip": "在 A5 上可直接将 `trowmin` 与后续非对称量化 `zero_point` 计算留在 VReg 中完成。",
+      "cpp": "// Ascend A5 EmitC: VReg vcgmin (支持 f32/f16/i16/i32/i8/ui8)\nTROWMIN(dst, src, tmp);",
+      "vpto": "// A5 VPTO: vlds -> pto.vmi.group_reduce<min> (vcgmin)"
+    }
+  },
+  "trowargmax": {
+    "api": "TROWARGMAX(idxDst, valDst, src, tmp)",
+    "purpose": "沿行方向同时找出最大值及对应列下标（同族还有 `trowargmin`、`tcolargmax`、`tcolargmin`）。",
+    "operands": "输入：`%src`（`R×C`）；输出：整型下标 `%idxDst` 与值 `%valDst`（索引在前、值在后，均为 `R×1` `col_major`）。",
+    "semantics": "用于采样（Greedy Decode）、Top-1 分类和 MoE 路由门控。",
+    "rules": [
+      "若多个元素并列最大，返回最先出现（最小列号）的下标",
+      "输出顺序固定为 `outs(%idx, %val)`"
+    ],
+    "tip": "需要 Top-K 而不是 Top-1 时请使用 `pto.tsort32` + `pto.tmrgsort`。",
+    "stmt": "pto.trowargmax ins(%src) outs(%idx, %val)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_trowargmax() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %idx = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n    %val = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n    pto.trowargmax ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%idx, %val : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_trowargmax() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TROWARGMAX(idx, val, src0, tmp);\n}",
+    "vpto": "// VPTO A5: TileOps/a5/_row_arg.py 展开"
+  },
+  "tcolsum": {
+    "api": "TCOLSUM(dst, src, tmp)",
+    "purpose": "沿列方向（跨所有行）求和，将 `R×C` Tile 归约为 `1×C` 行向量。",
+    "operands": "输入：`%src`（`R×C`）；输出：`%dst`（`1×C`）。",
+    "semantics": "对每一列把所有行相加：`dst[0, c] = sum_r src[r, c]`。因为每行在内存里连续，向量单元可以直接逐行累加，吞吐通常比 `trowsum` 更高。",
+    "rules": [
+      "同族还有 `tcolmax`、`tcolmin`、`tcolprod`",
+      "反向传播求 bias 梯度 `dBias = sum_batch(dY)` 的标准算子"
+    ],
+    "tip": "当数据组织可控时，把归约维放在行维（用 `tcolsum`）通常比放列维（用 `trowsum`）更容易打满 SIMD 宽度。",
+    "stmt": "pto.tcolsum ins(%src) outs(%col_sum)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tcolsum() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=1, cols=32, v_row=1, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tcolsum ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=1, cols=32, v_row=1, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tcolsum() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TCOLSUM(dst, src0, tmp);\n}",
+    "vpto": "// VPTO A5: 沿行循环累加 pto.vadd，无需跨 lane shuffle"
+  },
+  "tcolmax": {
+    "api": "TCOLMAX(dst, src)",
+    "purpose": "沿列方向（跨所有行）求最大值，将 `R×C` Tile 归约为 `1×C` 行向量（同族 `tcolmin`）。",
+    "operands": "输入：`%src`（`R×C`）；输出：`%dst`（`1×C`）。",
+    "semantics": "对每一列逐行取 `max`，`dst[0, c] = max_r src[r, c]`。",
+    "rules": [
+      "若配合 `TQUANT_DN`（axis-0 列分组量化），可沿列方向统计极值"
+    ],
+    "tip": "与 `tcolsum` 一样天然向量化，无需行内跨 lane 归约。",
+    "stmt": "pto.tcolmax ins(%src) outs(%col_max)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tcolmax() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=1, cols=32, v_row=1, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tcolmax ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=1, cols=32, v_row=1, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tcolmax() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TCOLMAX(dst, src0);\n}",
+    "vpto": "// VPTO A5: TileOps/a5/tcolmax.py -> 沿行 pto.vmax"
+  },
+  "trowexpand": {
+    "api": "TROWEXPAND(dst, src)",
+    "purpose": "将 `R×1` 列向量沿列方向广播复制为 `R×C` 二维 Tile：`dst[r, c] = src[r, 0]`。",
+    "operands": "输入：`%src`（`R×1`）；输出：`%dst`（`R×C`）。",
+    "semantics": "每一行的所有列填充该行唯一的标量值。",
+    "rules": [
+      "如果广播后紧接着要和另一块 `R×C` Tile 做加/减/乘/除，优先直接用融合指令 `trowexpandadd/sub/mul/div/max/min/expdif`，少占一块 `R×C` UB"
+    ],
+    "tip": "单独的 `trowexpand` 适合结果需要被多处复用时使用。",
+    "stmt": "pto.trowexpand ins(%col_vec) outs(%mat_tile)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_trowexpand() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %vec = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.trowexpand ins(%vec : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_trowexpand() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TROWEXPAND(dst, vec);\n}",
+    "vpto": "// VPTO A5: vmi.broadcast -> pto.vdup + vsts"
+  },
+  "trowexpandsub": {
+    "api": "TROWEXPANDSUB(dst, src0, src1)",
+    "purpose": "融合“行广播 + 减法”：`dst[r, c] = src0[r, c] - src1[r, 0]`（同族还有 `add`/`mul`/`div`/`max`/`min`/`expdif`）。",
+    "operands": "输入：二维 Tile `%src0`（`R×C`）+ 列向量 `%src1`（`R×1`）；输出：`%dst`（`R×C`）。",
+    "semantics": "无需把 `R×1` 向量显式扩成 `R×C`，逐行把 `src1[r,0]` 广播到标量寄存器直接减整行。",
+    "rules": [
+      "Softmax 的 `x - rowmax` 和 LayerNorm 的 `x - mean` 必用指令"
+    ],
+    "tip": "这是 Ascend 向量核省 UB 内存的经典范式：凡是 `R×C op R×1`，一律用 `trowexpand<op>`。",
+    "stmt": "pto.trowexpandsub ins(%x, %row_max) outs(%shifted)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_trowexpandsub() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %vec = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.trowexpandsub ins(%src0, %vec : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_trowexpandsub() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TROWEXPANDSUB(dst, src0, vec);\n}",
+    "vpto": "// VPTO A5: TileOps/a5/_expand_binary.py -> 逐行标量广播 + vsub",
+    "diffSummary": "A3 支持 f32/f16/i32 (UB-to-UB)；A5 新增 bf16/ui8/ui16/ui32 且在 VReg 内与 trowmax/texp 全程融合",
+    "a3": {
+      "semantics": "A3 Softmax 中紧接 `trowmax` 执行 `x - rowmax`，直接读写 192 KB UB，前后均须 `pipe_barrier(PIPE_V)`。",
+      "rules": [
+        "A3 支持 `f32`/`f16`/`i32`（不含 `bf16`/`ui8`/`ui16`/`ui32`）",
+        "前后紧接 `trowmax`/`texp` 须插 `pipe_barrier(PIPE_V)`"
+      ],
+      "tip": "A3 上无法用 `trowexpandexpdif` 一步融合减法与指数，须拆分为 `trowexpandsub → pipe_barrier(V) → texp`。",
+      "cpp": "// Ascend A3 EmitC\nTROWEXPANDSUB(dst, src0, rmax);\npipe_barrier(PIPE_V);",
+      "vpto": "// A3 VPTO: pto.ub.* UB-to-UB 行广播减"
+    },
+    "a5": {
+      "semantics": "A5 新增支持 `bf16`/`ui8`/`ui16`/`ui32`；在 32×256B VReg 内经 `vcgbcast` + `vsub` 执行，若后接 `texp` 更可直接替换为 A5 专属 `pto.trowexpandexpdif`。",
+      "rules": [
+        "A5 新增 `bf16`/`ui8`/`ui16`/`ui32` 类型支持",
+        "在 Softmax 场景可直接升级为单条 A5 融合算子 `pto.trowexpandexpdif`"
+      ],
+      "tip": "A5 写 FlashAttention/Softmax 时优先用 `trowexpandexpdif` 一步完成 `exp(x - rowmax)`！",
+      "cpp": "// Ascend A5 EmitC (VReg vcgbcast + vsub，或直接用 TROWEXPANDEXPDIF)\nTROWEXPANDSUB(dst, src0, rmax);",
+      "vpto": "// A5 VPTO: vmi.group_broadcast (vcgbcast) + vsub (零 UB 写回)"
+    }
+  },
+  "trowexpandmul": {
+    "api": "TROWEXPANDMUL(dst, src0, src1)",
+    "purpose": "融合“行广播 + 乘法”：`dst[r, c] = src0[r, c] * src1[r, 0]`。",
+    "operands": "输入：`%src0`（`R×C`）+ `%src1`（`R×1`）；输出：`%dst`（`R×C`）。",
+    "semantics": "用每行对应的缩放因子（如 RMSNorm 的 `inv_rms`、Softmax 的 `1/rowsum`、反量化 scale）直接缩放整行。",
+    "rules": [
+      "`%src1` 须为 `R×1` 列向量 Tile"
+    ],
+    "tip": "比 `trowexpanddiv` 更快：先对 `R×1` 向量做 `trecip` 再 `trowexpandmul`。",
+    "stmt": "pto.trowexpandmul ins(%x, %inv_std) outs(%normed)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_trowexpandmul() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %vec = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.trowexpandmul ins(%src0, %vec : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_trowexpandmul() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TROWEXPANDMUL(dst, src0, vec);\n}",
+    "vpto": "// VPTO A5: TileOps/a5/_expand_binary.py -> pto.vmuls",
+    "diffSummary": "A3 UB-to-UB (f32/f16/i32)；A5 新增 bf16/ui8/ui16/ui32 + VReg vcgbcast 融合",
+    "a3": {
+      "rules": [
+        "A3 支持 `f32`/`f16`/`i32`（UB-to-UB 写回 192KB UB）",
+        "前后同流依赖须插 `pipe_barrier(PIPE_V)`"
+      ],
+      "tip": "A3 LayerNorm/RMSNorm 中 `x * inv_rms` 常以 `trowexpandmul` 实现，注意 `bf16` 需先升 `f32`。"
+    },
+    "a5": {
+      "rules": [
+        "A5 新增 `bf16`/`ui8`/`ui16`/`ui32` 原生支持",
+        "32×256B VReg 内 `vcgbcast` + `vmul` 融合执行，零中间 UB 往返"
+      ],
+      "tip": "A5 上可将 `trowsum → trsqrt → trowexpandmul` 整条 RMSNorm 链驻留 VReg 一次写回。"
+    }
+  },
+  "trowexpanddiv": {
+    "api": "TROWEXPANDDIV(dst, src0, src1)",
+    "purpose": "融合“行广播 + 除法”：`dst[r, c] = src0[r, c] / src1[r, 0]`。",
+    "operands": "输入：`%src0`（`R×C`）+ `%src1`（`R×1`）；输出：`%dst`（`R×C`）。",
+    "semantics": "每行除以对应的行标量，直观用于 Softmax 归一化。",
+    "rules": [
+      "A5 上拒绝有符号整数 `trowexpanddiv`（见 `a5_rowexpanddiv_signed_rejected.pto`），浮点支持完整"
+    ],
+    "tip": "追求极致性能时可用 `trecip(row_sum)` + `trowexpandmul` 替代。",
+    "stmt": "pto.trowexpanddiv ins(%exp_x, %row_sum) outs(%prob)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_trowexpanddiv() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %vec = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.trowexpanddiv ins(%src0, %vec : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_trowexpanddiv() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TROWEXPANDDIV(dst, src0, vec);\n}",
+    "vpto": "// VPTO A5: TileOps/a5/_expand_binary.py -> pto.vdiv",
+    "diffSummary": "A3 须 %tmp 且不支持 bf16/ui8/ui16/ui32；A5 无需 %tmp 真实工作区，新增 bf16/ui8/ui16/ui32 且支持 fastmath 倒数乘优化",
+    "a3": {
+      "operands": "输入：`ins(%src0, %src1[, %tmp])`（A3 支持 `f32`/`f16`）；输出：`outs(%dst)`。",
+      "semantics": "A3 上 UB-to-UB 逐行广播除法；在 Softmax 尾步常先对行和 `rsum` 求倒数 `trecip` 再转 `trowexpandmul` 以避开慢速除法并节省 `%tmp`。",
+      "rules": [
+        "A3 不支持 `bf16`/`ui8`/`ui16`/`ui32` 广播除",
+        "UB-to-UB 执行前后须 `pipe_barrier(PIPE_V)`"
+      ],
+      "tip": "A3 上对 1×R 行和先做 `trecip` 再用 `trowexpandmul` 通常比直接 `trowexpanddiv` 更快！",
+      "cpp": "// Ascend A3 EmitC\nTROWEXPANDDIV(dst, src0, rsum);\npipe_barrier(PIPE_V);",
+      "vpto": "// A3 VPTO: pto.ub.* 逐行广播除法"
+    },
+    "a5": {
+      "operands": "输入：`ins(%src0, %src1)`（**A5 无需 `%tmp`**，新增支持 `bf16`/`ui8`/`ui16`/`ui32`）；输出：`outs(%dst)`。",
+      "semantics": "A5 TileLib 逐点展开与 `tdiv` 相同序列，无需 `%tmp` 暂存块（`10-broadcast-and-expansion-ops.md`），并在 VReg 内与 `vcgbcast` 融合。",
+      "rules": [
+        "A5 无需 `%tmp` 工作区，新增 `bf16`/`ui8`/`ui16`/`ui32` 支持",
+        "VPTO 路径配合 `--vmi-fastmath=true` 自动优化为高精度倒数乘"
+      ],
+      "tip": "A5 上 `trowexpanddiv` 可直接与上游 `trowsum` 驻留 VReg，零 UB 往返完成 Softmax 归一化。",
+      "cpp": "// Ascend A5 EmitC (无需 tmp · 支持 bf16/ui8/ui16/ui32)\nTROWEXPANDDIV(dst, src0, rsum);",
+      "vpto": "// A5 VPTO: vcgbcast + vmi.divf (fastmath 倒数乘) 全程 VReg 执行"
+    }
+  },
+  "tcolexpand": {
+    "api": "TCOLEXPAND(dst, src) / TCOLEXPAND<OP>",
+    "purpose": "将 `1×C` 行向量沿行方向广播到 `R×C` 二维 Tile（同族融合版 `tcolexpandadd/sub/mul/div/max/min/expdif`）。",
+    "operands": "输入：`1×C` Tile `%src`（融合版另加 `R×C` Tile）；输出：`R×C` Tile `%dst`。",
+    "semantics": "每行复制同一份 `1×C` 向量（或直接与每一行做二元运算），典型用于加 Bias 或乘 LayerNorm `gamma` 权重。",
+    "rules": [
+      "`%src` 需为 `1×C` 行主序 Tile"
+    ],
+    "tip": "记住口诀：按列加权重/偏置（`1×C` 扩到 `R×C`）用 `tcolexpand*`；按行做归一化（`R×1` 扩到 `R×C`）用 `trowexpand*`。",
+    "stmt": "pto.tcolexpandadd ins(%x, %bias_1xC) outs(%y)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tcolexpand() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %row = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=1, cols=32, v_row=1, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tcolexpand ins(%row : !pto.tile_buf<loc=vec, dtype=f32, rows=1, cols=32, v_row=1, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tcolexpand() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TCOLEXPAND(dst, row);\n}",
+    "vpto": "// VPTO A5: 一次 vlds 读入行向量并在 R 行循环复用"
+  },
+  "texpands": {
+    "api": "TEXPANDS(dst, scalar)",
+    "purpose": "将单个标量填充到整块 UB Tile 的所有元素（全常数初始化）。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "将单个标量填充到整块 UB Tile 的所有元素（全常数初始化）。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.texpands ins(%val : f32) outs(%dst : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_texpands() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %val = arith.constant 0.0 : f32\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.texpands ins(%val : f32) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_texpands() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TEXPANDS(dst, val);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级",
+    "diffSummary": "A3 支持常规浮点/有符号整型标量填充；A5 新增 ui8/ui16/ui32 无符号整型并可直接常驻 VReg",
+    "a3": {
+      "rules": [
+        "A3 标量直接写满 UB 目标 Tile（支持 `f32`/`f16`/`i32`/`i16`）",
+        "后续同流读取须 `pipe_barrier(PIPE_V)`"
+      ]
+    },
+    "a5": {
+      "rules": [
+        "A5 新增 `ui8`/`ui16`/`ui32` 标量广播填充支持（`10-broadcast-and-expansion-ops.md`）",
+        "VPTO 中常直接折叠为 `vmi.broadcast` (`vdup`) 驻留 VReg，且属低代价 Remat 候选"
+      ]
+    }
+  },
+  "trowexpandadd": {
+    "api": "TROWEXPANDADD(dst, src0, src1)",
+    "purpose": "融合行广播加：`dst[r,c] = src0[r,c] + src1[r,0]`。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "融合行广播加：`dst[r,c] = src0[r,c] + src1[r,0]`。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.trowexpandadd ins(%src0, %vec : $T, !pto.tile_buf<vec, 32x1xf32, blayout=col_major>) outs(%dst : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_trowexpandadd() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %vec = pto.alloc_tile : !pto.tile_buf<vec, 32x1xf32, blayout=col_major>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.trowexpandadd ins(%src0, %vec : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<vec, 32x1xf32, blayout=col_major>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_trowexpandadd() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TROWEXPANDADD(dst, src0, vec);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级",
+    "diffSummary": "A3 须 %tmp 兼容工作区且不含 bf16/ui8/ui16/ui32；A5 新增 bf16/ui8/ui16/ui32 且在 VReg 内 vcgbcast 融合免 %tmp",
+    "a3": {
+      "operands": "输入：`ins(%src0, %src1[, %tmp])`（A3 支持 `f32`/`f16`/`i32`）；输出：`outs(%dst)`。",
+      "semantics": "A3 上通过 UB-to-UB 行步进循环将每行 `src1[r,0]` 广播加到 `src0[r,:]`，每步读写 192 KB UB。",
+      "rules": [
+        "A3 不支持 `bf16` / `ui8` / `ui16` / `ui32` 直接行广播加",
+        "紧接上游归约或下游算子须插 `pipe_barrier(PIPE_V)`"
+      ],
+      "tip": "A3 上若输入是 `bf16`，需先 `tcvt` 宽化至 `f32` 再执行 `trowexpandadd`。",
+      "cpp": "// Ascend A3 EmitC (UB-to-UB)\nTROWEXPANDADD(dst, src0, src1);\npipe_barrier(PIPE_V);",
+      "vpto": "// A3 VPTO: pto.ub.* 行步进广播加"
+    },
+    "a5": {
+      "operands": "输入：`ins(%src0, %src1[, %tmp])`（**A5 新增支持 `bf16`/`ui8`/`ui16`/`ui32`**，`%tmp` 可省略或作占位）；输出：`outs(%dst)`。",
+      "semantics": "A5 将行标量载入 VReg 后经硬件 `vcgbcast` 广播并与 `src0` 直接寄存器相加，零中间 UB 写回。",
+      "rules": [
+        "A5 新增匹配类型的 `bf16`/`ui8`/`ui16`/`ui32` 支持（`10-broadcast-and-expansion-ops.md`）",
+        "在 `vecscope` 内与 `vmi.group_broadcast` 直接融合"
+      ],
+      "tip": "A5 上支持直接对 `bf16` Tile 执行融合行广播加，省去前后类型转换。",
+      "cpp": "// Ascend A5 EmitC (支持 bf16/ui8/ui16/ui32 + VReg vcgbcast)\nTROWEXPANDADD(dst, src0, src1);",
+      "vpto": "// A5 VPTO: vmi.group_broadcast (vcgbcast) + vadd 寄存器融合"
+    }
+  },
+  "trowexpandexpdif": {
+    "api": "TROWEXPANDEXPDIF(dst, src0, src1)",
+    "purpose": "Softmax 融合指令（A3 / A5 均支持）：`dst[r,c] = exp(src0[r,c] - src1[r,0])`。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "Softmax 融合指令（A3 / A5 均支持）：`dst[r,c] = exp(src0[r,c] - src1[r,0])`。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.trowexpandexpdif ins(%src0, %rowmax : $T, !pto.tile_buf<vec, 32x1xf32, blayout=col_major>) outs(%dst : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_trowexpandexpdif() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %rowmax = pto.alloc_tile : !pto.tile_buf<vec, 32x1xf32, blayout=col_major>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.trowexpandexpdif ins(%src0, %rowmax : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<vec, 32x1xf32, blayout=col_major>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_trowexpandexpdif() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TROWEXPANDEXPDIF(dst, src0, rowmax);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级",
+    "diffSummary": "A3 与 A5 均支持 pto.trowexpandexpdif：A3 走 UB-to-UB 执行；A5 在 32×256B VReg 内融合执行免中间 UB 往返",
+    "a3": {
+      "operands": "输入：`%src0`（`R×C`）+ `%rowmax`（`R×1 col_major`）；输出：`%dst`（`R×C`）。",
+      "semantics": "A3 通过 `pto-isa` `TRowExpandExpdif` 模板在 192 KB UB 中完成 `exp(src0 - rowmax)`，前后同流依赖须插 `pipe_barrier(PIPE_V)`。",
+      "rules": [
+        "A3 支持 `pto.trowexpandexpdif`，`%rowmax` 须用 `blayout=col_major` 满足 32B 对齐",
+        "相邻向量指令间须插 `pipe_barrier(PIPE_V)`"
+      ]
+    },
+    "a5": {
+      "operands": "输入：`%src0`（`R×C`）+ `%rowmax`（`R×1 col_major`）；输出：`%dst`（`R×C`）。",
+      "semantics": "A5 在 32×256B VReg 内直接融合行减法与指数运算，消除中间 UB 写回与 `pipe_barrier(PIPE_V)`。",
+      "rules": [
+        "A5 在 VReg 内融合执行，免中间 UB 写回",
+        "与上游 `trowmax`、下游 `trowsum` 组成完整 Softmax 融合链"
+      ]
+    }
+  },
+  "tcolmin": {
+    "api": "TCOLMIN(dst, src)",
+    "purpose": "沿列方向（跨所有行）求最小值：`R×C → 1×C`。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "沿列方向（跨所有行）求最小值：`R×C → 1×C`。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.tcolmin ins(%src0 : $T) outs(%colmin : !pto.tile_buf<vec, 1x32xf32>)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tcolmin() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %colmin = pto.alloc_tile : !pto.tile_buf<vec, 1x32xf32>\n    pto.tcolmin ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%colmin : !pto.tile_buf<vec, 1x32xf32>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tcolmin() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TCOLMIN(colmin, src0);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级"
+  },
+  "tpartadd": {
+    "api": "TPARTADD(dst, src) / TPARTMAX / TPARTMIN",
+    "purpose": "块内按固定分组长度执行局部求和/最大/最小归约。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "块内按固定分组长度执行局部求和/最大/最小归约。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.tpartadd ins(%src0 : $T) outs(%dst : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tpartadd() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tpartadd ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tpartadd() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TPARTADD(dst, src0);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级",
+    "diffSummary": "A3 须手动初始化未覆盖目标区；A5 模板对局部归约（partmax/min/add）自动以幺元初始化未覆盖区域",
+    "a3": {
+      "semantics": "A3 在 UB-to-UB 模式下按固定步长做局部块归约，调用前需确保目标 Tile 未覆盖区域不含脏数据。",
+      "rules": [
+        "A3 须关注 UB 对齐与未覆盖目标区域初始化",
+        "同管道紧接后续消费指令须 `pipe_barrier(PIPE_V)`"
+      ],
+      "tip": "A3 上做局部归约前建议先清零或填极值初始化目标缓冲。"
+    },
+    "a5": {
+      "semantics": "A5 TileLib 模板在合并操作数前自动用对应类型极值/幺元初始化 `dst` 未覆盖区域（`07-partial-elementwise.md`），并在 VReg 中执行局部折叠。",
+      "rules": [
+        "A5 自动以类型幺元初始化未覆盖 `dst` 区域，语义更安全",
+        "在 32×256B VReg 中执行，减少 UB 端口争用"
+      ],
+      "tip": "A5 上可直接用于 MoE/分组归约而无需额外全块清零步骤。"
+    }
+  }
+}

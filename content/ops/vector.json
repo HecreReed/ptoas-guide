@@ -1,0 +1,371 @@
+{
+  "tadd": {
+    "api": "TADD(dst, src0, src1)",
+    "purpose": "对两块同形状同类型的 UB Tile 执行逐元素加法：`dst[r,c] = src0[r,c] + src1[r,c]`。",
+    "operands": "输入：`ins(%src0, %src1)`；输出：`outs(%dst)`，三者均为 `loc=vec` Tile。",
+    "semantics": "在 AIV Vector 流水线（`PIPE_V`）上并行执行。EmitC 直接调用 `pto-isa` `TADD`；VPTO A5 经 `TileOps/a5` 展开为 `vmi.load → vmi.addf/addi → vmi.store`，再由 VMIPAT 降级为 256B `vlds + vadd + vsts`；VPTO A3 降级为 `pto.ub.vadd`。",
+    "rules": [
+      "支持 f16 / bf16 / f32 / i16 / i32 等常见类型（A3 上 bf16 通常需先转 f32）",
+      "支持原地操作（`dst` 与 `src0` 或 `src1` 相同）",
+      "要求 `valid_shape` 一致"
+    ],
+    "tip": "这是最适合用来对照观察 EmitC、VMI、VPTO、A3 UB 四条路径的基础对照算子。",
+    "stmt": "pto.tadd ins(%src0, %src1) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tadd() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tadd ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tadd() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TADD(dst, src0, src1);\n}",
+    "vpto": "// VPTO A5: TileLib 展开为 vmi.load + vmi.addf + vmi.store -> vlds + vadd + vsts\n// VPTO A3: LowerPTOToUBufOps -> pto.ub.vadd"
+  },
+  "tadds": {
+    "api": "TADDS(dst, src, scalar)",
+    "purpose": "Tile 与标量逐元素相加：`dst[r,c] = src[r,c] + scalar`。",
+    "operands": "输入：UB Tile `%src` + 同元素类型的标量 `%s`；输出：UB Tile `%dst`。",
+    "semantics": "硬件把标量广播到向量通道后与 `%src` 相加，避免额外分配一块全常量 Tile。",
+    "rules": [
+      "标量类型必须与 Tile `dtype` 一致",
+      "比先 `texpands` 再 `tadd` 少占一份 UB 缓冲"
+    ],
+    "tip": "LayerNorm / RMSNorm 中加 `eps`（如 `1e-5`）的标准写法就是 `pto.tadds`。",
+    "stmt": "pto.tadds ins(%src, %eps) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tadds() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %c = arith.constant 1.0e-5 : f32\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tadds ins(%src0, %c : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, f32) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tadds() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TADDS(dst, src0, 1.0e-5f);\n}",
+    "vpto": "// VPTO A5: vmi.broadcast + vmi.addf -> pto.vadds\n// VPTO A3: pto.ub.vadds"
+  },
+  "tsub": {
+    "api": "TSUB(dst, src0, src1)",
+    "purpose": "两块 UB Tile 逐元素相减：`dst = src0 - src1`。",
+    "operands": "输入：`ins(%src0, %src1)`；输出：`outs(%dst)`。",
+    "semantics": "在 `PIPE_V` 上执行逐元素减法。",
+    "rules": [
+      "不支持不同 dtype 混合直接相减，需先 `tcvt` 对齐类型",
+      "支持原地复用 `src0`/`src1` 作为 `dst`"
+    ],
+    "tip": "配对标量版为 `pto.tsubs`（`dst = src - scalar`）。",
+    "stmt": "pto.tsub ins(%src0, %src1) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tsub() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tsub ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tsub() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TSUB(dst, src0, src1);\n}",
+    "vpto": "// VPTO A5: vmi.subf/subi -> pto.vsub；A3: pto.ub.vsub"
+  },
+  "tmul": {
+    "api": "TMUL(dst, src0, src1)",
+    "purpose": "两块 UB Tile 逐元素相乘（Hadamard 积）：`dst = src0 * src1`。",
+    "operands": "输入：`ins(%src0, %src1)`；输出：`outs(%dst)`。",
+    "semantics": "注意这是逐元素向量乘，不是矩阵乘法（矩阵乘请用 `pto.tmatmul`）。",
+    "rules": [
+      "支持常见浮点与整数类型",
+      "SwiGLU 门控激活（`silu(x) * y`）中高频使用"
+    ],
+    "tip": "与标量相乘请用 `pto.tmuls`；累加乘（`dst += a * src`）请用 `pto.taxpy`。",
+    "stmt": "pto.tmul ins(%src0, %src1) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tmul() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tmul ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tmul() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TMUL(dst, src0, src1);\n}",
+    "vpto": "// VPTO A5: vmi.mulf/muli -> pto.vmul；A3: pto.ub.vmul"
+  },
+  "tmuls": {
+    "api": "TMULS(dst, src, scalar)",
+    "purpose": "Tile 与标量逐元素相乘：`dst = src * scalar`（如 Attention 里的 `1/sqrt(d)` 缩放）。",
+    "operands": "输入：UB Tile `%src` + 标量 `%s`；输出：UB Tile `%dst`。",
+    "semantics": "单条向量标量乘指令完成缩放，避免额外常量 Tile。",
+    "rules": [
+      "标量类型须匹配 Tile 元素类型",
+      "除常量时优先用 `tmuls(1/c)` 替代 `tdivs(c)`，吞吐更高"
+    ],
+    "tip": "Attention QK^T 缩放乘 `scale` 和均值计算乘 `1/N` 都是典型场景。",
+    "stmt": "pto.tmuls ins(%src, %scale) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tmuls() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %c = arith.constant 0.125 : f32\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tmuls ins(%src0, %c : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, f32) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tmuls() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TMULS(dst, src0, 0.125f);\n}",
+    "vpto": "// VPTO A5: pto.vmuls；A3: pto.ub.vmuls"
+  },
+  "tdiv": {
+    "api": "TDIV(dst, src0, src1)",
+    "purpose": "两块 UB Tile 逐元素相除：`dst = src0 / src1`。",
+    "operands": "输入：`ins(%src0, %src1)`；输出：`outs(%dst)`。",
+    "semantics": "EmitC 调用 `pto-isa` `TDIV`（最新 A5 已做高精度浮点除法优化）；VPTO 路径对浮点/整数除法会调用 `lib/SoftOps/div_*.py` 生成精确软实现或 `pto.vdiv` 指令。",
+    "rules": [
+      "硬件除法延迟显著高于乘法，若除数固定或跨行复用，优先先 `trecip` 求倒数再 `tmul`",
+      "注意除 0 会产出 Inf/NaN"
+    ],
+    "tip": "配对标量版为 `pto.tdivs`；求余用 `pto.trem` / `pto.tfmod`。",
+    "stmt": "pto.tdiv ins(%src0, %src1) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tdiv() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tdiv ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tdiv() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TDIV(dst, src0, src1);\n}",
+    "vpto": "// VPTO A5: vmi.divf -> pto.vdiv 或 SoftOps (div_ieee754/div_int) 展开"
+  },
+  "taxpy": {
+    "api": "TAXPY(dst, src, a)",
+    "purpose": "执行融合乘累加：`dst = a * src + dst`（原地累加到 `%dst`）。",
+    "operands": "输入：UB Tile `%src` + 标量 `%a`；输出（同时作为累加初值）：`%dst`。",
+    "semantics": "单条融合向量指令完成缩放并累加，减少中间临时 Tile 和一次 UB 读写。",
+    "rules": [
+      "`%dst` 既是输入又是输出，使用前必须已初始化",
+      "当前主要支持 EmitC 路径"
+    ],
+    "tip": "在 FlashAttention online softmax 更新输出累加器 `O = alpha * O + ...` 时很常用。",
+    "stmt": "pto.taxpy ins(%src, %a) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_taxpy() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %a = arith.constant 0.5 : f32\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.taxpy ins(%src0, %a : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, f32) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_taxpy() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TAXPY(dst, src0, 0.5f);\n}",
+    "vpto": "// VPTO 底层提供 pto.vaxpy，Tile 级当前默认走 EmitC"
+  },
+  "tmax": {
+    "api": "TMAX(dst, src0, src1)",
+    "purpose": "两块 UB Tile 逐元素取较大值：`dst = max(src0, src1)`。",
+    "operands": "输入：`ins(%src0, %src1)`；输出：`outs(%dst)`；标量版为 `pto.tmaxs`。",
+    "semantics": "向量单元逐通道比较并输出较大值。",
+    "rules": [
+      "支持 f16 / bf16 / f32 / i16 / i32 等类型",
+      "若与常量 0 取最大值，直接用 `pto.trelu` 更简洁"
+    ],
+    "tip": "配对指令：`pto.tmin` / `pto.tmins` 逐元素取较小值，常组合实现 `clamp`。",
+    "stmt": "pto.tmax ins(%src0, %src1) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tmax() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tmax ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tmax() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TMAX(dst, src0, src1);\n}",
+    "vpto": "// VPTO A5: pto.vmax；A3: pto.ub.vmax"
+  },
+  "tmin": {
+    "api": "TMIN(dst, src0, src1)",
+    "purpose": "两块 UB Tile 逐元素取较小值：`dst = min(src0, src1)`。",
+    "operands": "输入：`ins(%src0, %src1)`；输出：`outs(%dst)`；标量版为 `pto.tmins`。",
+    "semantics": "向量单元逐通道比较并输出较小值。",
+    "rules": [
+      "要求两输入与输出类型一致",
+      "常与 `tmax` 配合完成量化截断（clip）"
+    ],
+    "tip": "如果只是把值截断到常数上界，直接用 `pto.tmins` 省一块 Tile。",
+    "stmt": "pto.tmin ins(%src0, %src1) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tmin() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tmin ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tmin() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TMIN(dst, src0, src1);\n}",
+    "vpto": "// VPTO A5: pto.vmin；A3: pto.ub.vmin"
+  },
+  "tabs": {
+    "api": "TABS(dst, src)",
+    "purpose": "逐元素取绝对值：`dst = |src|`。",
+    "operands": "输入：`ins(%src)`；输出：`outs(%dst)`。",
+    "semantics": "单输入向量指令，浮点路径清符号位，整数路径取绝对值。",
+    "rules": [
+      "常在手动量化求 `absmax` 时与 `trowmax` 联用"
+    ],
+    "tip": "配对指令：`pto.tneg` 逐元素取相反数。",
+    "stmt": "pto.tabs ins(%src) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tabs() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tabs ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tabs() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TABS(dst, src0);\n}",
+    "vpto": "// VPTO A5: pto.vabs；A3: pto.ub.vabs"
+  },
+  "tneg": {
+    "api": "TNEG(dst, src)",
+    "purpose": "逐元素取相反数：`dst = -src`。",
+    "operands": "输入：`ins(%src)`；输出：`outs(%dst)`。",
+    "semantics": "对每个元素取负，常用于构造 `sigmoid(x) = 1 / (1 + exp(-x))`。",
+    "rules": [
+      "有符号整数最小负值取负会溢出回绕"
+    ],
+    "tip": "支持原地 `dst = src` 覆盖以省 UB。",
+    "stmt": "pto.tneg ins(%src) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tneg() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tneg ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tneg() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TNEG(dst, src0);\n}",
+    "vpto": "// VPTO A5: pto.vneg"
+  },
+  "texp": {
+    "api": "TEXP(dst, src)",
+    "purpose": "逐元素计算自然指数：`dst = exp(src)`，是 Softmax 与 SiLU/GELU 的核心指令。",
+    "operands": "输入：浮点 UB Tile `%src`；输出：同类型 UB Tile `%dst`。",
+    "semantics": "调用向量超越函数单元执行逐元素 `e^x`。",
+    "rules": [
+      "仅支持浮点类型（f16 / f32，bf16 视架构需转 f32）",
+      "Softmax 中务必先减去行最大值 `trowexpandsub` 再 `texp`，防止上溢成 Inf"
+    ],
+    "tip": "在 A5 硬件上，若做 `exp(x - rowmax)` 可直接用 `trowexpandexpdif` 融合减法与指数。",
+    "stmt": "pto.texp ins(%src) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_texp() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.texp ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_texp() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TEXP(dst, src0);\n}",
+    "vpto": "// VPTO A5: vmi.exp -> pto.vexp；A3: pto.ub.vexp"
+  },
+  "tlog": {
+    "api": "TLOG(dst, src)",
+    "purpose": "逐元素计算自然对数：`dst = ln(src)`。",
+    "operands": "输入：浮点 UB Tile `%src`；输出：同类型 UB Tile `%dst`。",
+    "semantics": "向量单元逐元素计算自然对数，常用于 LogSoftmax、交叉熵损失。",
+    "rules": [
+      "输入需大于 0，否则结果产生 -Inf 或 NaN"
+    ],
+    "tip": "配对指令：`pto.tpow` / `pto.tpows` 底层也常基于 `tlog` + `texp` 组合。",
+    "stmt": "pto.tlog ins(%src) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tlog() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tlog ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tlog() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TLOG(dst, src0);\n}",
+    "vpto": "// VPTO A5: vmi.log -> pto.vln；A3: pto.ub.vln"
+  },
+  "tsqrt": {
+    "api": "TSQRT(dst, src)",
+    "purpose": "逐元素计算平方根：`dst = sqrt(src)`。",
+    "operands": "输入：浮点 UB Tile `%src`；输出：同类型 UB Tile `%dst`。",
+    "semantics": "向量单元逐元素开方。",
+    "rules": [
+      "输入负数会产生 NaN",
+      "若下一步是“除以平方根”（如 RMSNorm / LayerNorm），请直接用 `pto.trsqrt` + `tmul`，更快且精度好"
+    ],
+    "tip": "标准差计算选 `tsqrt`；归一化直接选 `trsqrt`。",
+    "stmt": "pto.tsqrt ins(%src) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tsqrt() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tsqrt ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tsqrt() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TSQRT(dst, src0);\n}",
+    "vpto": "// VPTO A5: vmi.sqrt -> pto.vsqrt；A3: pto.ub.vsqrt"
+  },
+  "trsqrt": {
+    "api": "TRSQRT(dst, src)",
+    "purpose": "逐元素计算平方根倒数：`dst = 1 / sqrt(src)`，RMSNorm 与 LayerNorm 的核心指令。",
+    "operands": "输入：浮点 UB Tile `%src`；输出：同类型 UB Tile `%dst`。",
+    "semantics": "单步产出平方根倒数，随后直接配合 `trowexpandmul` 缩放整行，避免开方加除法的双重高延迟。",
+    "rules": [
+      "输入需大于 0（通常先用 `tadds` 加上 `eps`）"
+    ],
+    "tip": "RMSNorm 标准三连：`trowsum(x*x)` → `tadds(eps)` → `trsqrt` → `trowexpandmul`。",
+    "stmt": "pto.trsqrt ins(%var_eps) outs(%inv_std)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_trsqrt() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.trsqrt ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_trsqrt() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TRSQRT(dst, src0);\n}",
+    "vpto": "// VPTO A5: TileLib/vmi 展开为 vsqrt + recip 或高精度牛顿迭代；A3: pto.ub.vrsqrt"
+  },
+  "trecip": {
+    "api": "TRECIP(dst, src)",
+    "purpose": "逐元素求倒数：`dst = 1 / src`。",
+    "operands": "输入：浮点 UB Tile `%src`；输出：同类型 UB Tile `%dst`。",
+    "semantics": "常用于 Softmax 先算 `1 / rowsum` 再做 `trowexpandmul`，替代高成本的整块除法。",
+    "rules": [
+      "仅支持浮点类型，输入 0 会产出 Inf"
+    ],
+    "tip": "在 VPTO A5 路径上，TileLib 封装了高精度倒数展开序列。",
+    "stmt": "pto.trecip ins(%sum) outs(%inv_sum)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_trecip() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.trecip ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_trecip() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TRECIP(dst, src0);\n}",
+    "vpto": "// VPTO A5: TileOps/a5/trecip.py 展开为 VMI 高精度倒数"
+  },
+  "trelu": {
+    "api": "TRELU(dst, src)",
+    "purpose": "逐元素 ReLU 激活：`dst = max(src, 0)`。",
+    "operands": "输入：`ins(%src)`；输出：`outs(%dst)`。",
+    "semantics": "负值清零、非负值保持原样。",
+    "rules": [
+      "带负斜率请使用 `pto.tlrelu`（标量斜率）或 `pto.tprelu`（Tile 斜率）"
+    ],
+    "tip": "若紧跟在 Cube 矩阵乘后，可直接融合进 FixPipe（`mte_l0c_gm` 的 `pre_relu`）省掉整个 Vector 核。",
+    "stmt": "pto.trelu ins(%src) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_trelu() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.trelu ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_trelu() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TRELU(dst, src0);\n}",
+    "vpto": "// VPTO A5: pto.vrelu；A3: pto.ub.vrelu"
+  },
+  "tlrelu": {
+    "api": "TLRELU(dst, src, slope)",
+    "purpose": "逐元素 LeakyReLU 激活：`dst = src >= 0 ? src : slope * src`。",
+    "operands": "输入：UB Tile `%src` + 标量斜率 `%slope`；输出：UB Tile `%dst`。",
+    "semantics": "单条向量指令处理负半轴缩放，无需手工 `tcmp + tsel`。",
+    "rules": [
+      "按通道不同斜率请改用 `pto.tprelu`"
+    ],
+    "tip": "EmitC 与 VPTO A5 均原生支持。",
+    "stmt": "pto.tlrelu ins(%src, %alpha) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tlrelu() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %a = arith.constant 0.01 : f32\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tlrelu ins(%src0, %a : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, f32) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tlrelu() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TLRELU(dst, src0, 0.01f);\n}",
+    "vpto": "// VPTO A5: pto.vlrelu"
+  },
+  "tsubs": {
+    "api": "TSUBS(dst, src, s)",
+    "purpose": "Tile 减标量：`dst = src - s`。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "Tile 减标量：`dst = src - s`。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.tsubs ins(%src0, %s : $T, f32) outs(%dst : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tsubs() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %s = arith.constant 1.0 : f32\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tsubs ins(%src0, %s : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, f32) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tsubs() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TSUBS(dst, src0, s);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级"
+  },
+  "tdivs": {
+    "api": "TDIVS(dst, src, s)",
+    "purpose": "Tile 除以标量：`dst = src / s`（常数除数建议改用 `tmuls(1/s)`）。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "Tile 除以标量：`dst = src / s`（常数除数建议改用 `tmuls(1/s)`）。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.tdivs ins(%src0, %s : $T, f32) outs(%dst : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tdivs() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %s = arith.constant 2.0 : f32\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tdivs ins(%src0, %s : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, f32) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tdivs() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TDIVS(dst, src0, s);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级"
+  },
+  "tmaxs": {
+    "api": "TMAXS(dst, src, s)",
+    "purpose": "Tile 与标量逐元素取最大值：`dst = max(src, s)`。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "Tile 与标量逐元素取最大值：`dst = max(src, s)`。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.tmaxs ins(%src0, %s : $T, f32) outs(%dst : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tmaxs() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %s = arith.constant 0.0 : f32\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tmaxs ins(%src0, %s : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, f32) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tmaxs() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TMAXS(dst, src0, s);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级"
+  },
+  "tmins": {
+    "api": "TMINS(dst, src, s)",
+    "purpose": "Tile 与标量逐元素取最小值：`dst = min(src, s)`。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "Tile 与标量逐元素取最小值：`dst = min(src, s)`。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.tmins ins(%src0, %s : $T, f32) outs(%dst : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tmins() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %s = arith.constant 6.0 : f32\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tmins ins(%src0, %s : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, f32) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tmins() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TMINS(dst, src0, s);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级"
+  },
+  "tpow": {
+    "api": "TPOW(dst, src0, src1) / TPOWS",
+    "purpose": "逐元素求幂：`dst = src0 ^ src1`（标量指数版为 `pto.tpows`）。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "逐元素求幂：`dst = src0 ^ src1`（标量指数版为 `pto.tpows`）。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "当前主要走 EmitC 路径"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.tpow ins(%src0, %src1 : $T, $T) outs(%dst : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tpow() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tpow ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tpow() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TPOW(dst, src0, src1);\n}",
+    "vpto": "// 当前走 EmitC 路径"
+  },
+  "trem": {
+    "api": "TREM(dst, src0, src1) / TFMOD",
+    "purpose": "逐元素整数求余（`trem`/`trems`）与浮点取模（`tfmod`/`tfmods`）。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "逐元素整数求余（`trem`/`trems`）与浮点取模（`tfmod`/`tfmods`）。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.trem ins(%src0, %src1 : $T, $T) outs(%dst : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_trem() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.trem ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_trem() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TREM(dst, src0, src1);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级"
+  },
+  "tprelu": {
+    "api": "TPRELU(dst, src, slopeTile)",
+    "purpose": "参数化 ReLU：负半轴乘以同形/广播斜率 Tile。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "参数化 ReLU：负半轴乘以同形/广播斜率 Tile。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.tprelu ins(%src0, %slope : $T, $T) outs(%dst : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tprelu() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %slope = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tprelu ins(%src0, %slope : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tprelu() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TPRELU(dst, src0, slope);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级"
+  }
+}

@@ -3726,3 +3726,28 @@ a.term-ref.term-ref-code:hover code {
 }
 
 
+
+/* In-page source links */
+.guide-edit {
+  position: relative; display: inline-flex; align-items: center;
+  flex-shrink: 0; color: var(--muted);
+}
+.chapter-head .guide-edit { margin-left: auto; }
+.guide-edit a, .guide-edit button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 32px; padding: 0 8px; font: 500 12px var(--sans);
+  color: inherit; text-decoration: none; border: 0; border-radius: 6px;
+  background: transparent; cursor: pointer; white-space: nowrap;
+}
+.guide-edit a:hover, .guide-edit button:hover { background: var(--accent-soft); color: var(--accent); }
+.guide-edit svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.guide-edit [role=status]:not(:empty) {
+  position: absolute; bottom: 100%; right: 0; z-index: 1;
+  padding: 2px 8px; background: var(--ink); color: var(--surface);
+  border-radius: 5px; font: 12px/1.6 var(--sans); white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .chapter-head:has(.guide-edit) { flex-wrap: wrap; }
+  .chapter-head:has(.guide-edit) h2 { flex: 1 1 170px; }
+  .guide-edit a, .guide-edit button { min-height: 40px; padding: 0 10px; }
+}

@@ -1,0 +1,641 @@
+{
+  "mte": {
+    "term": "MTE1 / MTE2 / MTE3",
+    "full": "Memory Transfer Engines · 异步数据搬运引擎",
+    "scope": "Ascend A3 / A5",
+    "aliases": [
+      "PIPE_MTE1",
+      "PIPE_MTE2",
+      "PIPE_MTE3",
+      "MTE1",
+      "MTE2",
+      "MTE3"
+    ],
+    "desc": "三条独立 DMA 流水线：MTE2 负责 GM/L2 → 片上（UB / L1）；MTE1 负责 AIC 片内 L1 → L0A/L0B/BT/Scale；MTE3 负责 UB → L2/GM（A5 上还支持 UB→L1 跨核回流）。",
+    "href": "ascend/#sec-sync",
+    "linkLabel": "查看六条硬件流水线",
+    "specs": [
+      {
+        "k": "PIPE_MTE2",
+        "v": "GM/L2 → UB (AIV) 或 L1 (AIC)；对应 pto.tload / mte_gm_ub / mte_gm_l1"
+      },
+      {
+        "k": "PIPE_MTE1",
+        "v": "AIC 片内 L1 → L0A/L0B/BT/Scale；对应 pto.tmov / timg2col / mte_l1_l0a"
+      },
+      {
+        "k": "PIPE_MTE3",
+        "v": "UB → L2/GM（A5 新增 UB→L1 跨核回流）；对应 pto.tstore / mte_ub_gm"
+      },
+      {
+        "k": "并发特性",
+        "v": "与 PIPE_V、PIPE_M、PIPE_FIX 完全独立异步并行执行"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "异步解耦带来计算与搬运重叠",
+        "body": "Scalar 核向 MTE2/MTE1/MTE3 发射指令后立即返回，搬运引擎在后台自主完成 2D 突发传输与格式变换（如 ND→NZ、Img2Col），使 Vector/Cube 能够在同一时刻计算上一个分块。"
+      },
+      {
+        "title": "跨流水线同步边界",
+        "body": "因为三条 MTE 与计算管线异步推进，必须在搬运与计算交界处用 EventID（set_flag/wait_flag）或 A5 BufID（get_buf/rls_buf）保护 RAW 与 WAR 冒险。"
+      }
+    ],
+    "example": {
+      "title": "AIV 上 MTE2 / PIPE_V / MTE3 三级流水协同",
+      "lang": "pto",
+      "code": "pto.tload ins(%gm_x) outs(%ub_x)                  // PIPE_MTE2\npto.set_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]\npto.wait_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]\npto.texp  ins(%ub_x) outs(%ub_y)                  // PIPE_V\npto.set_flag[<PIPE_V>, <PIPE_MTE3>, <EVENT_ID1>]\npto.wait_flag[<PIPE_V>, <PIPE_MTE3>, <EVENT_ID1>]\npto.tstore ins(%ub_y) outs(%gm_y)                 // PIPE_MTE3",
+      "caption": "开启 Double Buffering 后，三段流水线可对不同分块同时并行工作。"
+    },
+    "pitfalls": [
+      "不要混淆 MTE3 与 FixPipe：UB 写回 GM 走 MTE3，而 Cube L0C 写回 GM/UB 走的是 FixPipe（PIPE_FIX）。"
+    ],
+    "related": [
+      "scalar-su",
+      "eventid",
+      "bufid",
+      "fixpipe",
+      "double-buffering",
+      "hazards"
+    ]
+  },
+  "hazards": {
+    "term": "RAW / WAR / WAW",
+    "full": "Read-After-Write / Write-After-Read / Write-After-Write",
+    "scope": "并发与同步基础",
+    "aliases": [
+      "RAW / WAR / WAW",
+      "RAW",
+      "WAR",
+      "WAW"
+    ],
+    "desc": "异步流水线必须保护的三类数据冒险：RAW（真依赖，消费者等生产者写完）、WAR（反依赖，下轮搬入等消费者读完旧槽位）、WAW（输出依赖，保证两次写同地址的先后顺序）。",
+    "href": "ascend/#sec-sync",
+    "linkLabel": "查看同步机制详解",
+    "specs": [
+      {
+        "k": "RAW (写后读)",
+        "v": "真数据依赖：如 MTE2 写 UB → Vector 读 UB，未同步会读到未就绪旧值"
+      },
+      {
+        "k": "WAR (读后写)",
+        "v": "复用反依赖：如 Vector 正在读 UB 槽位 → 下轮 MTE2 想覆盖同一槽位"
+      },
+      {
+        "k": "WAW (写后写)",
+        "v": "输出依赖：两条不同管道向同一缓冲区写入，需保序避免新结果被旧写覆盖"
+      },
+      {
+        "k": "自动分析器",
+        "v": "PTOAS InsertSync Pass 通过静态区间重叠分析自动插入最小同步集"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "循环复用中最容易忽略的是 WAR",
+        "body": "编写循环算子时，搬入后的 RAW 依赖直观易记，而跨迭代的 WAR（必须等上一轮计算或写出读完该 UB/L0 槽位后，下一轮 MTE2/MTE1 才能覆盖写入）最容易遗漏。"
+      },
+      {
+        "title": "消除假依赖的手段：双缓冲与 BufID",
+        "body": "WAR 与 WAW 本质上是存储槽位复用引起的“假依赖”。给同一逻辑 Tile 分配两块交替槽位（Ping-Pong）即可解开相邻迭代的 WAR 串行化；在 A5 上使用 BufID 令牌更可自动闭环 RAW+WAR。"
+      }
+    ],
+    "example": {
+      "title": "循环内同时保护 RAW 与 WAR 的典型模式",
+      "lang": "pto",
+      "code": "// RAW: MTE2 写完 -> PIPE_V 读\npto.set_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]\npto.wait_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]\n// ... PIPE_V 消费 %ub_x ...\n// WAR: PIPE_V 读完 -> 下轮 MTE2 才可覆写 %ub_x\npto.set_flag[<PIPE_V>, <PIPE_MTE2>, <EVENT_ID1>]\npto.wait_flag[<PIPE_V>, <PIPE_MTE2>, <EVENT_ID1>]",
+      "caption": "跨迭代 WAR 用 EventID 实现时，往往需要在循环外 Prime（预置）并在循环后 Drain（消费）避免死锁。"
+    },
+    "pitfalls": [
+      "用 PlanMemory 复用物理偏移时，逻辑上看似无关的两个 Tile 可能共享同一段 UB 地址，因此同步分析必须在内存规划之后基于物理地址别名执行。"
+    ],
+    "related": [
+      "eventid",
+      "pipe-barrier",
+      "bufid",
+      "unit-flag",
+      "insertsync",
+      "double-buffering"
+    ]
+  },
+  "eventid": {
+    "term": "EventID (set_flag / wait_flag)",
+    "full": "Hardware Event Flags (E0..E7) · 跨流水线事件同步",
+    "scope": "Ascend A2 / A3 / A5",
+    "aliases": [
+      "EventID",
+      "set_flag",
+      "wait_flag",
+      "EVENT_ID0",
+      "EVENT_ID1"
+    ],
+    "desc": "硬件提供的 8 个跨流水线同步信号槽（EVENT_ID0..7）。生产者流水线执行完成后置位 set_flag，消费者流水线在 wait_flag 处等待，用于保护 MTE2→V、V→MTE3、M→MTE1 等跨流 RAW/WAR。",
+    "href": "ascend/#sec-sync",
+    "linkLabel": "查看 SIM A5 同步动图",
+    "specs": [
+      {
+        "k": "硬件资源数量",
+        "v": "每对方向流水线共有 8 个硬件 EventID（EVENT_ID0 .. EVENT_ID7）"
+      },
+      {
+        "k": "配对原语",
+        "v": "pto.set_flag[<SRC>, <DST>, <ID>] 与 pto.wait_flag[<SRC>, <DST>, <ID>]"
+      },
+      {
+        "k": "适用范围",
+        "v": "Ascend A2 / A3 / A5 均支持（跨流水线通用同步基石）"
+      },
+      {
+        "k": "注意事项",
+        "v": "必须严格 1:1 配对；跨循环 WAR 需做循环前 Prime 与循环后 Drain"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "非阻塞硬件计分牌事件",
+        "body": "Scalar 核先后把 set_flag 投进源管道队列、把 wait_flag 投进目标管道队列。目标管道运行到 wait_flag 时自动暂停，直到源管道完成前序指令并触发对应 EventID 信号后瞬间放行。"
+      },
+      {
+        "title": "与 Unit Flag / BufID 的分工",
+        "body": "EventID 通用性最强，但每对仅 8 个槽位且需要手动处理 Prime/Drain；因此在 Cube↔FixPipe 优先用零槽位的 Unit Flag，在 A5 上高频缓冲轮转优先用 32 槽位的 BufID。"
+      }
+    ],
+    "example": {
+      "title": "双缓冲使用 EVENT_ID0 / EVENT_ID1 交替同步",
+      "lang": "pto",
+      "code": "// Buffer 0 走 E0，Buffer 1 走 E1，互不阻塞\npto.tload ins(%gm_0) outs(%ub_0)\npto.set_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]\npto.tload ins(%gm_1) outs(%ub_1)\npto.set_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID1>]\npto.wait_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]\npto.texp  ins(%ub_0) outs(%ub_0)",
+      "caption": "给不同 Ping-Pong 槽位分配独立 EventID，可让下块搬入与当前计算真正重叠。"
+    },
+    "pitfalls": [
+      "set_flag 与 wait_flag 次数不匹配或分支里少发一次 set_flag，会导致硬件队列永久挂起（AI Core 死锁超时）。",
+      "同一个 EventID 在被 wait_flag 消费前不要重复覆盖复用，否则可能触发硬件计数器溢出或假唤醒。"
+    ],
+    "related": [
+      "hazards",
+      "pipe-barrier",
+      "unit-flag",
+      "bufid",
+      "insertsync",
+      "mte"
+    ]
+  },
+  "pipe-barrier": {
+    "term": "pipe_barrier",
+    "full": "Intra-Pipe Memory Barrier · 同流水线栅栏",
+    "scope": "Ascend A2 / A3 / A5",
+    "aliases": [
+      "pipe_barrier",
+      "PIPE_ALL",
+      "pto.barrier"
+    ],
+    "desc": "保证同一条流水线（最常见为 PIPE_V）上前后两条读写相同片上缓冲区指令的严格顺序，防止后端乱序或流水线重叠导致读到未写完的中间结果。",
+    "href": "ascend/#sec-a3",
+    "linkLabel": "查看 A3 Softmax Barrier",
+    "specs": [
+      {
+        "k": "适用场景",
+        "v": "同一硬件管道内部的数据冒险（最常见：PIPE_V 连续读写 UB）"
+      },
+      {
+        "k": "PTO IR 原语",
+        "v": "pto.barrier <PIPE_V>（或 PIPE_MTE2 / PIPE_M / PIPE_ALL）"
+      },
+      {
+        "k": "A3 vs A5 频次",
+        "v": "A3 UB-to-UB 算子频繁使用；A5 32-VReg 链式计算内无需插 pipe_barrier"
+      },
+      {
+        "k": "全局兜底形式",
+        "v": "PIPE_ALL 会冲刷全部流水线，仅在调试或极少数全局同步点使用"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "为什么同一条流水线也需要栅栏",
+        "body": "硬件执行管道本身存在多级流水深度：指令 1 的尾部元素尚未写完 UB 时，指令 2 的首拍就可能已经开始读 UB。插入 pipe_barrier(PIPE_V) 会让硬件排空该管道前序指令写缓冲后再发射下一条。"
+      },
+      {
+        "title": "不要把 PIPE_ALL 当成万能补丁",
+        "body": "PIPE_ALL 会强制把 MTE2、MTE1、Cube、Vector、MTE3 全部排空停顿，彻底摧毁双缓冲并行重叠；生产代码中应精确到具体管道（如 PIPE_V）或交给 InsertSync 自动决策。"
+      }
+    ],
+    "example": {
+      "title": "A2/A3 Softmax 中同管道 UB 依赖插入 pipe_barrier",
+      "lang": "pto",
+      "code": "pto.trowmax ins(%ub_x) outs(%rmax)\npto.barrier <PIPE_V>                          // 等 rmax 完全落 UB\npto.trowexpandsub ins(%ub_x, %rmax) outs(%ub_x)\npto.barrier <PIPE_V>                          // 等减法完全落 UB\npto.texp ins(%ub_x) outs(%ub_x)",
+      "caption": "每当两条同管道指令存在 UB 写后读依赖，InsertSync 都会自动插入精确的 pipe_barrier。"
+    },
+    "pitfalls": [
+      "A5 物理 VReg 寄存器之间的 RAW 依赖由硬件寄存器记分板自动保护，不需要插 pipe_barrier；但 vsts 写 UB 后立刻 vlds 读回同址仍需轻量 mem_bar(VST_VLD)。"
+    ],
+    "related": [
+      "ub-to-ub-simd",
+      "hazards",
+      "eventid",
+      "mem-bar",
+      "insertsync"
+    ]
+  },
+  "unit-flag": {
+    "term": "Unit Flag",
+    "full": "2-Bit Hardware Control Field (PIPE_M ↔ PIPE_FIX)",
+    "scope": "Ascend A3 / A5",
+    "aliases": [
+      "Unit Flag"
+    ],
+    "desc": "Cube 与 FixPipe 之间专用的 2-bit 硬件控制域（位于 FixPipe Xt[33:32]）：Cube 累加完毕置位通知 FixPipe 读出，FixPipe 写完清零放行下一块累加；同时替代 RAW+WAR 两对 EventID，零事件槽占用。",
+    "href": "ascend/#sec-sync",
+    "linkLabel": "切换 SIM A5 Unit Flag 模式",
+    "specs": [
+      {
+        "k": "适用流水线对",
+        "v": "专用于 PIPE_M（Cube）↔ PIPE_FIX（FixPipe）之间的 L0C 接力"
+      },
+      {
+        "k": "硬件开销",
+        "v": "2-bit 硬件控制域（X_t[33:32]），0 个 EventID 槽位占用"
+      },
+      {
+        "k": "状态机闭环",
+        "v": "Cube 结束时置位（RAW 通知）；FixPipe 读完清零（WAR 放行）"
+      },
+      {
+        "k": "适用代数",
+        "v": "Ascend A3 与 A5 均支持，由 InsertSync 自动开启"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "一石二鸟：单标志同时覆盖 RAW 与 WAR",
+        "body": "常规做法需要在 Cube→FixPipe 配一对 EventID 保护 RAW，再在 FixPipe→Cube 配另一对 EventID 保护 WAR（外加循环 Prime/Drain）。Unit Flag 将这对乒乓语义直接熔铸进 Cube 与 FixPipe 指令属性中，大幅减少同步指令发射数。"
+      },
+      {
+        "title": "双缓冲 L0C 流水无气泡",
+        "body": "配合 L0C 双缓冲或连续 M/N 输出块，Cube 写完块 k 立即 SET 并切到下一槽位，FixPipe 在后台读出块 k 并在完成瞬间 CLR，几乎零同步延迟。"
+      }
+    ],
+    "example": {
+      "title": "Cube ↔ FixPipe 的 Unit Flag 握手示意",
+      "lang": "pto",
+      "code": "// K-loop 最后一拍：Cube 累加完成后硬件置位 Unit Flag (acc 在首位)\npto.tmatmul.acc ins(%l0c, %l0a, %l0b) outs(%l0c)   // unit_flag_ctrl = ENABLE_WAIT_SET\n// FixPipe 硬件自动等待并读出，写出完毕后清零放行下一轮\npto.tstore ins(%l0c) outs(%gm_c)                   // Xt[33:32] 编码 unitFlagCtrl",
+      "caption": "无需额外插入 set_flag/wait_flag，也不消耗稀缺的 8 个 EventID 槽位。"
+    },
+    "pitfalls": [
+      "Unit Flag 仅存在于 Cube 与 FixPipe 之间；MTE2→MTE1、MTE1→Cube、MTE2→Vector 等其他管道对仍需使用 EventID 或 A5 BufID。"
+    ],
+    "related": [
+      "cube-unit",
+      "fixpipe",
+      "l0c",
+      "eventid",
+      "bufid",
+      "insertsync"
+    ]
+  },
+  "bufid": {
+    "term": "BufID (get_buf / rls_buf)",
+    "full": "32-Slot Hardware Buffer Token · 硬件缓冲区令牌同步",
+    "scope": "Ascend A5",
+    "aliases": [
+      "BufID",
+      "get_buf",
+      "rls_buf"
+    ],
+    "desc": "A5 专属的 32 槽位硬件同步机制（A3 为 0）。生产者与消费者通过 get_buf / rls_buf 轮转持有同一缓冲区 ID，天然闭环 RAW 与 WAR，省去手工循环 Prime/Drain 配对。",
+    "href": "ascend/#sec-sync",
+    "linkLabel": "切换 SIM A5 BufID 模式",
+    "specs": [
+      {
+        "k": "硬件代数",
+        "v": "Ascend A5 专属硬件特性（A2/A3 为 0 槽位）"
+      },
+      {
+        "k": "令牌数量",
+        "v": "全核 32 个全局硬件缓冲区 ID 槽位（0 .. 31）"
+      },
+      {
+        "k": "配对原语",
+        "v": "pto.get_buf[<PIPE>, <id>, <mode>]（申请所有权）与 pto.rls_buf[<PIPE>, <id>, <mode>]（移交/归还）"
+      },
+      {
+        "k": "核心收益",
+        "v": "天然闭环 RAW + WAR，消除跨迭代假依赖与繁琐的循环 Prime/Drain"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "基于“缓冲区所有权令牌”的同步模型",
+        "body": "传统 EventID 面向“点对点事件”，循环复用时需双向配对并处理首尾边界；BufID 面向“物理缓冲区本身”：MTE2 get_buf(0) 拿到所有权写完后 rls_buf(0) 交给 PIPE_V，PIPE_V get_buf(0) 算完 rls_buf(0) 交给 MTE3，MTE3 写完再 rls_buf(0) 自动归还给下轮 MTE2。"
+      },
+      {
+        "title": "32 个槽位支撑深度多缓冲",
+        "body": "相比 EventID 每流对仅 8 个槽位，32 个硬件 BufID 可轻松支持复杂融合算子中的多张量、多级 Ping-Pong 轮转而不发生槽位冲突。"
+      }
+    ],
+    "example": {
+      "title": "A5 上用 BufID B0 串起 MTE2 → V → MTE3 无锁闭环",
+      "lang": "pto",
+      "code": "pto.get_buf[<PIPE_MTE2>, <0>, <2>]\npto.tload ins(%gm_x) outs(%ub_x)\npto.rls_buf[<PIPE_MTE2>, <0>, <2>]  // 移交 B0 给下一消费管道\n\npto.get_buf[<PIPE_V>, <0>, <2>]\npto.texp ins(%ub_x) outs(%ub_y)\npto.rls_buf[<PIPE_V>, <0>, <2>]     // 移交 B0 给 MTE3\n\npto.get_buf[<PIPE_MTE3>, <0>, <2>]\npto.tstore ins(%ub_y) outs(%gm_y)\npto.rls_buf[<PIPE_MTE3>, <0>, <2>]  // 自动归还 B0，形成下轮 WAR 保护",
+      "caption": "A5 下通过 --enable-bufid_sync 启用独立 BufID 同步 Pass（与 --enable-insert-sync 互斥）。"
+    },
+    "pitfalls": [
+      "A2/A3 硬件不存在 BufID，针对 A3 编译时切勿强制生成 get_buf / rls_buf。"
+    ],
+    "related": [
+      "eventid",
+      "unit-flag",
+      "hazards",
+      "insertsync",
+      "double-buffering"
+    ]
+  },
+  "ffts-plus": {
+    "term": "FFTS+",
+    "full": "Fast Flow Task Scheduler Cross-Core Sync · A3 跨核同步",
+    "scope": "Ascend A2 / A3",
+    "aliases": [
+      "FFTS+",
+      "wait_flag_dev",
+      "ffts_cross_core_sync"
+    ],
+    "desc": "A2/A3 上 AIC 与 AIV 间的硬件跨核通知（mode2 广播/归约）。其局限在于对端执行 wait_flag_dev 等待时会冻结整个标量单元（SU），导致该核所有队列暂时停摆。",
+    "href": "ascend/#sec-a3",
+    "linkLabel": "查看 A3 FlashAttention 停顿",
+    "specs": [
+      {
+        "k": "适用代数",
+        "v": "Ascend A2 / A3 跨核同步硬件机制"
+      },
+      {
+        "k": "典型模式",
+        "v": "mode2：1 AIC 广播唤醒 2 AIV（C→V）或 2 AIV 归约唤醒 1 AIC（V→C）"
+      },
+      {
+        "k": "核心局限",
+        "v": "wait_flag_dev 直接阻塞整个 Scalar SU，MTE2/V/MTE3 全部无法超前发射"
+      },
+      {
+        "k": "A5 替代方案",
+        "v": "升级为 SC（32 路 Sub-Core 信号量，仅阻塞目标单条流水线）"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "1:2 异构核群的跨核接力",
+        "body": "因为 AIC 与 AIV 是物理分离的独立核（各有独立 Scalar），普通核内 EventID 无法跨核生效。A2/A3 借助 FFTS+ 硬件调度器发送跨核信号，配合 GM RingFIFO 完成 FlashAttention 等 CV Mix 算子的数据接力。"
+      },
+      {
+        "title": "为什么整核 SU 停顿伤性能",
+        "body": "当 AIV 等待 AIC 刚算出的第 k 块 Q@K^T 时，原本 AIV 的 MTE2 可以趁空档去预取其他向量参数或由 MTE3 写出第 k-1 块结果；但 wait_flag_dev 冻结了整个 Scalar 核，导致所有队列都被迫一起空转。"
+      }
+    ],
+    "example": {
+      "title": "A2/A3 FlashAttention 中 FFTS+ 跨核同步示意",
+      "lang": "cpp",
+      "code": "// AIC 写完 GM FIFO 后，广播唤醒 AIV0 + AIV1 (mode=2, flag_id=0)\nffts_cross_core_sync<PIPE_FIX>(0x2, 0);\n\n// AIV 侧等待（注意：此指令会阻塞整个 AIV Scalar SU 直到信号到达）\nwait_flag_dev(0);",
+      "caption": "使用高层 TPipe 时，编译器在 A3 后端自动生成 set_ffts_base_addr 与 FFTS+ 同步对。"
+    },
+    "pitfalls": [
+      "A2/A3 核内启动 FFTS+ 前必须先调用 set_ffts_base_addr 初始化硬件基址，否则跨核通知无效。",
+      "尽量缩短 wait_flag_dev 的等待空窗，通过合理排布双缓冲深度让 AIC 提前生产数据。"
+    ],
+    "related": [
+      "sc-semaphores",
+      "l2g2l-vs-l2l",
+      "tpipe",
+      "scalar-su",
+      "flashattention"
+    ]
+  },
+  "sc-semaphores": {
+    "term": "SC (32 Semaphores)",
+    "full": "Sub-Core Coordinator Semaphores · A5 核间信号量控制器",
+    "scope": "Ascend A5",
+    "aliases": [
+      "Sub-Core Coordinator",
+      "wait_intra_block",
+      "set_intra_block",
+      "SC (32 Semaphores)",
+      "SC 信号量",
+      "SC 32"
+    ],
+    "desc": "A5 新增的 32 路细粒度核间信号量（0–15 归 AIV0、16–31 归 AIV1）。wait_intra_block 仅阻塞目标单条流水线（如 PIPE_V），允许 MTE2 等其他流水线继续并发预取。",
+    "href": "ascend/#sec-a5",
+    "linkLabel": "查看 A5 SC 单流阻塞动图",
+    "specs": [
+      {
+        "k": "硬件代数",
+        "v": "Ascend A5 专属跨核协调硬件（取代 A3 FFTS+ 整核阻塞）"
+      },
+      {
+        "k": "信号量规模",
+        "v": "32 路硬件信号量：0–15 面向 AIV0，16–31 面向 AIV1"
+      },
+      {
+        "k": "核心突破",
+        "v": "单流水线精准阻塞（如只挂起 PIPE_V），Scalar SU 与 MTE2/MTE3 继续并发"
+      },
+      {
+        "k": "黄金搭档",
+        "v": "与 A5 FixPipe L0C→UB / UB→L1 片上直通（L2L）及 TPipe 协同工作"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "从“整核冻结”到“单流挂起”",
+        "body": "当 AIC 还在计算 Q@K^T 时，AIV 仅让 PIPE_V 在 wait_intra_block(PIPE_V, sem0) 上等待片上直通数据，而 Scalar SU 照常运行、MTE2 照常预取旁路偏置/掩码、MTE3 照常回写上一轮结果，极大压缩跨核同步气泡。"
+      }
+    ],
+    "example": {
+      "title": "A5 上 TPipe 降级为 L2L + SC 信号量",
+      "lang": "pto",
+      "code": "// AIC 侧：FixPipe L0C->UB 直通后释放 SC 信号量 sem0\npto.tpush_to_aiv %l0c_s {id = 0, split = 0}   // 底层触发 set_intra_block(sem0)\n\n// AIV 侧：仅阻塞 PIPE_V 等待 sem0，MTE2 可继续并发预取！\n%ub_s = pto.tpop_from_aic {id = 0, split = 0} // 底层触发 wait_intra_block(PIPE_V, sem0)",
+      "caption": "SC 信号量把跨核等待的粒度从“整个 AI Core”细化到了“单条硬件执行管道”。"
+    },
+    "pitfalls": [
+      "AIV0 与 AIV1 使用各自独立的信号量编号区间（0..15 与 16..31），手写底层同步时切勿交叉错配。"
+    ],
+    "related": [
+      "ffts-plus",
+      "l2g2l-vs-l2l",
+      "tpipe",
+      "scalar-su",
+      "flashattention"
+    ]
+  },
+  "mem-bar": {
+    "term": "mem_bar (VST_VLD)",
+    "full": "Vector Store-to-Load Memory Barrier · 向量访存保序栅栏",
+    "scope": "Ascend A5 / VPTO",
+    "aliases": [
+      "mem_bar",
+      "VST_VLD",
+      "VecScopeMemBar"
+    ],
+    "desc": "A5 上在 vsts（VReg 写 UB）与后续 vlds（UB 读入 VReg）存在地址重叠时插入的轻量级访存保序指令，确保标量/向量访存一致性；VPTO 中由 VecScopeMemBar Pass 自动插入。",
+    "href": "vpto/",
+    "linkLabel": "VPTO 专题（待更新）",
+    "specs": [
+      {
+        "k": "硬件代数",
+        "v": "Ascend A5 VReg Load/Store 架构专属"
+      },
+      {
+        "k": "典型参数",
+        "v": "VST_VLD（保证前序向量写 UB 对后续向量读 UB 可见）"
+      },
+      {
+        "k": "编译自动管理",
+        "v": "VPTO VecScopeMemBar Pass 在 pto.vecscope 边界自动插入"
+      },
+      {
+        "k": "对比 pipe_barrier",
+        "v": "比全管道排空轻量得多，仅保序向量访存单元（VLD/VST）"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "解决 VReg Load/Store 乱序可见性",
+        "body": "A5 向量核为了最大化吞吐允许向量读（vlds）与向量写（vsts）在访存队列中重叠推进。当后续 vlds 需要读取刚才 vsts 写入的同一 UB 区域，或 vecscope 退出移交给外部 MTE3 时，必须通过 mem_bar 确立严格先后顺序。"
+      },
+      {
+        "title": "VecScopeMemBar 自动插入策略",
+        "body": "VPTO 开发者无需手工到处塞 mem_bar：只要合理用 pto.vecscope 圈定物理 VReg 融合块，VecScopeMemBar 会自动在作用域出入口与潜在地址重叠点补齐最精简的栅栏。"
+      }
+    ],
+    "example": {
+      "title": "pto.vecscope 边界自动插入 mem_bar",
+      "lang": "pto",
+      "code": "pto.vecscope {\n  %v = pto.vlds %ptr_x : !pto.vreg<64xf32>\n  %o = pto.vadd %v, %v : !pto.vreg<64xf32>\n  pto.vsts %o, %ptr_y  : !pto.vreg<64xf32>\n  pto.mem_bar \"VST_VLD\"\n}",
+      "caption": "既保证 UB 内存一致性，又避免把不必要的全局屏障插进 vecscope 内部打断调度器交错。"
+    },
+    "pitfalls": [
+      "不要在每个 vadd 后盲目插 mem_bar：纯 VReg 到 VReg 的数据依赖由硬件寄存器记分板自动保序，只有经过 UB 内存中转时才需要。"
+    ],
+    "related": [
+      "vecscope",
+      "vreg",
+      "pipe-barrier",
+      "vpto"
+    ]
+  },
+  "double-buffering": {
+    "term": "Double Buffering (Ping-Pong)",
+    "full": "Ping-Pong Pipeline Overlap · 双缓冲流水掩盖",
+    "scope": "通用算子优化",
+    "aliases": [
+      "Double Buffering",
+      "Ping-Pong",
+      "双缓冲"
+    ],
+    "desc": "为同一逻辑 Tile 分配两块交替物理槽位（Buffer 0 / Buffer 1），使第 k+1 块的 MTE2 搬入、第 k 块的计算与第 k-1 块的 MTE3 写回在时间上完全重叠，隐藏访存延迟。",
+    "href": "ascend/#sec-mem",
+    "linkLabel": "查看 SIM A4 Ping-Pong 动图",
+    "specs": [
+      {
+        "k": "缓冲深度",
+        "v": "depth = 2（Ping-Pong 双槽，也可扩展至 3/4 槽 Multi-Tile）"
+      },
+      {
+        "k": "核心收益",
+        "v": "消除“搬完再算、算完再搬”的串行气泡，理论吞吐可逼近 max(T_dma, T_comp)"
+      },
+      {
+        "k": "空间代价",
+        "v": "目标片上缓冲区（UB / L1 / L0A / L0B）占用翻倍"
+      },
+      {
+        "k": "PTO IR 原语",
+        "v": "pto.alloc_multi_tile 或两份独立 alloc_tile + 交替 EventID / BufID"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "时间重叠原理",
+        "body": "单缓冲下，下一轮 MTE2 必须苦等当前轮计算完毕（WAR 依赖）才能覆盖同一片 SRAM。拆成 Ping(槽0) 与 Pong(槽1) 后，当计算单元在槽 0 忙碌时，DMA 可毫无阻碍地把下一块数据写入槽 1，实现流水线满载。"
+      },
+      {
+        "title": "需要配合独立同步槽位",
+        "body": "仅仅分配了两块内存还不够：Ping 与 Pong 必须绑定各自独立的 EventID（如 E0 与 E1）或 A5 BufID，否则两条流水线仍会在同一个事件槽上互相阻塞。"
+      }
+    ],
+    "example": {
+      "title": "使用 alloc_multi_tile 声明双缓冲槽",
+      "lang": "pto",
+      "code": "%mt_x = pto.alloc_multi_tile : !pto.multi_tile_buf<!pto.tile_buf<vec, 32x64xf16>, count=2>\n// 迭代 k 使用 slot = k % 2：MTE2 搬入 slot[k+1] 与 PIPE_V 计算 slot[k] 完全并发",
+      "caption": "双缓冲是昇腾核内算子性能调优中投入产出比最高的通用优化手段。"
+    },
+    "pitfalls": [
+      "若片上容量紧张，强行开启双缓冲而把单块尺寸砍得太小（导致每次 DMA 突发长度过短），反而可能降低整体带宽利用率，需结合实测权衡。"
+    ],
+    "related": [
+      "tiling",
+      "planmemory",
+      "hazards",
+      "eventid",
+      "bufid",
+      "mte"
+    ]
+  },
+  "tpipe": {
+    "term": "TPipe",
+    "full": "Cross-Core Tile Pipe (talloc / tpush / tpop / tfree)",
+    "scope": "Ascend CV Mix",
+    "aliases": [
+      "TPipe",
+      "talloc_to_aiv",
+      "tpush_to_aiv",
+      "tpop_from_aic",
+      "tfree_from_aic"
+    ],
+    "desc": "描述 AIC 与 AIV 之间异步生产者-消费者队列的高层原语（方向特化为 talloc_to_aiv / tpush_to_aiv / tpop_from_aic / tfree_from_aic 等），在 A3 降级为 GM RingFIFO + FFTS+，在 A5 降级为片上 L2L + SC。",
+    "href": "ascend/#sec-a5",
+    "linkLabel": "查看 FlashAttention IR 源码",
+    "specs": [
+      {
+        "k": "四步闭环原语",
+        "v": "TALLOC（申请空槽）→ TPUSH（推入数据）→ TPOP（取出消费）→ TFREE（归还空槽）"
+      },
+      {
+        "k": "跨核方向特化",
+        "v": "AIC→AIV（*_to_aiv / *_from_aic）与 AIV→AIC（*_to_aic / *_from_aiv）"
+      },
+      {
+        "k": "A3 降级目标",
+        "v": "GM RingFIFO 环形显存队列 + FFTS+ 跨核同步"
+      },
+      {
+        "k": "A5 降级目标",
+        "v": "FixPipe L0C→UB / MTE3 UB→L1 片上直通（L2L）+ SC 信号量"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "屏蔽代际硬件差异的高层队列抽象",
+        "body": "手写跨核 CV Mix 算子最痛苦的是在 A3 和 A5 之间重写两套完全不同的缓冲区与跨核同步逻辑。TPipe 将跨核数据流抽象为有界环形管道，开发者只需按标准四步闭环书写一次，编译器按目标架构自动选择 L2G2L 或 L2L 物理实现。"
+      },
+      {
+        "title": "VPTO Bridge 默认支持",
+        "body": "在 VPTO 后端中，--vpto-bridge-policy 默认开启 pipe 桥接，确保含 TPipe 跨核通信的混合算子在 VPTO 路径下也能无缝端到端链接运行。"
+      }
+    ],
+    "example": {
+      "title": "TPipe 标准生产者-消费者四步闭环",
+      "lang": "pto",
+      "code": "// 生产者 (AIC)\npto.talloc_to_aiv {id = 0, split = 0}\npto.tmatmul ins(%l0a, %l0b) outs(%l0c)\npto.tpush_to_aiv %l0c {id = 0, split = 0}\n\n// 消费者 (AIV)\n%ub_s = pto.tpop_from_aic {id = 0, split = 0} : !pto.tile_buf<vec, 32x64xf32>\n// ... 在 UB/VReg 中计算 Softmax ...\npto.tfree_from_aic {id = 0, split = 0}",
+      "caption": "四步原语必须严格成对调用：缺一次 tfree 会导致环形队列满载后永久死锁。"
+    },
+    "pitfalls": [
+      "生产者每次 talloc/tpush 必须与消费者侧的 tpop/tfree 次数完全一致，循环早退或条件分支跳过时尤其容易引发跨核死锁。"
+    ],
+    "related": [
+      "l2g2l-vs-l2l",
+      "ffts-plus",
+      "sc-semaphores",
+      "flashattention",
+      "aic",
+      "aiv"
+    ]
+  }
+}

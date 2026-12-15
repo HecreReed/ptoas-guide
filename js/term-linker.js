@@ -2,9 +2,7 @@
 // Highlights glossary terms in blue (<a class="term-ref">) across prose and jumps to /glossary/<slug>/
 'use strict';
 
-(function () {
-  if (typeof GLOSSARY_TERMS === 'undefined' || !Array.isArray(GLOSSARY_TERMS)) return;
-
+glossaryReady.then(() => {
   function detectRootPrefix() {
     const attr = document.body && document.body.getAttribute('data-root');
     if (attr) return attr.endsWith('/') ? attr : attr + '/';
@@ -276,4 +274,4 @@
   window.linkGlossaryTerms = linkGlossaryTerms;
   window.observeGlossaryDynamicProse = observeDynamicProse;
   window.detectGlossaryRootPrefix = detectRootPrefix;
-})();
+});

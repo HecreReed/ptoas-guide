@@ -1,0 +1,210 @@
+{
+  "tmatmul": {
+    "api": "TMATMUL(dst, a, b)",
+    "purpose": "Cube 单元核心矩阵乘法（覆写累加器）：`L0C = L0A × L0B`。",
+    "operands": "输入：`%a`（`loc=left` L0A，`M×K`）+ `%b`（`loc=right` L0B，`K×N`）；输出：`%dst`（`loc=acc` L0C，`M×N`，通常 FP32/INT32）。",
+    "semantics": "驱动 Ascend AIC Cube 16×16 脉动阵列完成矩阵乘。用于 K 维循环的第一轮（清空旧 L0C）；后续 K 块累加请用 `pto.tmatmul.acc`。",
+    "rules": [
+      "操作数必须已在 `L0A`/`L0B`（通过 `tload(→L1)` + `tmov/textract(L1→L0)` 就位）",
+      "维度 `M, K, N` 需满足硬件分形块要求（f16/bf16 通常 16 对齐）",
+      "VPTO 路径可走 `ExpandTileOp → pto.mad`，或通过 `--vpto-bridge-policy` 切到 C++ Bridge"
+    ],
+    "tip": "记住 Ascend Cube 数据通路：`GM →(MTE2) L1 →(MTE1) L0A/L0B →(M) L0C →(FIX) GM/UB`。",
+    "stmt": "pto.tmatmul ins(%l0a, %l0b) outs(%l0c)",
+    "module": "func.func @demo_tmatmul() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n  %a = pto.alloc_tile : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>\n  %b = pto.alloc_tile : !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=col_major, fractal=512, pad=0>\n  %c = pto.alloc_tile : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n  pto.tmatmul ins(%a, %b : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>, !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=col_major, fractal=512, pad=0>)\n              outs(%c : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>)\n  return\n}",
+    "cpp": "TMATMUL(c, a, b); // PIPE_M: 首次乘加，清零 L0C",
+    "vpto": "// VPTO 路径展开为 pto.mad (mad_raw / UnitFlag)",
+    "diffSummary": "A3 L0C=128KB (FP16/BF16/INT8) + EventID；A5 L0C=256KB (2×) + FP8 原生支持 + BufID + FixPipe L0C→UB 直通",
+    "a3": {
+      "operands": "输入：`ins(%l0a : left, %l0b : right)`（支持 `f16`/`bf16`/`i8`/`f32`）；输出：`outs(%l0c : acc, 128KB 上限)`。",
+      "semantics": "A3 Cube 16×16×16 阵列清零并计算 `L0C = A × B`。受限于 128 KB L0C，FP32 输出块上限为 32K 元素（如 128×256 单缓冲或 128×128 双缓冲）；写回经 FixPipe + Unit Flag，但不支持直通 UB。",
+      "rules": [
+        "A3 L0C 上限 **128 KB**，支持 FP16/BF16/INT8/FP32（**不支持原生 FP8/FP4**）",
+        "K 维首步用 `tmatmul`，后续用 `tmatmul.acc`；与 FixPipe 间用 2-bit Unit Flag 握手",
+        "L0A/L0B K 维循环复用须通过 `EventID(M→MTE1)` 保护 WAR"
+      ],
+      "tip": "A3 上若结果需要立刻交给 AIV 做 Softmax（如 FlashAttention），必须经 FixPipe 写回 GM RingFIFO（L2G2L）。",
+      "module": "module attributes {\"pto.device-spec\" = \"Ascend910B3\"} {\n  func.func @demo_tmatmul_a3() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n    // A3: L0A=64KB (ZZ), L0B=64KB (ZN), L0C=128KB (FP16/BF16/INT8)\n    %l0a = pto.alloc_tile : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>\n    %l0b = pto.alloc_tile : !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=col_major, fractal=512, pad=0>\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    pto.tmatmul ins(%l0a, %l0b : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>, !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=col_major, fractal=512, pad=0>) outs(%l0c : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>)\n    return\n  }\n}",
+      "cpp": "// Ascend A3 EmitC (L0C=128KB · Unit Flag M->FIX · EventID M->MTE1)\nTMATMUL(l0c, l0a, l0b); // 单 K 块直接以 AccPhase::Final 置位 Unit Flag",
+      "vpto": "// A3 VPTO: cube mad (dav-c220-cube, L0C=128KB)"
+    },
+    "a5": {
+      "operands": "输入：`ins(%l0a, %l0b)`（A5 L0A 为 NZ `ColMajor/RowMajor`，L0B 为 ZN `RowMajor/ColMajor`，**新增原生 FP8**）；输出：`outs(%l0c : acc, 256KB 上限)`。",
+      "semantics": "A5 L0C 容量翻倍至 **256 KB**，可承载更大 M×N 分块提升算术强度；完成后既可经 FixPipe (4KB FP) 写 GM，也可经 FixPipe 片上直通 AIV UB（L2L），配合 32-Slot BufID 无锁轮转。",
+      "rules": [
+        "A5 L0C 扩容至 **256 KB**（支持 128×128×FP32 双缓冲），支持原生 FP8 乘加",
+        "若需 OCP MXFP8/MXFP4 微缩放乘加请用 `pto.tmatmul.mx`",
+        "与 AIV 衔接时可经 FixPipe L0C→UB 直通，零 GM 往返"
+      ],
+      "tip": "A5 上充分利用 256 KB L0C 放大 M×N 输出块，可显著抬高 GEMM 算术强度逼近 Roofline 屋顶。",
+      "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tmatmul_a5() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n    // A5: L0A(NZ) / L0B(ZN), L0C=256KB (翻倍!), 原生支持 FP8 + FixPipe L0C->UB 直通\n    %l0a = pto.alloc_tile : !pto.tile_buf<loc=left, dtype=f8E4M3FN, rows=64, cols=128, v_row=64, v_col=128, blayout=col_major, slayout=row_major, fractal=512, pad=0>\n    %l0b = pto.alloc_tile : !pto.tile_buf<loc=right, dtype=f8E4M3FN, rows=128, cols=64, v_row=128, v_col=64, blayout=row_major, slayout=col_major, fractal=512, pad=0>\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    pto.tmatmul ins(%l0a, %l0b : !pto.tile_buf<loc=left, dtype=f8E4M3FN, rows=64, cols=128, v_row=64, v_col=128, blayout=col_major, slayout=row_major, fractal=512, pad=0>, !pto.tile_buf<loc=right, dtype=f8E4M3FN, rows=128, cols=64, v_row=128, v_col=64, blayout=row_major, slayout=col_major, fractal=512, pad=0>) outs(%l0c : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>)\n    return\n  }\n}",
+      "cpp": "// Ascend A5 EmitC (L0C=256KB · 原生 FP8 · 支持 BufID + L2L)\nTMATMUL(l0c, l0a, l0b); // 后续可经 TMOV(ub, l0c) 直通 UB",
+      "vpto": "// A5 VPTO: pto.mad (dav-c310-cube, L0C=256KB)"
+    }
+  },
+  "tmatmul.acc": {
+    "api": "TMATMUL_ACC(dst, acc_in, a, b)",
+    "purpose": "Cube 累加矩阵乘：`L0C += L0A × L0B`，用于 K 维分块循环的后续迭代。",
+    "operands": "输入：原累加器 `%acc` + `%a`（L0A）+ `%b`（L0B）；输出：`%dst`（同一块 L0C）。",
+    "semantics": "保留 L0C 中的已有部分和并继续累加，循环结束后只做一次 FixPipe 写回，极大减少写带宽和精度损失。",
+    "rules": [
+      "首次进入 K 循环须先用 `tmatmul` 或 `tmatmul.bias` 初始化 L0C",
+      "通过 `accPhase` 属性配合硬件 UnitFlag 自动实现 `M → FIX` 零气泡流水"
+    ],
+    "tip": "标准 K 循环结构：`k == 0` 调 `tmatmul`，`k > 0` 调 `tmatmul.acc`。",
+    "stmt": "pto.tmatmul.acc ins(%l0c, %l0a, %l0b) outs(%l0c)",
+    "module": "// 在 scf.for K 维循环中：\n// k == 0 -> pto.tmatmul ins(%a, %b) outs(%c)\n// k >  0 -> pto.tmatmul.acc ins(%c, %a, %b) outs(%c)",
+    "cpp": "TMATMUL_ACC(c, c, a, b); // PIPE_M: L0C += L0A * L0B",
+    "vpto": "// VPTO 路径展开为 pto.mad_acc",
+    "diffSummary": "A3 L0C 128KB + EventID K-loop WAR；A5 L0C 256KB + BufID K-loop 无锁轮转",
+    "a3": {
+      "rules": [
+        "A3 L0C 上限 128 KB，K 循环中用 `EventID(M→MTE1)` 保护 L0A/L0B WAR",
+        "末轮 K 切片置位 Unit Flag 通知 FixPipe"
+      ]
+    },
+    "a5": {
+      "rules": [
+        "A5 L0C 上限 256 KB，支持更大分块累加与原生 FP8",
+        "可配合 32-Slot BufID 无缝重叠下轮 MTE1 预取与当前 Cube 累加"
+      ]
+    }
+  },
+  "tmatmul.bias": {
+    "api": "TMATMUL_BIAS(dst, a, b, bias)",
+    "purpose": "带 Bias 初始化的 Cube 矩阵乘：`L0C = L0A × L0B + bias`，零额外周期融合线性层偏置。",
+    "operands": "输入：`%a`（L0A）+ `%b`（L0B）+ `%bias`（`loc=bias` Bias Table，1×N）；输出：`%dst`（L0C）。",
+    "semantics": "硬件在矩阵乘初始周期直接把 Bias Table（BT）加载进累加器，省去后续专门拉起 Vector 核做加偏置。",
+    "rules": [
+      "`%bias` 需先通过 `tmov` 搬到 `loc=bias` 空间",
+      "仅在 K 循环首轮使用，后续轮次接 `tmatmul.acc`"
+    ],
+    "tip": "凡是 Linear + Bias，优先用 `tmatmul.bias` 硬件融合。",
+    "stmt": "pto.tmatmul.bias ins(%l0a, %l0b, %bt) outs(%l0c)",
+    "module": "// 先把 bias 从 L1 搬到 Bias Table (loc=bias)\n// pto.tmatmul.bias ins(%a, %b, %bias) outs(%c)",
+    "cpp": "TMATMUL_BIAS(c, a, b, bias); // PIPE_M: L0C = L0A * L0B + bias",
+    "vpto": "// VPTO 路径展开为 pto.mad_bias",
+    "diffSummary": "A3 BT Buffer 仅 1 KB（最多 256×f32）；A5 BT Buffer 翻四倍至 4 KB（最多 1024×f32）",
+    "a3": {
+      "operands": "输入：`ins(%l0a, %l0b, %bt)`，其中 `%bt` 位于 **1 KB BT Buffer**（`loc=bias`，最多容纳 256 个 FP32 偏置）；输出：`outs(%l0c)`。",
+      "rules": [
+        "A3 BT Buffer 容量仅 **1 KB（64B 对齐）**，单次 N 分块超过 256×FP32 时须分段加载",
+        "偏置须先由 MTE1 从 L1 搬入 BT Buffer"
+      ]
+    },
+    "a5": {
+      "operands": "输入：`ins(%l0a, %l0b, %bt)`，其中 `%bt` 位于 **4 KB BT Buffer**（扩容 4×，单次可存 1024 个 FP32 偏置）；输出：`outs(%l0c)`。",
+      "rules": [
+        "A5 BT Buffer 扩容至 **4 KB**（单次可容纳 1024 个 FP32 偏置），覆盖大 N 分块 Bias 融合",
+        "配合 256 KB L0C 进一步放大矩阵乘输出块"
+      ]
+    }
+  },
+  "tmatmul.mx": {
+    "api": "TMATMUL_MX(dst, a, a_scale, b, b_scale)",
+    "purpose": "A5 微缩放（MXFP8 / MXFP4）硬件块缩放矩阵乘：在 Cube 阵列内部逐 32-K 块应用 E8M0 指数缩放并累加为 FP32。",
+    "operands": "输入：`%a`（L0A FP8/FP4）+ `%a_scale`（`loc=scaling`, `!pto.f8E8M0`, ZZ `fractal=32`）+ `%b`（L0B）+ `%b_scale`（`loc=scaling`, `!pto.f8E8M0`, NN `fractal=32`）；输出：`%dst`（L0C FP32）。同族还有 `.acc` 与 `.bias`。",
+    "semantics": "A5 Cube 硬件原生支持块缩放乘加，吞吐翻倍且避免 FP8 全局缩放导致的动态范围塌陷。",
+    "rules": [
+      "仅支持 A5 及以上架构",
+      "A/B 缩放因子需先转为硬件要求的 ZZ/NN 分形布局并位于独立 scale 缓冲",
+      "注：A6 的 HiF4 三级缩放（`TMATMUL_MX_HIF4`）在 `ptoas` 尚未接入"
+    ],
+    "tip": "与 `pto.tquant.mx` 直接配对，构成 A5 原生 MXFP8/MXFP4 算子链路。",
+    "stmt": "pto.tmatmul.mx ins(%a, %sa, %b, %sb) outs(%c)",
+    "module": "// A5 MXFP8 Cube 矩阵乘\n// pto.tmatmul.mx ins(%l0a, %l0a_scale, %l0b, %l0b_scale) outs(%l0c)",
+    "cpp": "TMATMUL_MX(l0c, l0a, l0a_scale, l0b, l0b_scale); // A5 硬件块缩放乘加",
+    "vpto": "// VPTO 路径展开为 pto.mad_mx / pto.mad_mx_acc",
+    "diffSummary": "A5 专属硬件能力（A3 不支持）→ A3 替代方案：FP16/BF16/INT8 常规 pto.tmatmul（或先在 AIV 反量化至 FP16）",
+    "a3": {
+      "supported": false,
+      "compatBadge": "A2/A3 不支持 · 见替代方案",
+      "purpose": "【Ascend A2/A3 不支持此硬件 Op】A5 Cube 原生 OCP MXFP8/MXFP4 微缩放矩阵乘，直接消费 ScaleL/ScaleR 中的 E8M0 块指数。 在 A3 上需改用：FP16/BF16/INT8 常规 pto.tmatmul（或先在 AIV 反量化至 FP16）。",
+      "operands": "【A3 无此原生指令】A3 无 `ScaleL`/`ScaleR` 专用缓存，也不支持 FP8/FP4 Cube 乘加；A3 只能向 `pto.tmatmul` 喂入 `f16`/`bf16`/`i8` 的 `L0A`/`L0B`。",
+      "semantics": "【A3 替代实现】若权重以低比特存放，A3 需先在 AIV UB 中用 `tdequant` 反量化为 FP16/BF16，经 GM/L1 再送入 AIC 执行常规 `tmatmul`。",
+      "rules": [
+        "Ascend A2/A3 **无 ScaleL / ScaleR 缓存**，编译 `tmatmul.mx` 会直接报错",
+        "A3 替代方案：`tmatmul`（FP16/BF16/INT8），权重压缩需 AIV 先反量化",
+        "切回「Ascend A5」查看 ScaleL/ScaleR 同步喂入 Cube MX 动图"
+      ],
+      "tip": "A5 相对 A3 在低比特推理上的最大代际红利之一，正是 `tmatmul.mx` 免除了 A3 的 UB 反量化瓶颈。",
+      "module": "module attributes {\"pto.device-spec\" = \"Ascend910B3\"} {\n  func.func @fallback_matmul_a3() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n    // A3 不支持 tmatmul.mx -> 退化为 FP16/BF16 常规 tmatmul (L0A=ZZ, L0B=ZN)\n    %l0a = pto.alloc_tile : !pto.tile_buf<loc=left,  dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>\n    %l0b = pto.alloc_tile : !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=col_major, fractal=512, pad=0>\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc,   dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    pto.tmatmul ins(%l0a, %l0b : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>, !pto.tile_buf<loc=right, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=col_major, fractal=512, pad=0>) outs(%l0c : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>)\n    return\n  }\n}",
+      "cpp": "// Ascend A3 替代方案：FP16/BF16/INT8 常规矩阵乘（无 ScaleL/ScaleR）\nTMATMUL(l0c, l0a_fp16, l0b_fp16);",
+      "vpto": "// --pto-arch=a3 (dav-c220): A3 无原生 tmatmul.mx 指令，需在前端/展开阶段降级为上方替代组合"
+    },
+    "a5": {
+      "supported": true,
+      "compatBadge": "Ascend A5 原生硬件指令",
+      "diffNote": "Ascend A5 专属原生能力（--pto-arch=a5 / dav-c310）；若需兼容 A2/A3，请切换上方“Ascend A3”查看等价替代实现。"
+    }
+  },
+  "tgemv": {
+    "api": "TGEMV(dst, lhs, rhs) / TGEMV_ACC / TGEMV_BIAS",
+    "purpose": "专为 `M=1`（或极小 batch Decode 阶段）优化的矩阵-向量乘法指令（同族含 `.acc` / `.bias`）。",
+    "operands": "输入：左向量/矩阵 `%lhs` + 右矩阵 `%rhs`；输出：`%dst`（L0C）。",
+    "semantics": "相比强行把 `M=1` 补零到 `M=16` 调 `tmatmul`，`tgemv` 减少无效计算和 L0 搬运开销，专为大模型自回归 Decode 阶段优化。",
+    "rules": [
+      "A3 与 A5 均支持（A5 额外提供 `tgemv.mx` 低比特微缩放版）",
+      "最新 `pto-isa` 新增可配置 `scaleab` 选项"
+    ],
+    "tip": "LLM Decode 阶段 `batch=1~8` 时，`tgemv` 是提升单 token 延迟的关键指令。",
+    "stmt": "pto.tgemv ins(%vec_a, %mat_b) outs(%l0c)",
+    "module": "// A5 Decode GEMV (M=1)\n// pto.tgemv ins(%lhs, %rhs) outs(%dst)",
+    "cpp": "TGEMV(dst, lhs, rhs);",
+    "vpto": "// VPTO 路径展开为定制 M=1 mad 序列",
+    "diffSummary": "A3 与 A5 均支持 pto.tgemv（FP16/BF16/INT8）；A5 额外提供 256KB L0C、原生 FP8 与低比特 tgemv.mx",
+    "a3": {
+      "operands": "输入：左向量/小 M Tile `%lhs`（L0A）+ 右矩阵 `%rhs`（L0B）；输出：`%dst`（L0C, 128KB 上限）。",
+      "semantics": "A3 上支持 `pto.tgemv` / `TGEMV`（FP16/BF16/INT8）面向小 batch Decode 乘加；不支持原生 FP8/FP4 或 `tgemv.mx`。",
+      "rules": [
+        "A3 支持 `tgemv`（FP16/BF16/INT8），L0C 上限 128 KB",
+        "低比特 MX 推理需先反量化，无法直接用 `tgemv.mx`"
+      ],
+      "tip": "A3 上 Decode 阶段可直接用 `tgemv`；升级到 A5 后可切 `tgemv.mx` 进一步省权重 HBM 带宽。"
+    },
+    "a5": {
+      "operands": "输入：`%lhs`（L0A）+ `%rhs`（L0B，新增 FP8）；输出：`%dst`（L0C, 256KB 上限）。",
+      "semantics": "A5 扩容 L0C 至 256 KB 并新增原生 FP8 及 `tgemv.mx` 微缩放块矩阵-向量乘。",
+      "rules": [
+        "A5 支持常规 `tgemv` 及低比特微缩放 `tgemv.mx`",
+        "结合 32-Slot BufID 隐藏 K 维预取延迟"
+      ]
+    }
+  },
+  "tgemv.mx": {
+    "api": "TGEMV_MX(dst, a, a_scale, b, b_scale)",
+    "purpose": "带 E8M0 微缩放因子的 MXFP8/MXFP4 矩阵-向量乘法（同族含 `.acc` / `.bias`），面向低比特 Decode 推理。",
+    "operands": "输入：`%a, %a_scale, %b, %b_scale`；输出：`%dst`（L0C）。",
+    "semantics": "结合 `tgemv` 的小 M 低开销和 MXFP8/MXFP4 的权重带宽压缩（4-bit/8-bit 减半或四分之一 HBM 读取），直击 Decode 内存带宽瓶颈。",
+    "rules": [
+      "仅支持 A5 架构",
+      "缩放因子布局与 `tmatmul.mx` 一致"
+    ],
+    "tip": "Decode 阶段几乎 100% 是 HBM 带宽瓶颈，`tgemv.mx` 是 A5 低比特推理主力。",
+    "stmt": "pto.tgemv.mx ins(%a, %sa, %b, %sb) outs(%dst)",
+    "module": "// A5 MXFP8/MXFP4 Decode GEMV\n// pto.tgemv.mx ins(%a, %sa, %b, %sb) outs(%dst)",
+    "cpp": "TGEMV_MX(dst, a, sa, b, sb);",
+    "vpto": "// VPTO 路径展开为 MX M=1 mad_mx 序列",
+    "diffSummary": "A5 专属硬件能力（A3 不支持）→ A3 替代方案：AIV 反量化权重至 FP16 + 常规 tmatmul(M=16) 或 AIV 乘加归约",
+    "a3": {
+      "supported": false,
+      "compatBadge": "A2/A3 不支持 · 见替代方案",
+      "purpose": "【Ascend A2/A3 不支持此硬件 Op】A5 OCP MXFP8/MXFP4 矩阵-向量乘，直接以压缩态加速 Decode。 在 A3 上需改用：AIV 反量化权重至 FP16 + 常规 tmatmul(M=16) 或 AIV 乘加归约。",
+      "operands": "【A3 无此原生指令】A3 既无 `tgemv` 也无 `ScaleL/ScaleR` MX 硬件；权重须先在 AIV 解包为 FP16/BF16。",
+      "semantics": "【A3 替代实现】A3 上做权重量化 Decode 需在 UB 执行 `tdequant` 解包后算 `tmul + trowsum` 或送入 `tmatmul`。",
+      "rules": [
+        "Ascend A2/A3 不支持 `tgemv.mx` 与 OCP MXFP4/MXFP8",
+        "A3 替代方案：AIV `tdequant` + 常规 `tmatmul` / 向量归约"
+      ],
+      "tip": "Decode 阶段严重受限于 HBM 带宽，A5 `tgemv.mx` 可免反量化直接释放 4× 权重压缩红利。",
+      "module": "// A3 不支持 tgemv.mx：请改用 AIV tdequant(weight -> f16) + tmatmul(M=16)",
+      "cpp": "// Ascend A3 替代方案\nTDEQUANT(w_f16, w_int8, scale); // 先在 UB 反量化\n// 再走常规矩阵乘或向量点积",
+      "vpto": "// --pto-arch=a3 (dav-c220): A3 无原生 tgemv.mx 指令，需在前端/展开阶段降级为上方替代组合"
+    },
+    "a5": {
+      "supported": true,
+      "compatBadge": "Ascend A5 原生硬件指令",
+      "diffNote": "Ascend A5 专属原生能力（--pto-arch=a5 / dav-c310）；若需兼容 A2/A3，请切换上方“Ascend A3”查看等价替代实现。"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+# PTOAS Guide
+
+> 昇腾编译器、算子与交互示例。公开站点使用 GitHub Pages。
+
+- [源代码](https://github.com/HecreReed/ptoas-guide)
+- [协作说明](https://github.com/HecreReed/ptoas-guide/blob/main/AGENTS.md)
+- [算子与架构](https://hecrereed.github.io/ptoas-guide/ascend/)
+- [术语](https://hecrereed.github.io/ptoas-guide/glossary/)
+- [文档索引](https://hecrereed.github.io/ptoas-guide/docs/manifest.json)
+
+在仓库根目录运行 `node tools/guide.mjs find '<完整页面 URL>'` 获取正文、动图和交互代码的位置。运行 `node tools/guide.mjs check` 检查修改。发布需要 GitHub 仓库写权限。

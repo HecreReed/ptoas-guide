@@ -1,0 +1,704 @@
+{
+  "mlir": {
+    "term": "MLIR",
+    "full": "Multi-Level Intermediate Representation · 多层中间表示框架",
+    "scope": "现代 AI 编译器",
+    "aliases": [
+      "MLIR"
+    ],
+    "desc": "LLVM 生态下的可扩展编译器基础设施，允许通过自定义 Dialect、Type 与 Pass 渐进式降低抽象层次（从高层张量/Tile 逐级降级至硬件指令或 LLVM IR）。",
+    "href": "",
+    "linkLabel": "",
+    "specs": [
+      {
+        "k": "设计理念",
+        "v": "渐进式降级（Progressive Lowering），拒绝“一刀切”单一 IR"
+      },
+      {
+        "k": "核心扩展单元",
+        "v": "Dialect（方言）、Operation（操作）、Type/Attr（类型与属性）、Pass（遍）"
+      },
+      {
+        "k": "PTOAS 实践",
+        "v": "高层 PTO Tile IR →（EmitC 路径）C++ 源码 或（VPTO 路径）VMI → VPTO → LLVM 19"
+      },
+      {
+        "k": "调试工具",
+        "v": "pto-test-opt 支持逐 Pass 打印与验证每一步 IR 变换结果"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "把优化放在最合适的抽象层做",
+        "body": "内存规划（PlanMemory）、同步插入（InsertSync）在高层 Tile IR 上看清了整块语义，远比在底层汇编做容易；而 256B VReg 布局求解（VMIPAT）和指令交错（VPTOScheduler）则放在中/低层 VMI/VPTO 做，各司其职。"
+      }
+    ],
+    "example": {
+      "title": "使用 pto-test-opt 逐 Pass 观察 MLIR 渐进降级",
+      "lang": "bash",
+      "code": "pto-test-opt --pto-plan-memory --pto-insert-sync kernel.pto\n# 或观察 VPTO 原生管线：\npto-test-opt --pto-expand-tile-op --pto-vmi-layout-assignment --pto-vmi-to-vpto kernel.pto",
+      "caption": "每一级 IR 都具备人类可读的文本格式和静态 Verifier 合法性校验。"
+    },
+    "pitfalls": [
+      "跨层降级时若在过早阶段丢失高层语义（如提前打散 2D Tile 形状），会让后续硬件指令选择与布局求解变得异常困难。"
+    ],
+    "related": [
+      "dialect-op-pass",
+      "ssa",
+      "emitc",
+      "vpto",
+      "vmi",
+      "ptodsl"
+    ]
+  },
+  "dialect-op-pass": {
+    "term": "Dialect / Op / Pass",
+    "full": "MLIR 方言 / 算子操作 / 编译遍",
+    "scope": "MLIR 基础概念",
+    "aliases": [
+      "Dialect / Op / Pass",
+      "Dialect"
+    ],
+    "desc": "Dialect 是命名空间（如 pto、vmi、vpto）；Op 是方言内的具体操作指令（如 pto.tmatmul）；Pass 是对 IR 执行分析或改写的转换阶段（如 PlanMemory、InsertSync）。",
+    "href": "",
+    "linkLabel": "",
+    "specs": [
+      {
+        "k": "Dialect (方言)",
+        "v": "一组相关 Op、Type 与 Attribute 的命名空间集合（如 pto / scf / arith）"
+      },
+      {
+        "k": "Op (操作)",
+        "v": "IR 中的基本指令节点，带有操作数、属性、结果值与静态合法性校验器"
+      },
+      {
+        "k": "Pass (编译遍)",
+        "v": "遍历 IR 模块并执行分析（如活跃度）或转换（如布局分配、同步插入）的独立模块"
+      },
+      {
+        "k": "组合方式",
+        "v": "多个 Pass 串联成 Pass Pipeline，由 ptoas Driver 按目标后端自动组装"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "模块化复用的编译器架构",
+        "body": "在 PTOAS 中，EmitC 与 VPTO 共用前端的 PTO Tile Dialect 与部分通用分析 Pass；之后 EmitC 接入 PlanMemory/InsertSync/EmitC Pass，而 VPTO 接入 ExpandTileOp/VMIPAT/VPTOScheduler Pass，大幅降低多后端维护成本。"
+      }
+    ],
+    "example": {
+      "title": "一条典型 MLIR Op 的构成解剖",
+      "lang": "pto",
+      "code": "// 结果 SSA 值    方言.操作名       操作数            静态类型签名\n%res =           pto.vmi.vadd     %a, %b          : !pto.vmi.vreg<64xf32>",
+      "caption": "每条 Op 自带强类型签名与 Verifier，编译期即可拦截非法的内存域或形状不匹配。"
+    },
+    "pitfalls": [
+      "修改 IR 时若破坏了某条 Op 的 Verifier 约束（例如将 L0C Tile 传给 Vector Op），Pass 结束后 MLIR 会立即报错中止，便于第一时间定位问题。"
+    ],
+    "related": [
+      "mlir",
+      "ssa",
+      "planmemory",
+      "insertsync",
+      "vmipat"
+    ]
+  },
+  "ssa": {
+    "term": "SSA",
+    "full": "Static Single Assignment · 静态单赋值形式",
+    "scope": "编译器基础",
+    "aliases": [
+      "Static Single Assignment",
+      "SSA"
+    ],
+    "desc": "IR 中每个虚拟变量（如 %vx、%ve）只被赋值一次的表示形式，极大简化数据流分析、活跃区间计算、公共子表达式消除与寄存器分配。",
+    "href": "",
+    "linkLabel": "",
+    "specs": [
+      {
+        "k": "核心不变式",
+        "v": "每个值（%v）在词法上只有一个定义点（Def），可被多处使用（Use）"
+      },
+      {
+        "k": "数据流优势",
+        "v": "Use-Def 链显式可见，使死代码消除、指令重排与 Remat 分析极其高效"
+      },
+      {
+        "k": "Tile IR 混合形态",
+        "v": "DPS（Destination-Passing Style）Buffer 语义与 SSA 值语义共存"
+      },
+      {
+        "k": "VPTO 寄存器层",
+        "v": "VMI 与 VPTO 的 !pto.vreg 全程保持纯 SSA 值语义，直至 LLVM 寄存器分配"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "为什么 VMI/VPTO 坚持纯 SSA 向量值",
+        "body": "在纯 SSA 形式下，%v2 = pto.vadd %v0, %v1 不产生任何隐藏内存副作用，VMIPAT 布局求解器与 VPTOScheduler 可以轻松追踪每个值的精确生命周期与重算代价；而在高层 Tile Buffer（如 !pto.tile_buf）上因为显式表示可复用片上内存，所以采用 ins/outs 目标传递形式（DPS）。"
+      }
+    ],
+    "example": {
+      "title": "纯 SSA 值语义（VReg）vs DPS 内存语义（TileBuf）",
+      "lang": "pto",
+      "code": "// 1. 纯 SSA 值语义：每个结果都是不可变新值\n%v1 = pto.vadd %v0, %bias : !pto.vreg<64xf32>\n%v2 = pto.vmul %v1, %scale : !pto.vreg<64xf32>\n\n// 2. DPS 内存语义：显式指定写入的片上缓冲区 outs(...)\npto.tadd ins(%ub_a, %ub_b) outs(%ub_dst)",
+      "caption": "理解 SSA 值与 DPS 缓冲区的区别，就能看懂为何 Tile IR 需要 PlanMemory 而 VReg 层由寄存器分配器接管。"
+    },
+    "pitfalls": [
+      "对同一个 !pto.tile_buf 进行原地覆盖（outs == ins）时，不能仅靠 SSA Use-Def 判断依赖，必须考虑内存别名（Alias）与写入顺序。"
+    ],
+    "related": [
+      "mlir",
+      "dialect-op-pass",
+      "vmi",
+      "vreg",
+      "remat"
+    ]
+  },
+  "emitc": {
+    "term": "EmitC Backend",
+    "full": "C++ Source Emission Backend · C++ 源码生成后端",
+    "scope": "Ascend A3 / A5",
+    "aliases": [
+      "EmitC Backend",
+      "EmitC"
+    ],
+    "desc": "将 Tile IR 经由 PlanMemory 与 InsertSync 降级后，直接输出可读、可人工审计的 pto-isa C++ 源码，再交由 BiSheng 编译器生成设备端目标文件。",
+    "href": "ascend/",
+    "linkLabel": "进入 Ascend EmitC 指南",
+    "specs": [
+      {
+        "k": "核心管线",
+        "v": "PTO Tile IR → PlanMemory → InsertSync → EmitC → pto-isa C++ → BiSheng → .o"
+      },
+      {
+        "k": "覆盖范围",
+        "v": "手册精选 118 个高频 Ascend Op（完整覆盖 Cube/Vector/TPipe/Comm；编译器支持 400+ Pattern）"
+      },
+      {
+        "k": "核心优势",
+        "v": "生成的 C++ 源码可读可调试、与成熟 pto-isa 模板生态完全兼容"
+      },
+      {
+        "k": "对比 VPTO",
+        "v": "无需等待 C++ 模板实例化耗时且需极深 VReg 融合时，可切换到 VPTO 或 Mixed Fatobj"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "面向工程可审计性的源码生成",
+        "body": "EmitC 后端把每条 Tile Op 精确映射为 pto-isa C++ 内联模板（如 TLOAD / TMATMUL / TASSIGN / set_flag），算法与算子工程师可以直接阅读生成的 .cpp 源码核对同步、偏移与性能热点。"
+      },
+      {
+        "title": "与 VPTO 互补共存（Mixed Fatobj）",
+        "body": "复杂多卡集合通信（comm.*）与传统 Cube 模板可继续留在 emitc 子模块，而对 32-VReg 融合与调度极其敏感的 Vector 子核可迁移至 vpto 子模块，合并为单个 fatobj。"
+      }
+    ],
+    "example": {
+      "title": "使用 EmitC 后端将 .pto 编译为 pto-isa C++ 源码",
+      "lang": "bash",
+      "code": "# 编译到 Ascend A3 / A5 并输出可读 C++ 源码\nptoas --pto-arch=a5 --pto-backend=emitc kernel.pto -o kernel.cpp",
+      "caption": "EmitC 是昇腾算子成熟稳定的生产路径，本手册收录 118 个高频核心 Op（编译器支持 400+ Pattern）。"
+    },
+    "pitfalls": [
+      "C++ 模板深度展开在大型融合算子上会带来较长的后端编译时间；若遇到编译耗时瓶颈或 A5 寄存器调度需求，可评估 VPTO 路径。"
+    ],
+    "related": [
+      "vpto",
+      "planmemory",
+      "insertsync",
+      "mixed-fatobj",
+      "ptodsl"
+    ]
+  },
+  "vpto": {
+    "term": "VPTO",
+    "full": "Vector / Virtual PTO Native Backend · 原生编译后端",
+    "scope": "Ascend VPTO",
+    "aliases": [
+      "VPTO"
+    ],
+    "desc": "跳过 C++ 源码层、经 ExpandTileOp → VMI → VMIPAT → VPTOScheduler 直接接入 LLVM 19（feature-vpto）输出设备端 .o 的原生后端，深度释放 A5 32-VReg 融合潜力。",
+    "href": "vpto/",
+    "linkLabel": "VPTO 专题（待更新）",
+    "specs": [
+      {
+        "k": "核心管线 (A5)",
+        "v": "Tile IR → ExpandTileOp → VMI → VMIPAT → VPTO → Scheduler/Remat → LLVM 19 → .o"
+      },
+      {
+        "k": "A2/A3 兼容路径",
+        "v": "通过 VPTOUbOps（28 个 pto.ub.*）直接生成 A2/A3 UB-to-UB 原生机器码"
+      },
+      {
+        "k": "桥接策略",
+        "v": "--vpto-bridge-policy 默认开启 pipe 与 print，cube 按需开启"
+      },
+      {
+        "k": "核心收益",
+        "v": "绕开 C++ 模板实例化耗时，实现全局 VReg 布局求解、指令交错与有界重算"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "端到端编译器掌控寄存器与调度",
+        "body": "传统 EmitC 路径受限于 C++ 源码抽象，难以在全局层面做跨算子 VReg 布局求解与精确 32-VReg / 7-Mask 压力控制；VPTO 全链路驻留在 MLIR + LLVM 19 内，使编译器能直接做全局最优决策。"
+      },
+      {
+        "title": "三模式渐进迁移",
+        "body": "支持纯 A5 VReg 原生模式、A2/A3 UB 原生模式，以及与 EmitC 混编的 Mixed Fatobj 模式，让工程团队能够逐核平滑迁移。"
+      }
+    ],
+    "example": {
+      "title": "A5 VPTO 原生后端编译命令",
+      "lang": "bash",
+      "code": "ptoas --pto-arch=a5 --pto-backend=vpto --emit-vpto-device-object \\\n      --vpto-scheduler=on --vpto-scheduler-remat=true kernel.pto -o kernel_a5.o",
+      "caption": "直接输出可重定位设备目标文件 _mix_aiv.o / _mix_aic.o，跳过 C++ 编译环节。"
+    },
+    "pitfalls": [
+      "A5 超越函数（exp/log/erf/tanh）由 SoftOps 展开为多项式，默认 --vmi-fastmath=true；若对 ULP 精度极其严苛需核验 fastmath 开关。"
+    ],
+    "related": [
+      "vmi",
+      "vmipat",
+      "vecscope",
+      "remat",
+      "mixed-fatobj",
+      "emitc",
+      "vreg"
+    ]
+  },
+  "vmi": {
+    "term": "VMI",
+    "full": "Vector Machine Intermediate · 逻辑向量中间层",
+    "scope": "Ascend VPTO",
+    "aliases": [
+      "VMI"
+    ],
+    "desc": "VPTO 后端的逻辑向量表示层：允许在硬件无关的合法有限长度域上编写融合向量计算，延迟物理 256B VReg 切分与布局决策，交由 VMIPAT 统一求解。",
+    "href": "vpto/",
+    "linkLabel": "VPTO 专题（待更新）",
+    "specs": [
+      {
+        "k": "核心类型",
+        "v": "!pto.vmi.vreg<N×T, #pto.vmi.layout<...>> 与 !pto.vmi.mask<N>"
+      },
+      {
+        "k": "合法逻辑长度域",
+        "v": "1 / 2 / 4 / 8 / 64 / 128 / 256 等硬件友好长度"
+      },
+      {
+        "k": "四大物理布局",
+        "v": "contiguous、deinterleaved=2、block_deinterleaved=4、groups (8×32B VCG)"
+      },
+      {
+        "k": "显式重排原语",
+        "v": "pto.vmi.ensure_layout（将重排代价显式暴露给全局求解器）"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "解耦“向量数学逻辑”与“物理 256B 排布”",
+        "body": "在 A5 硬件上，f16→f32 宽化会自然产出奇偶分离（deinterleaved=2）的两个 VReg，而 f32→bf16 窄化会产出隔槽有效（lane_stride=2）的稀疏 VReg。如果每条指令后都强行重排回连续布局，会浪费大量 vpack/vdintlv 周期。VMI 允许后续算子继续在奇偶分离布局下直接计算，直到真正必须写回 UB 边界才插入一次重排。"
+      }
+    ],
+    "example": {
+      "title": "VMI 逻辑向量宽化与延迟布局规整",
+      "lang": "pto",
+      "code": "%vh = pto.vmi.load %ptr_h : !pto.vmi.vreg<128xf16>\n// extf 自然产出 deinterleaved=2 布局，后续 addf 直接沿用免重排！\n%vf = pto.vmi.extf %vh : !pto.vmi.vreg<128xf16> -> !pto.vmi.vreg<128xf32>\n%vo = pto.vmi.vadd %vf, %vf : !pto.vmi.vreg<128xf32>\n%vp = pto.vmi.ensure_layout %vo : !pto.vmi.vreg<128xf32, #pto.vmi.layout<contiguous>>",
+      "caption": "前端和 ExpandTileOp 只需聚焦数学语义，布局优化全权交给 VMIPAT。"
+    },
+    "pitfalls": [
+      "不要跨子模块 ABI 边界传递 !pto.vmi.* 值；不同后端子模块之间只允许传递 GM 指针与标量。"
+    ],
+    "related": [
+      "vmipat",
+      "vpto",
+      "vreg",
+      "ssa",
+      "vecscope"
+    ]
+  },
+  "vmipat": {
+    "term": "VMIPAT",
+    "full": "VMI Physical-Layout Assignment & Tiling · 布局求解器",
+    "scope": "Ascend VPTO",
+    "aliases": [
+      "VMIPAT"
+    ],
+    "desc": "对 VMI 计算图全局求解最优物理寄存器布局，以最小代价插入 ensure_layout 转换，并将逻辑向量精确切分为 256B 物理 !pto.vreg 与 !pto.mask 操作。",
+    "href": "vpto/",
+    "linkLabel": "VPTO 专题（待更新）",
+    "specs": [
+      {
+        "k": "核心职责",
+        "v": "全局布局代价求解 + 最小化插入 ensure_layout + 256B 物理 VReg 切分"
+      },
+      {
+        "k": "对应 Pass",
+        "v": "--pto-vmi-layout-assignment 与 --pto-vmi-to-vpto"
+      },
+      {
+        "k": "物理映射指令",
+        "v": "vpack（压紧 lane_stride=2）、vdintlv（解交织）、vcgadd / vcgbcast（32B 组操作）"
+      },
+      {
+        "k": "性能收益",
+        "v": "大幅消除冗余寄存器重排指令，减少物理 VReg 占用峰值"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "全局图级代价权衡",
+        "body": "VMIPAT 检查整张 VMI 数据流图上每个节点的生产者自然布局与消费者偏好布局，通过代价模型决定是“维持非连续布局一路传递下去”还是“在某个汇聚点插一条 vpack 统一压紧”，从而避免局部贪心导致的来回折腾。"
+      },
+      {
+        "title": "自动按 256B 切块降级",
+        "body": "确定布局后，VMIPAT 将超过 256B 的逻辑向量（如 128×f32 = 512B）自动拆分成多条物理 256B vlds/vadd/vsts 指令，并保持数据寄存器与 Mask 寄存器的通道对齐一致。"
+      }
+    ],
+    "example": {
+      "title": "用 pto-test-opt 检查 VMIPAT 布局求解结果",
+      "lang": "bash",
+      "code": "pto-test-opt --pto-expand-tile-op --pto-vmi-layout-assignment \\\n             --pto-vmi-to-vpto kernel.pto",
+      "caption": "对比 --pto-vmi-layout-assignment 前后的 ensure_layout 数量，即可直接评估重排开销是否收敛。"
+    },
+    "pitfalls": [
+      "如果手写 VMI IR 时强行在每步之间插入 ensure_layout<contiguous>，会束缚 VMIPAT 的全局优化空间。"
+    ],
+    "related": [
+      "vmi",
+      "vpto",
+      "vreg",
+      "vecscope"
+    ]
+  },
+  "planmemory": {
+    "term": "PlanMemory",
+    "full": "Static On-Chip Memory Planning Pass · 静态片上内存规划",
+    "scope": "Ascend EmitC",
+    "aliases": [
+      "PlanMemory",
+      "TASSIGN"
+    ],
+    "desc": "编译期分析所有 alloc_tile 的生命周期与活跃区间，通过代价驱动的 ReuseGroup 复用互不重叠的片上空间，将静态字节偏移写回 alloc_tile 的 addr 属性（EmitC 阶段降级为 TASSIGN）。",
+    "href": "ascend/#sec-mem",
+    "linkLabel": "查看 SIM A4 内存复用动图",
+    "specs": [
+      {
+        "k": "规划对象",
+        "v": "全部片上内存域（UB / L1 / L0A / L0B / L0C / BT / FP / Scale；A5 UB 可分配上限 248 KB）"
+      },
+      {
+        "k": "核心算法",
+        "v": "活跃区间分析（Liveness）+ 代价驱动的 ReuseGroup 区间复用"
+      },
+      {
+        "k": "输出结果",
+        "v": "将确定性对齐字节偏移写回 alloc_tile 的 addr 属性，EmitC 输出 TASSIGN(tile, addr)"
+      },
+      {
+        "k": "运行期开销",
+        "v": "0 字节运行期堆管理开销（完全静态编译期确定）"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "按生命周期错峰复用有限 SRAM",
+        "body": "片上 UB 空间有限（A2/A3 192 KB，A5 物理 256 KB / PlanMemory 可分配上限 248 KB = 253,952 B），而复杂算子可能声明十几个临时 Tile。PlanMemory 计算出每个 Tile 的首次写入与最后一次读取区间，把生命周期互不重叠的 Tile 放到同一段物理地址，显著压低峰值内存。"
+      },
+      {
+        "title": "跟踪 subview 别名与 Multi-Tile 槽位",
+        "body": "对于 pto.subview 产生的零拷贝子视图，PlanMemory 自动将其生命周期合并回父 Tile，防止父 Tile 被提前回收复用导致数据踩踏。"
+      }
+    ],
+    "example": {
+      "title": "PlanMemory 为 Tile 写回静态 addr 属性（EmitC 输出 TASSIGN）",
+      "lang": "pto",
+      "code": "// PlanMemory 前：只声明逻辑 alloc_tile\n%t0 = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>  // 8 KB\n%t1 = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>  // 8 KB\n// PlanMemory 后：偏移写回 alloc_tile addr 属性（EmitC 降级为 TASSIGN）\n%t0_p = pto.alloc_tile addr = 0    : !pto.tile_buf<vec, 32x64xf32>\n%t1_p = pto.alloc_tile addr = 8192 : !pto.tile_buf<vec, 32x64xf32>",
+      "caption": "偏移严格满足硬件对齐约束（UB/L1 32B，L0A/L0B 512B，L0C 规划 4096B）。"
+    },
+    "pitfalls": [
+      "若不小心在循环末尾继续引用了一个原本只在前段使用的 Tile，会拉长它的 Liveness 区间，阻止 PlanMemory 复用其空间，进而造成 UB OOM。"
+    ],
+    "related": [
+      "ub",
+      "l1-buffer",
+      "double-buffering",
+      "insertsync",
+      "emitc"
+    ]
+  },
+  "insertsync": {
+    "term": "InsertSync",
+    "full": "Automatic Pipeline Synchronization Pass · 自动同步插入",
+    "scope": "Ascend EmitC",
+    "aliases": [
+      "InsertSync"
+    ],
+    "desc": "静态分析跨流水线 RAW/WAR 依赖与同流水线写后读冒险，自动插入最精简的 set_flag/wait_flag、pipe_barrier 与 Unit Flag（--enable-insert-sync，与 A5 独立 BufID Pass --enable-bufid_sync 及 --enable-unified-sync 互斥）。",
+    "href": "ascend/#sec-sync",
+    "linkLabel": "查看同步机制动图",
+    "specs": [
+      {
+        "k": "执行时机",
+        "v": "运行在 PlanMemory 之后（基于真实物理片上地址区间分析冒险）"
+      },
+      {
+        "k": "同步 Pass 家族",
+        "v": "--enable-insert-sync（EventID / barrier / Unit Flag）、--enable-bufid_sync（A5 BufID）、--enable-unified-sync（互斥三选一）"
+      },
+      {
+        "k": "优化目标",
+        "v": "冗余消除（消除被传递依赖覆盖的多余同步）+ 最大化异步流水重叠"
+      },
+      {
+        "k": "循环处理",
+        "v": "自动插入跨迭代 WAR 保护以及循环前后的 Prime / Drain 边界配对"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "基于物理地址重叠的精确依赖图",
+        "body": "InsertSync 读取 PlanMemory 分配的物理字节范围，追踪每条指令归属的物理管道（MTE2 / MTE1 / M / FIX / V / MTE3 / S）和读写地址集合，精确区分同管道冒险（插 pipe_barrier）与跨管道 RAW/WAR/WAW 冒险（插 EventID / Unit Flag / BufID）。"
+      },
+      {
+        "title": "自动消除冗余同步",
+        "body": "若 A→B 之间已有同步且 B→C 之间已有同步，则被传递覆盖的 A→C 同步可被安全裁剪，减少不必要队列停顿与 EventID 槽位消耗。"
+      }
+    ],
+    "example": {
+      "title": "用 pto-test-opt 单独检查自动同步插入结果",
+      "lang": "bash",
+      "code": "pto-test-opt --pto-plan-memory --pto-insert-sync kernel.pto",
+      "caption": "在定位算子精度抖动或死锁问题时，检查 InsertSync 输出的同步配对是最直接的手段。"
+    },
+    "pitfalls": [
+      "不要同时混用手工硬编码同步与自动 InsertSync 对同一段缓冲做重复管理，容易造成多余同步或 EventID 槽位冲突。"
+    ],
+    "related": [
+      "hazards",
+      "eventid",
+      "pipe-barrier",
+      "unit-flag",
+      "bufid",
+      "planmemory"
+    ]
+  },
+  "vecscope": {
+    "term": "vecscope",
+    "full": "Vector Register Scope · 物理向量寄存器融合作用域",
+    "scope": "Ascend A5 / VPTO",
+    "aliases": [
+      "pto.vecscope",
+      "strict_vecscope",
+      "vecscope"
+    ],
+    "desc": "界定一段完全在 32×256B VReg 内部执行的融合计算区域，明确进出 UB 的 vlds / vsts 边界，配合 VecScopeMemBar 与调度器最大化寄存器驻留。",
+    "href": "vpto/",
+    "linkLabel": "VPTO 专题（待更新）",
+    "specs": [
+      {
+        "k": "PTO IR 原语",
+        "v": "pto.vecscope { ... } 与更严格的 pto.strict_vecscope"
+      },
+      {
+        "k": "边界自动化",
+        "v": "VecScopeMemBar 在出入口自动补齐 MTE2→V 与 V→MTE3 内存栅栏"
+      },
+      {
+        "k": "调度窗口",
+        "v": "VPTOScheduler 以单个 vecscope 为 DAG 调度与压力监控窗口"
+      },
+      {
+        "k": "寄存器约束",
+        "v": "窗口内监控峰值活跃 VReg ≤ 32 与 Predicate Mask ≤ 7"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "为什么需要显式划分向量作用域",
+        "body": "在混合了 DMA（MTE2/MTE3）、标量控制与物理 VReg 运算的核函数中，如果缺乏清晰作用域边界，编译器很难判断哪些地方需要插内存栅栏、哪些指令链可以安全交错调度。vecscope 把“纯物理向量域”圈出来，既让边界同步自动化，又给调度器划定了无副作用的优化舞台。"
+      }
+    ],
+    "example": {
+      "title": "在 vecscope 中交错调度双路独立子链",
+      "lang": "pto",
+      "code": "pto.vecscope {\n  %a0 = pto.vlds %ub_x[0]   : !pto.vreg<64xf32>\n  %b0 = pto.vlds %ub_x[256] : !pto.vreg<64xf32>\n  %a1 = pto.vadd %a0, %bias : !pto.vreg<64xf32>\n  %b1 = pto.vadd %b0, %bias : !pto.vreg<64xf32>\n  pto.vsts %a1, %ub_y[0]    : !pto.vreg<64xf32>\n  pto.vsts %b1, %ub_y[256]  : !pto.vreg<64xf32>\n}",
+      "caption": "VPTOScheduler 会自动把 A/B 两条独立链的 vlds/vadd/vsts 交错发射，隐藏访存与执行延迟。"
+    },
+    "pitfalls": [
+      "不要把阻塞式跨核通信或大段标量 DMA 塞进同一个 vecscope 内，以免人为切断寄存器调度窗口或引入多余屏障。"
+    ],
+    "related": [
+      "vreg",
+      "mem-bar",
+      "remat",
+      "vpto",
+      "vmipat"
+    ]
+  },
+  "remat": {
+    "term": "Rematerialization (Remat)",
+    "full": "Bounded Rematerialization · 有界重算缓解寄存器溢出",
+    "scope": "Ascend VPTO / LLVM",
+    "aliases": [
+      "Bounded Rematerialization",
+      "Rematerialization",
+      "Remat"
+    ],
+    "desc": "当活跃向量寄存器数逼近 32 VReg 上限时，不把低代价中间值溢出（Spill）到 UB，而是在使用点附近重新计算以节省片上访存带宽；若收益为负则自动回滚。",
+    "href": "vpto/",
+    "linkLabel": "VPTO 专题（待更新）",
+    "specs": [
+      {
+        "k": "触发条件",
+        "v": "vecscope 内活跃 256B VReg 峰值逼近/超过 32（或 Mask 超过 7）"
+      },
+      {
+        "k": "编译开关",
+        "v": "--vpto-scheduler=on --vpto-scheduler-remat=true"
+      },
+      {
+        "k": "核心策略",
+        "v": "有界重算（Bounded）：优先重算廉价常量/掩码/简单算术，而非写回 UB 再读回"
+      },
+      {
+        "k": "安全回滚",
+        "v": "若重算后峰值压力未能下降或代价变差，自动完整回滚 IR 保证不劣化"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "算术比 256B Spill 便宜得多",
+        "body": "一个 256B VReg 发生 Spill 意味着插入一次 256B vsts 写 UB、一次 mem_bar 保序、以及使用点的一次 256B vlds 读回，不仅浪费宝贵的 UB 空间还引发 Bank 竞争。相比之下，在使用点重新生成常量向量或掩码仅需 1 拍 ALU。"
+      },
+      {
+        "title": "“有界 + 回滚”防止负优化",
+        "body": "无节制的重算可能导致代码膨胀和指令数暴增；VPTO 的 Bounded Remat 对重算链长度和指令预算设有硬上限，且只有在确实压低寄存器峰值时才提交变换。"
+      }
+    ],
+    "example": {
+      "title": "开启 VPTOScheduler 与有界重算",
+      "lang": "bash",
+      "code": "ptoas --pto-arch=a5 --pto-backend=vpto --emit-vpto-device-object \\\n      --vpto-scheduler=on --vpto-scheduler-remat=true softmax_a5.pto -o softmax_a5.o",
+      "caption": "在大型融合算子（如 RMSNorm+SwiGLU 或 Online Softmax）上常能将峰值 VReg 从 38~40 压回 ≤30，实现零 Spill。"
+    },
+    "pitfalls": [
+      "Remat 不是无限扩容魔术：如果算子中同时保活了 35 个不可重算的外部输入 Tile，仍需适当缩小单次向量展开宽度。"
+    ],
+    "related": [
+      "vreg",
+      "vecscope",
+      "vpto",
+      "ssa",
+      "ub"
+    ]
+  },
+  "mixed-fatobj": {
+    "term": "Mixed Fatobj",
+    "full": "Heterogeneous Multi-Backend Fat Object · 混合编译胖目标文件",
+    "scope": "Ascend EmitC + VPTO",
+    "aliases": [
+      "Mixed Fatobj",
+      "fatobj"
+    ],
+    "desc": "同一 .pto 模块内不同子函数可分别标注 emitc 与 vpto 后端（如 Cube/Comm 走 EmitC、融合 Vector 走 VPTO），最终通过 ld.lld -r 链接为单一设备目标文件。",
+    "href": "vpto/",
+    "linkLabel": "VPTO 专题（待更新）",
+    "specs": [
+      {
+        "k": "触发方式",
+        "v": "不强制传 --pto-backend，由子模块上的 pto.backend 属性自动分派"
+      },
+      {
+        "k": "链接打包",
+        "v": "emitc.o + vpto.o 经 ObjectEmission 与 ld.lld -r 合并为单一 fatobj"
+      },
+      {
+        "k": "ABI 边界约束",
+        "v": "跨子模块只允许传递 GM 指针（!pto.ptr<T>）与标量参数"
+      },
+      {
+        "k": "工程价值",
+        "v": "支持大型算子库逐核渐进迁往 VPTO，无需一次性重写全部算子"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "双后端扬长避短",
+        "body": "复杂多卡通信（comm.*）和成熟 Cube 模板留在 EmitC 子模块稳妥复用 pto-isa，而对 A5 32-VReg 融合和寄存器调度最敏感的 Vector 算子放进 VPTO 子模块走 LLVM 19 原生代码生成，外部调用者只看到一个统一的 fatobj。"
+      },
+      {
+        "title": "严格 ABI 隔离防错",
+        "body": "因为两个后端分别维护各自的片上内存布局与寄存器约定，Compiler Driver 会在边界严格禁止跨子模块直接传递 !pto.tile_buf 或 !pto.vmi.* 句柄。"
+      }
+    ],
+    "example": {
+      "title": "同一容器 .pto 混编 EmitC 与 VPTO 子模块",
+      "lang": "bash",
+      "code": "# 无需传 --pto-backend，Driver 自动读取各子模块的 pto.backend = \"emitc\" / \"vpto\"\nptoas --pto-arch=a5 mixed_kernel.pto -o mixed_fatobj.o",
+      "caption": "ObjectEmission 自动生成统一的 Host Stub 与合并设备对象。"
+    },
+    "pitfalls": [
+      "命令行显式传入 --pto-backend=emitc 或 --pto-backend=vpto 会覆盖自动混编分派行为。"
+    ],
+    "related": [
+      "emitc",
+      "vpto",
+      "gm-hbm",
+      "mlir"
+    ]
+  },
+  "ptodsl": {
+    "term": "PTODSL",
+    "full": "Python Tile-Oriented DSL · Python 算子前端",
+    "scope": "Ascend 开发前端",
+    "aliases": [
+      "PTODSL",
+      "@pto.jit"
+    ],
+    "desc": "基于 Python 装饰器（@pto.jit）的声明式算子编程接口，可直接生成规范的 .pto Tile IR 模块，大幅降低手写 MLIR 文本的门槛。",
+    "href": "ascend/#sec-lab",
+    "linkLabel": "查看 PTODSL 示例与 CLI",
+    "specs": [
+      {
+        "k": "宿主语言",
+        "v": "Python（通过 @pto.jit 与类型注解描述 Tile 形状、内存域与循环）"
+      },
+      {
+        "k": "产出产物",
+        "v": "标准可验证的 .pto MLIR 模块，下游无缝对接 EmitC 与 VPTO 双后端"
+      },
+      {
+        "k": "核心优势",
+        "v": "支持 Python 元编程自动生成不同 Tiling / Dtype 变体，免去手拼冗长 MLIR 语法"
+      },
+      {
+        "k": "典型工作流",
+        "v": "PTODSL (.py) → 导出 .pto → ptoas 编译（EmitC 或 VPTO）→ 设备 .o"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "用 Python 表达力驾驭底层 Tile 硬件",
+        "body": "手写数百行带复杂类型签名的 MLIR 文本既耗时又易错；PTODSL 允许用熟悉的 Python 控制流、函数封装与参数化配置，把不同芯片规格（A3 vs A5）和分块尺寸统一参数化，一键产出干净的 .pto IR。"
+      }
+    ],
+    "example": {
+      "title": "使用 PTODSL @pto.jit 描述向量加法核",
+      "lang": "python",
+      "code": "from ptodsl import pto, tile\n\n@pto.jit\ndef vec_add(gm_a: pto.PtrType[pto.f32], gm_b: pto.PtrType[pto.f32], gm_c: pto.PtrType[pto.f32]):\n    tv_a = pto.as_tensor(pto.TensorType([32, 64], pto.f32), ptr=gm_a, shape=[32, 64], strides=[64, 1])\n    tv_b = pto.as_tensor(pto.TensorType([32, 64], pto.f32), ptr=gm_b, shape=[32, 64], strides=[64, 1])\n    tv_c = pto.as_tensor(pto.TensorType([32, 64], pto.f32), ptr=gm_c, shape=[32, 64], strides=[64, 1])\n    ub_a = tile.alloc(pto.TileType.vec([32, 64], pto.f32))\n    ub_b = tile.alloc(pto.TileType.vec([32, 64], pto.f32))\n    ub_c = tile.alloc(pto.TileType.vec([32, 64], pto.f32))\n    tile.load(tv_a[0:32, 0:64], ub_a); tile.load(tv_b[0:32, 0:64], ub_b)\n    tile.add(ub_a, ub_b, ub_c)\n    tile.store(ub_c, tv_c[0:32, 0:64])",
+      "caption": "PTODSL 既保留了对 Tile 内存域和硬件语义的精确控制，又大幅提升开发与搜索效率。"
+    },
+    "pitfalls": [
+      "注意区分 Python 编译期元循环（展开成多份 IR）与生成的核内运行期循环（scf.for），避免无意中将大循环完全展开导致代码体积暴涨。"
+    ],
+    "related": [
+      "mlir",
+      "emitc",
+      "vpto",
+      "tiling"
+    ]
+  }
+}

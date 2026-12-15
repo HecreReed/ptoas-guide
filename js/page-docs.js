@@ -413,6 +413,12 @@ async function openDoc(docId, opts = {}) {
   const doc = docById[docId];
   if (!doc) return;
   currentDoc = doc;
+  const actions = document.querySelector('.docs-reader-actions');
+  actions?.querySelector('.guide-edit')?.remove();
+  guideEditButton(actions, {
+    title: doc.title, file: 'docs/' + doc.path,
+    url: '#doc=' + encodeURIComponent(doc.id), code: ['js/page-docs.js']
+  });
 
   // Update active state in list without full re-render if possible
   const listEl = document.getElementById('docsLibList');
@@ -444,7 +450,7 @@ async function openDoc(docId, opts = {}) {
   if (!docTextCache[doc.id]) {
     if (bodyEl) bodyEl.innerHTML = `<div style="padding:36px 0;text-align:center;color:var(--muted);font-size:13.5px;">正在加载文档 <code>${escHtml(doc.id)}</code>…</div>`;
     try {
-      const resp = await fetch(`./${doc.path}`);
+      const resp = await fetch(`./${doc.path}`, { cache: 'no-cache' });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       docTextCache[doc.id] = await resp.text();
     } catch (err) {

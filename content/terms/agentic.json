@@ -1,0 +1,215 @@
+{
+  "agentic-chip-design": {
+    "term": "Agentic Chip Design",
+    "full": "AI-Agent Driven Chip & Architecture Design · 智能体驱动芯片设计",
+    "scope": "方向 03",
+    "aliases": [
+      "Agentic Chip Design"
+    ],
+    "desc": "利用具备规划、工具调用与闭环验证能力的多智能体系统，自动化参与微架构探索（DSE）、RTL 生成、测试平台构建、形式化验证、EDA 综合调优及算子/编译器协同设计。",
+    "href": "agentic-chip-design/",
+    "linkLabel": "前往 Agentic 专题入口",
+    "specs": [
+      {
+        "k": "核心范式",
+        "v": "Planner + Generator + Simulator/EDA Tool + Verifier 自动闭环迭代"
+      },
+      {
+        "k": "覆盖层级",
+        "v": "架构级 DSE → RTL 生成与验证 → 综合/布局布线 PPA 调优 → 算子/编译器协同"
+      },
+      {
+        "k": "安全护栏",
+        "v": "仿真断言、形式化等价性验证（FEC）与物理签核规则检查"
+      },
+      {
+        "k": "优化目标",
+        "v": "压缩芯片设计周期，探索人工难以穷举的 PPA 帕累托前沿"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "从“单次生成”走向“验证驱动闭环”",
+        "body": "单纯让大模型一次性写 SystemVerilog 极易出现时序违例或边角状态机 Bug；Agentic Chip Design 的核心在于赋予智能体调用仿真器、综合工具、形式化证明器与性能建模器的权限，基于精确报错与 PPA 反馈持续自我修正。"
+      },
+      {
+        "title": "软硬件协同（HW-SW Co-Design）",
+        "body": "结合 AI 编译器（如 PTOAS）与性能仿真器，智能体可同时探索片上 SRAM 容配、核配比、指令集原语与对应算子 Tiling 策略，避免“硬件造出来了却难以编译吃满”的脱节。"
+      }
+    ],
+    "example": {
+      "title": "Agentic 硬件设计闭环流程（概念）",
+      "lang": "bash",
+      "code": "Spec 需求 ──▶ Agent 架构 DSE (PPA 代理模型)\n           ──▶ Agent 生成 RTL & Testbench\n           ──▶ 自动仿真 + Formal Verification (不通过则解析波形/反例自动修复)\n           ──▶ EDA 综合反馈 PPA ──▶ 迭代收敛最优设计",
+      "caption": "可验证反馈闭环是 Agentic 芯片设计区别于普通代码补全的本质特征。"
+    },
+    "pitfalls": [
+      "脱离严格测试基准与形式化护栏的自动优化可能产生“绕过检查但破坏功能”的假最优设计，验证集完备性必须作为第一前提。"
+    ],
+    "related": [
+      "ppa",
+      "dse",
+      "rtl-formal",
+      "roofline"
+    ]
+  },
+  "ppa": {
+    "term": "PPA",
+    "full": "Power, Performance, and Area · 功耗、性能与面积",
+    "scope": "芯片架构评估核心",
+    "aliases": [
+      "PPA"
+    ],
+    "desc": "衡量芯片微架构与物理实现优劣的三大核心指标。芯片设计本质上是在目标工艺节点与散热预算约束下，对 PPA 进行多目标帕累托（Pareto）最优搜索。",
+    "href": "",
+    "linkLabel": "",
+    "specs": [
+      {
+        "k": "Power (功耗)",
+        "v": "动态开关功耗（C·V²·f）+ 静态漏电功耗，受封装散热 TDP 硬约束"
+      },
+      {
+        "k": "Performance (性能)",
+        "v": "峰值算力（TFLOPS）、有效带宽、主频（Fmax）与端到端算子时延"
+      },
+      {
+        "k": "Area (面积)",
+        "v": "硅片 Die 面积（mm²），直接决定晶圆切割颗数、良率与单颗制造成本"
+      },
+      {
+        "k": "常见衍生态指标",
+        "v": "TOPS/W（能效比）与 TOPS/mm²（面积效率）"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "三者之间的硬约束权衡",
+        "body": "例如增加片上 UB/L1 容量或引入 32×256B VReg 寄存器文件会增加 SRAM/寄存器面积与静态功耗，但如果它消除了大量片外 HBM 搬运（每 bit HBM 访存功耗比片上 SRAM 高数十倍），整机系统级能效比（TOPS/W）反而大幅跃升。"
+      }
+    ],
+    "example": {
+      "title": "典型微架构决策的 PPA 权衡示例",
+      "lang": "bash",
+      "code": "# 例子：在 Cube 中引入 MXFP8/MXFP4 支持\n# Area:        +少量 ScaleL/ScaleR 缓存与指数加法器 (极小面积增量)\n# Performance: 矩阵吞吐与有效显存带宽 2x~4x 提升\n# Power:       低比特乘法器与减少 HBM 搬运 -> 系统能效比 (TOPS/W) 显著提高",
+      "caption": "真正优秀的微架构创新能将整个 PPA 帕累托前沿整体向外推进。"
+    },
+    "pitfalls": [
+      "只看纸面峰值 TFLOPS 而忽视片上 SRAM、互联带宽与编译器可编程性，常会导致实测算力利用率（MFU）低下。"
+    ],
+    "related": [
+      "dse",
+      "agentic-chip-design",
+      "rtl-formal",
+      "roofline",
+      "wse"
+    ]
+  },
+  "dse": {
+    "term": "DSE",
+    "full": "Design Space Exploration · 架构设计空间探索",
+    "scope": "硬件架构 / Agentic",
+    "aliases": [
+      "Design Space Exploration",
+      "DSE"
+    ],
+    "desc": "在庞大的硬件参数空间（核配比、SRAM 容量、阵列规模、互联拓扑、流水深度）中结合仿真器与代理模型快速定位最优 PPA 配置的过程。",
+    "href": "",
+    "linkLabel": "",
+    "specs": [
+      {
+        "k": "典型探索维度",
+        "v": "AIC:AIV 配比、UB/L1/L0/L2 容量、Cube 尺寸、数据精度、NoC 拓扑"
+      },
+      {
+        "k": "加速手段",
+        "v": "贝叶斯优化、进化搜索、解析 Roofline 模型 + 周期精确仿真分层过滤"
+      },
+      {
+        "k": "目标负载",
+        "v": "面向真实大模型工作负载（Prefill / Decode / MoE / Attention）联合评估"
+      },
+      {
+        "k": "与 Agentic 结合",
+        "v": "LLM 智能体提出架构假设、编排评估实验并从瓶颈日志归纳改进方向"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "多保真度分层搜索",
+        "body": "完整 RTL 综合与周期级仿真动辄数小时，无法遍历数百万种组合。工程上通常先用快速解析模型（毫秒级）筛掉明显劣解，再用事务级/周期级仿真（分钟级）精排候选集，最后只对 Top 候选跑 RTL 综合验证 PPA。"
+      }
+    ],
+    "example": {
+      "title": "参数化架构空间示意",
+      "lang": "bash",
+      "code": "Space = {\n  aic_aiv_ratio: [1:1, 1:2, 1:4],\n  ub_kb:         [192, 256, 384],\n  l0c_kb:        [128, 256],\n  vreg_count:    [0, 16, 32],\n  cross_core:    [\"L2G2L+FFTS+\", \"L2L+SC\"]\n}",
+      "caption": "昇腾 A3 到 A5 的多项核心演进，本质上正是在新一代大模型负载下 DSE 权衡的产物。"
+    },
+    "pitfalls": [
+      "评估 DSE 时如果固定死同一套旧的 Tiling 参数去跑不同硬件配置，会严重误判新硬件的真实潜力——必须联合搜索硬件参数与编译器映射策略。"
+    ],
+    "related": [
+      "ppa",
+      "agentic-chip-design",
+      "roofline",
+      "wse",
+      "rtl-formal"
+    ]
+  },
+  "rtl-formal": {
+    "term": "RTL & Formal Verification",
+    "full": "Register-Transfer Level & Formal Equivalence / Property Checking",
+    "scope": "芯片验证闭环",
+    "aliases": [
+      "Formal Verification",
+      "RTL & Formal Verification",
+      "SystemVerilog",
+      "RTL"
+    ],
+    "desc": "RTL 是描述数字电路寄存器传输行为的硬件代码（SystemVerilog / Chisel 等）；形式化验证通过数学证明而非随机仿真穷举验证设计属性与等价性，是 Agentic 自动生成 RTL 的关键安全护栏。",
+    "href": "",
+    "linkLabel": "",
+    "specs": [
+      {
+        "k": "RTL 语言",
+        "v": "SystemVerilog / Verilog / Chisel / PyMTL 等硬件描述语言"
+      },
+      {
+        "k": "形式化属性验证 (FPV)",
+        "v": "利用 SAT/SMT 求解器穷举证明断言（SVA）在所有合法输入序列下永不违背"
+      },
+      {
+        "k": "等价性验证 (FEC)",
+        "v": "数学证明优化/重构后的 RTL 与黄金参考模型（Golden Spec）在逐拍行为上严格等价"
+      },
+      {
+        "k": "核心价值",
+        "v": "直接捕获随机仿真极难碰到的深层死锁、并发边界条件与数据竞争 Bug"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "为何传统随机仿真不足以支撑自动芯片设计",
+        "body": "一个包含多级异步队列与同步信号（如 EventID / BufID / SC）的硬件模块状态空间高达 2^N，靠随机激励很难覆盖恰好在特定周期同时撞车引发死锁的 corner case；形式化验证可在数学上给出反例波形（Counterexample）或证明无反例。"
+      },
+      {
+        "title": "面向 Agentic 的结构化反例反馈",
+        "body": "形式化工具给出的最短反例波形（Trace）非常紧凑清晰，极易转译为结构化诊断上下文喂回给智能体，引导其精准修复 RTL 缺陷。"
+      }
+    ],
+    "example": {
+      "title": "SystemVerilog 形式化断言示例（FIFO 永不溢出）",
+      "lang": "cpp",
+      "code": "// SVA 形式化属性：队列满时绝不允许在无弹出情况下发生有效写入\nassert property (@(posedge clk) disable iff (!rst_n)\n  (full && !pop) |-> !push\n);",
+      "caption": "形式化求解器会尝试构造任意长度的输入序列去攻破断言；若攻不破则从数学上证毕。"
+    },
+    "pitfalls": [
+      "形式化验证面对超大位宽乘法器或深层全局状态机容易遭遇“状态空间爆炸”，通常需做模块拆分、抽象位宽或归纳边界（BMC + k-Induction）。"
+    ],
+    "related": [
+      "agentic-chip-design",
+      "ppa",
+      "dse"
+    ]
+  }
+}

@@ -406,3 +406,24 @@ function renderInlineMd(text) {
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
 }
+
+// Static Pages serves the editable JSON directly. A failed group must not hide its siblings.
+async function loadGuideCatalogs(kind, groups) {
+  const base = document.body.dataset.root;
+  const pairs = await Promise.all(groups.map(async group => {
+    const path = `content/${kind}/${group}.json`;
+    try {
+      const response = await fetch(base + path, { cache: 'no-cache' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return [group, await response.json()];
+    } catch (error) {
+      console.error(path, error);
+      const notice = document.createElement('p');
+      notice.className = 'callout warn no-term-link';
+      notice.textContent = `部分内容加载失败，请刷新重试（${path}）。`;
+      document.querySelector('main')?.prepend(notice);
+      return [group, {}];
+    }
+  }));
+  return Object.fromEntries(pairs);
+}

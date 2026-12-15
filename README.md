@@ -2,6 +2,20 @@
 
 在线访问：https://hecrereed.github.io/ptoas-guide/
 
+## 参与修改
+
+可以直接把页面网址和修改要求交给自己的编程助手。网页上的铅笔图标打开 GitHub 编辑器，旁边的复制图标会带上源码位置。Op 链接还会保留当前 A3 / A5 视图。
+
+```bash
+# Node.js 18+，无需安装依赖。也可以直接查 tload、UB 或文档名。
+node tools/guide.mjs find 'https://hecrereed.github.io/ptoas-guide/ascend/?arch=a3#op-tload'
+node tools/guide.mjs check
+```
+
+正文、动图、交互都可以直接提交到 `main`，由 GitHub 校验每位贡献者自己的仓库写权限。提交后先用 `node tools/guide.mjs publish --dry-run` 核对，再用 `node tools/guide.mjs publish` 发布。没有写权限可保留本地补丁。详见[协作说明](AGENTS.md)。
+
+## 网站内容
+
 本站围绕 **昇腾（Ascend）**、**WSE**、**Agentic Chip Design** 三大方向组织文档入口，所有页面左侧栏顶部均支持一键切换并跨页同步浅色/深色主题：
 
 ## 01 · 昇腾（Ascend）

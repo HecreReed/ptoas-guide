@@ -15,11 +15,16 @@ function highlightTermCode(lang, raw) {
   ).join('');
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+  await glossaryReady;
   const slug = document.body.getAttribute('data-term-slug') || '';
   const idx = GLOSSARY_TERMS.findIndex(t => t.slug === slug);
-  const term = idx >= 0 ? GLOSSARY_TERMS[idx] : GLOSSARY_TERMS[0];
-  if (!term) return;
+  const term = GLOSSARY_TERMS[idx];
+  if (!term) {
+    document.getElementById('termDetailRoot').textContent = '未能加载当前术语，请刷新后重试。';
+    initPageChrome({});
+    return;
+  }
 
   const catObj = GLOSSARY_CATEGORIES.find(c => c.id === term.cat) || { id: term.cat, label: '核心术语' };
   const catPill = CAT_PILL[term.cat] || { cls: 'pill-slate', label: '术语' };
@@ -128,7 +133,7 @@ document.addEventListener('DOMContentLoaded', () => {
       : '';
 
     const chapterCta = term.href
-      ? `<a class="cta-primary" href="../../${term.href}">${escHtml(term.linkLabel || '前往关联章节')} ↗</a>`
+      ? `<a class="cta-primary" href="../../${escHtml(term.href)}">${escHtml(term.linkLabel || '前往关联章节')} ↗</a>`
       : '';
 
     const pagerHtml = `
@@ -208,6 +213,10 @@ document.addEventListener('DOMContentLoaded', () => {
       ${pagerHtml}
     `;
 
+    guideEditButton(root.querySelector('.hero-actions'), {
+      title: term.term, file: `content/terms/${term.cat}.json`, key: term.slug,
+      code: ['js/page-glossary-term.js', 'js/term-linker.js']
+    });
     document.getElementById('termCopyLinkBtn')?.addEventListener('click', function () {
       copyText(window.location.href, this, '✓ 已复制词条链接');
     });

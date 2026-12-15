@@ -353,7 +353,9 @@ function createOpWorkbench(rawOps, opts = {}) {
   const opMap = new Map(ops.map(o => [o.uid, o]));
   let activeFilter = 'all';
   let activeArchFilter = 'all';
-  let activeArch = opts.defaultArch || 'a5';
+  const requestedArch = new URLSearchParams(location.search).get('arch');
+  let activeArch = opts.enableArchSwitch && ['a3', 'a5'].includes(requestedArch)
+    ? requestedArch : (opts.defaultArch || 'a5');
   let activeFamily = 'all';
   let activeQuery = '';
   let currentOp = null;
@@ -524,9 +526,11 @@ function createOpWorkbench(rawOps, opts = {}) {
       ? window.resolveAscendOpForArch(rawOp, activeArch)
       : rawOp;
 
-    if (pushHash) {
-      const h = '#op-' + op.uid;
-      if (window.location.hash !== h) history.replaceState(null, '', h);
+    if (pushHash || (op.sourceFile && (sameOp || location.hash.startsWith('#op-')))) {
+      const url = new URL(location.href);
+      if (op.sourceFile) url.searchParams.set('arch', activeArch);
+      url.hash = 'op-' + op.uid;
+      if (url.href !== location.href) history.replaceState(null, '', url);
     }
 
     document.querySelectorAll('#opGrid .op-choice').forEach(el => {
@@ -604,10 +608,19 @@ function createOpWorkbench(rawOps, opts = {}) {
       <div id="opCodeWrap"></div>
     `;
 
+    const opUrl = `?arch=${activeArch}#op-${op.uid}`;
+    if (op.sourceFile) {
+      guideEditButton(doc.querySelector('.op-meta-row'), {
+        title: `${op.displayName} · ${activeArch.toUpperCase()}`, url: opUrl,
+        file: op.sourceFile, key: op.uid,
+        code: ['js/viz-ascend-vpto.js', 'js/ops-ascend.js', 'js/page-common.js', 'js/ascend-arch-profiles.js'],
+        context: () => `viz.kind = ${op.viz.kind}，动图参数 ${JSON.stringify(getAvVizP(op))}`
+      });
+    }
     const plBtn = document.getElementById('opPermalinkBtn');
     if (plBtn) {
       plBtn.addEventListener('click', () => {
-        copyText(window.location.origin + window.location.pathname + '#op-' + op.uid, plBtn, '✓ 已复制链接');
+        copyText(window.location.origin + window.location.pathname + (op.sourceFile ? opUrl : '#op-' + op.uid), plBtn, '✓ 已复制链接');
       });
     }
 
@@ -1114,13 +1127,10 @@ function initPageChrome(cfg) {
   }
 
   // Cross-site blue glossary term auto-linking
-  if (!cfg.skipAutoTermLink && typeof window.linkGlossaryTerms === 'function') {
-    const mainRoot = document.querySelector('main.main') || document.body;
-    window.linkGlossaryTerms(mainRoot);
-  }
-  if (typeof window.observeGlossaryDynamicProse === 'function') {
-    window.observeGlossaryDynamicProse();
-  }
+  glossaryReady.then(() => {
+    if (!cfg.skipAutoTermLink) window.linkGlossaryTerms?.(document.querySelector('main.main') || document.body);
+    window.observeGlossaryDynamicProse?.();
+  });
 
   applyTheme(getInitialTheme());
   requestAnimationFrame(masterLoop);

@@ -1,0 +1,331 @@
+{
+  "fp16-bf16-fp32": {
+    "term": "FP16 / BF16 / FP32",
+    "full": "IEEE Half / Brain Float 16 / Single Precision",
+    "scope": "通用 AI 数值格式",
+    "aliases": [
+      "FP16 / BF16 / FP32",
+      "FP16",
+      "BF16",
+      "FP32"
+    ],
+    "desc": "FP16（1-5-10）精度高但动态范围小；BF16（1-8-7）与 FP32 同指数位、训练不易溢出；FP32（1-8-23）广泛用于 L0C 累加器与 Softmax/Norm 高精度归约。",
+    "href": "",
+    "linkLabel": "",
+    "specs": [
+      {
+        "k": "FP16 (1-5-10)",
+        "v": "2 字节；尾数 10-bit 精度高，但最大仅 ~65504，训练常需 Loss Scaling"
+      },
+      {
+        "k": "BF16 (1-8-7)",
+        "v": "2 字节；指数位与 FP32 同宽（±3.4e38），大模型训练首选主格式"
+      },
+      {
+        "k": "FP32 (1-8-23)",
+        "v": "4 字节；L0C 矩阵乘累加器、Softmax/RMSNorm 归约与主权重标准精度"
+      },
+      {
+        "k": "混合精度惯例",
+        "v": "GEMM 输入用 FP16/BF16，L0C 内部 FP32 累加，再经 FixPipe 转回 16-bit"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "为何大模型训练普遍偏好 BF16 + FP32 累加",
+        "body": "深度神经网络的梯度跨度极大，FP16 仅 5 位指数很容易上溢（Inf）或下溢为 0；BF16 牺牲 3 位尾数换取与 FP32 完全一致的 8 位指数，且与 FP32 互转只需截断/补零低 16 位，硬件代价极低。"
+      }
+    ],
+    "example": {
+      "title": "典型混合精度转换与高精度累加",
+      "lang": "pto",
+      "code": "// 输入 BF16 经 Cube 在 L0C 以 FP32 累加\n%l0a = pto.alloc_tile : !pto.tile_buf<left, 64x64xbf16>\n%l0b = pto.alloc_tile : !pto.tile_buf<right, 64x64xbf16>\n%l0c = pto.alloc_tile : !pto.tile_buf<acc, 64x64xf32>\npto.tmatmul ins(%l0a, %l0b) outs(%l0c)",
+      "caption": "在 VPTO 上 f32→bf16 窄化（vmi.truncf）会自然产生 lane_stride=2，由 VMIPAT 自动用 vpack 压紧。"
+    },
+    "pitfalls": [
+      "在 Softmax、LayerNorm 或长序列累加中直接用 BF16 做行求和，仅 7 位尾数会迅速累积大舍入误差，应先宽化（extf / tcvt）到 FP32 再归约。"
+    ],
+    "related": [
+      "fp8",
+      "fp4",
+      "mxfp8-mxfp4",
+      "l0c",
+      "fixpipe"
+    ]
+  },
+  "fp8": {
+    "term": "FP8 (E4M3FN / E5M2)",
+    "full": "8-bit Floating Point Formats · 8 比特浮点格式",
+    "scope": "Ascend A5 / 现代 AI 芯片",
+    "aliases": [
+      "E4M3FN",
+      "E5M2",
+      "FP8"
+    ],
+    "desc": "E4M3FN（4 指数 3 尾数，无无穷大）精度更高，常用于前向激活与权重；E5M2（5 指数 2 尾数）动态范围更大，常用于反向梯度。",
+    "href": "",
+    "linkLabel": "",
+    "specs": [
+      {
+        "k": "E4M3FN",
+        "v": "1 符号 + 4 指数 + 3 尾数；无 Inf（FN=Finite），最大 ±448，精度优先"
+      },
+      {
+        "k": "E5M2",
+        "v": "1 符号 + 5 指数 + 2 尾数；支持 Inf/NaN，范围接近 FP16（±57344）"
+      },
+      {
+        "k": "带宽与算力收益",
+        "v": "相比 FP16/BF16 显存体积减半，Ascend A5 Cube 算力吞吐翻倍"
+      },
+      {
+        "k": "配合微缩放",
+        "v": "每 32 元素配 1 字节 E8M0FNU 即升级为 OCP MXFP8"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "前向 E4M3 与反向 E5M2 的分工",
+        "body": "前向推理与训练激活值分布较集中，3 位尾数的 E4M3FN 能更好保真模型精度；而反向传播梯度动态范围宽广，5 位指数的 E5M2 可防止梯度下溢清零。"
+      }
+    ],
+    "example": {
+      "title": "A5 上声明 FP8 E4M3FN 左/右输入 Tile",
+      "lang": "pto",
+      "code": "%l0a = pto.alloc_tile : !pto.tile_buf<left, 64x128xf8E4M3FN>\n%l0b = pto.alloc_tile : !pto.tile_buf<right, 128x64xf8E4M3FN>",
+      "caption": "Ascend A5 原生支持 FP8 计算，A2/A3 不支持原生 FP8 Cube 乘加。"
+    },
+    "pitfalls": [
+      "单纯 Per-Tensor FP8 面对大模型激活异常值（Outliers）容易饱和截断，在 A5 上优先搭配 Per-Block 的 MXFP8 获得更稳健精度。"
+    ],
+    "related": [
+      "mxfp8-mxfp4",
+      "e8m0fnu",
+      "fp4",
+      "fp16-bf16-fp32",
+      "scale-l-r"
+    ]
+  },
+  "fp4": {
+    "term": "FP4 (E2M1)",
+    "full": "4-bit Floating Point · 4 比特极低精度浮点",
+    "scope": "Ascend A5 / OCP MX",
+    "aliases": [
+      "E2M1",
+      "FP4"
+    ],
+    "desc": "仅 1 位符号、2 位指数、1 位尾数，单字节可打包 2 个元素；单独使用动态范围极窄，通常必须搭配每 32 元素共享的 E8M0 缩放因子构成 MXFP4。",
+    "href": "ascend/a5/mx-quant/",
+    "linkLabel": "查看 A5 MX 微缩放专题",
+    "specs": [
+      {
+        "k": "位域结构",
+        "v": "1 符号 + 2 指数 + 1 尾数（共 16 个可表示离散值：±0, 0.5, 1, 1.5, 2, 3, 4, 6）"
+      },
+      {
+        "k": "存储密度",
+        "v": "0.5 字节/元素（1 字节打包 2 个 FP4），较 FP16 压缩 4 倍"
+      },
+      {
+        "k": "核心依赖",
+        "v": "几乎总与每 32 元素共享的 E8M0FNU 缩放因子组成 OCP MXFP4"
+      },
+      {
+        "k": "硬件支持",
+        "v": "Ascend A5 原生支持 tquant.mx + tmatmul.mx 端到端低比特加速"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "极端压缩释放 Decode 显存墙",
+        "body": "大模型推理 Decode 阶段（Batch 较小）是典型的 HBM 带宽受限（Memory-Bound）。将权重与激活压到 FP4（MXFP4），可将每 Token 权重搬运字节数降到 BF16 的近 1/4，同时硬件 Cube 乘加吞吐大幅提升。"
+      }
+    ],
+    "example": {
+      "title": "A5 上用 tquant.mx 生成 FP4 数据 + E8M0 块指数",
+      "lang": "pto",
+      "code": "// 一次向量块量化同时产出打包 FP4 (!pto.f4E2M1x2, Cols%64==0) 与共享 E8M0/max/scaling\npto.tquant.mx ins(%ub_bf16) outs(%ub_fp4, %ub_exp, %ub_max, %ub_scaling)\n  {group_axis = #pto<mx_group_axis axis1>, quant_type = #pto<mx_quant_type mxfp4_e2m1>}",
+      "caption": "2 个 FP4 元素紧密打包在 1 字节中，配合 E8M0 块指数后动态范围可扩展至 FP32 级别。"
+    },
+    "pitfalls": [
+      "不要在不加细粒度块缩放的情况下直接把张量截断成裸 FP4：最大绝对值仅 6.0，几乎会瞬间损失全部模型精度。"
+    ],
+    "related": [
+      "mxfp8-mxfp4",
+      "e8m0fnu",
+      "fp8",
+      "scale-l-r",
+      "roofline"
+    ]
+  },
+  "mxfp8-mxfp4": {
+    "term": "MXFP8 / MXFP4",
+    "full": "OCP Microscaling Formats v1.0 · 微缩放块浮点格式",
+    "scope": "Ascend A5 / OCP 标准",
+    "aliases": [
+      "MXFP8 / MXFP4",
+      "MXFP8",
+      "MXFP4",
+      "OCP MX",
+      "Microscaling"
+    ],
+    "desc": "由 Open Compute Project 制定的分组量化标准：每 32 个 FP8/FP4 元素共享 1 个 8-bit 共享指数缩放因子（E8M0），在保持接近 BF16 精度的同时将显存带宽与矩阵算力翻倍。",
+    "href": "ascend/a5/mx-quant/",
+    "linkLabel": "查看 A5 MX 微缩放专题",
+    "specs": [
+      {
+        "k": "标准来源",
+        "v": "OCP Microscaling (MX) Formats Specification v1.0"
+      },
+      {
+        "k": "固定分组大小",
+        "v": "k = 32 个连续元素共享 1 个 8-bit E8M0FNU 缩放因子"
+      },
+      {
+        "k": "等效位宽",
+        "v": "MXFP8 ≈ 8.25 bit/elem；MXFP4 ≈ 4.25 bit/elem（几乎零元数据膨胀）"
+      },
+      {
+        "k": "A5 端到端指令",
+        "v": "AIV 执行 pto.tquant.mx 量化 → AIC ScaleL/ScaleR + pto.tmatmul.mx 直算"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "细粒度块浮点对抗异常值（Outliers）",
+        "body": "大模型激活值常在个别通道出现大幅离群值。传统整张量缩放会被单个大值拉垮整体精度；MX 按 32 元素极细粒度分配独立 2^k 指数，离群值只影响本组 32 个元素，其余块均保留满尾数精度。"
+      },
+      {
+        "title": "Ascend A5 全链路硬件加速",
+        "body": "A5 在 AIV 提供硬件块量化指令 tquant.mx，在 AIC 新增 ScaleL/ScaleR 专用缓存和 Cube MX 乘法器，无需反量化回 FP16 即可直接以 MX 形态完成矩阵乘并累加至 FP32 L0C。"
+      }
+    ],
+    "example": {
+      "title": "A5 MXFP8 端到端量化与矩阵乘衔接",
+      "lang": "pto",
+      "code": "// Step 1 (AIV): BF16/FP32 块量化 -> 4 输出 (dst, exp, max, scaling)\npto.tquant.mx ins(%ub_x) outs(%ub_q, %ub_exp, %ub_max, %ub_scaling)\n  {group_axis = #pto<mx_group_axis axis1>, quant_type = #pto<mx_quant_type mxfp8_e4m3>}\n\n// Step 2 (AIC): L0A/L0B 与 loc=scaling (!pto.f8E8M0) 同步送入 Cube MX 累加到 FP32 L0C\npto.tmatmul.mx ins(%l0a, %scale_l, %l0b, %scale_r) outs(%l0c)",
+      "caption": "硬件在点积累加过程中直接将左右共享指数相加，零反量化带宽开销。"
+    },
+    "pitfalls": [
+      "缩放分组方向必须沿矩阵乘的归约维（K 维）对齐，即左矩阵按行每 32 列共享一个 E8M0，右矩阵按列每 32 行共享一个 E8M0。"
+    ],
+    "related": [
+      "e8m0fnu",
+      "scale-l-r",
+      "fp8",
+      "fp4",
+      "cube-unit"
+    ]
+  },
+  "e8m0fnu": {
+    "term": "E8M0FNU",
+    "full": "8-bit Exponent-Only Unsigned Scale · 纯指数缩放因子",
+    "scope": "OCP MX / Ascend A5",
+    "aliases": [
+      "E8M0FNU",
+      "!pto.f8E8M0",
+      "E8M0"
+    ],
+    "desc": "无符号、无尾数的 8-bit 纯指数格式（PTOAS IR 类型为 !pto.f8E8M0，代表 2^(e-127)），硬件在 Cube MX 乘加过程中仅需整数指数相加即可实时完成反缩放，几乎零额外面积与延迟开销。",
+    "href": "ascend/a5/mx-quant/",
+    "linkLabel": "查看 A5 MX 微缩放专题",
+    "specs": [
+      {
+        "k": "位域组成",
+        "v": "0 符号位 + 8 指数位 + 0 尾数位（FNU = Finite, No negative, Unsigned）"
+      },
+      {
+        "k": "数值含义",
+        "v": "存储字节 e ∈ [0..254] 表示 2^(e - 127)；0xFF 保留为 NaN"
+      },
+      {
+        "k": "覆盖动态范围",
+        "v": "2^-127 至 2^+127，与标准 IEEE FP32 指数范围完全一致"
+      },
+      {
+        "k": "硬件存储位置",
+        "v": "A5 AIC 专用 ScaleL / ScaleR Buffer（各 4 KB）"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "为什么选“纯 2 的幂”而非任意 FP16 缩放因子",
+        "body": "若每 32 元素的缩放因子是任意浮点数，硬件在每组点积上都要额外做一次浮点乘法，芯片面积与功耗剧增；采用纯 2 的幂（E8M0），左右块缩放相乘只需把两个 8-bit 整数相加再移位叠加到 FP32 累加器指数位即可完成。"
+      }
+    ],
+    "example": {
+      "title": "共享指数 E8M0 计算规则示例",
+      "lang": "bash",
+      "code": "# 假设某 32 元素块最大绝对值 max|x| = 12.4，目标 FP8 E4M3 最大可表示值约 448 (或按块规约到 2^3)\n# 共享指数 e = 127 + 3 = 130  --> 对应缩放倍率 2^(130 - 127) = 8.0\n# 反量化还原：x_real = q_fp8 * 2^(e - 127)",
+      "caption": "pto.tquant.mx 会按 OCP MX v1.0 规则自动计算每 32 元素块的 E8M0 字节。"
+    },
+    "pitfalls": [
+      "E8M0 为无符号非负数（符号全部编码在低比特数据 FP8/FP4 元素自身中），且编码值 255 表示 NaN 而非 2^128。"
+    ],
+    "related": [
+      "mxfp8-mxfp4",
+      "scale-l-r",
+      "fp8",
+      "fp4"
+    ]
+  },
+  "alignment-32b": {
+    "term": "32B Alignment & tfillpad",
+    "full": "32-Byte Row Alignment & Safe Padding · 32 字节对齐与安全填充",
+    "scope": "Ascend UB / L1",
+    "aliases": [
+      "32B Alignment",
+      "tfillpad",
+      "set_validshape",
+      "Valid Shape",
+      "32B 对齐"
+    ],
+    "desc": "昇腾片上 UB/L1 要求每行物理跨度按 32 字节向上对齐；当逻辑有效列数（Valid Shape）小于物理对齐列数（Physical Shape）时，归约前须用 tfillpad 填充安全值（如 0 或 -∞）防止脏尾数据污染结果。",
+    "href": "ascend/#sec-types",
+    "linkLabel": "体验 32B 对齐交互模拟器",
+    "specs": [
+      {
+        "k": "对齐粒度",
+        "v": "32 字节（256-bit）：对应 8×FP32 / 16×FP16 / 32×INT8"
+      },
+      {
+        "k": "核心概念",
+        "v": "Physical Shape（满足 32B 整除的物理分配尺寸）≥ Valid Shape（实际有效逻辑尺寸）"
+      },
+      {
+        "k": "安全填充值",
+        "v": "求和归约（trowsum）填 0.0；最大值归约（trowmax）填 -∞；最小值填 +∞"
+      },
+      {
+        "k": "PTO 原语",
+        "v": "pto.tfillpad（填充无效尾区）与 pto.set_validshape（动态更新有效维度）"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "为什么会产生“脏尾区”",
+        "body": "假如某矩阵尾块每行只有 10 个 FP32（40 字节），硬件要求按 32B 向上对齐到 64 字节（16 个 FP32），多出来的第 10..15 槽位可能残留着 PlanMemory 之前复用该段 UB 时留下的任意旧浮点数甚至 NaN。"
+      },
+      {
+        "title": "tfillpad 保障尾块数学正确性",
+        "body": "逐元素运算通常不受尾槽影响（写回 GM 时按 Valid Shape 裁剪）；但行归约（trowsum / trowmax）或矩阵乘会把整行物理槽位一起折叠，因此必须在归约前调用 tfillpad 将 [validCols..physCols) 覆盖为数学幺元（0 或 -∞）。"
+      }
+    ],
+    "example": {
+      "title": "尾块归约前用 tfillpad 填充安全值",
+      "lang": "pto",
+      "code": "// 物理宽度 16 个 f32 (64B)，当前尾块有效宽度 10 个 f32\n// 填充值由目标 tile_buf 的 pad=min/zero/max 枚举配置（非 tfillpad 属性）\n%ub_pad = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=16, v_row=32, v_col=10, pad=min>\npto.tload    ins(%gm_tail) outs(%ub_x)\npto.tfillpad ins(%ub_x) outs(%ub_pad)   // 将无效尾区 [10..15] 填为 -inf (min)\npto.trowmax  ins(%ub_pad, %tmp) outs(%rmax)",
+      "caption": "用 tfillpad 搭配动态 Valid Shape，一套 Kernel 即可统一处理对齐主块与任意长度尾块。"
+    },
+    "pitfalls": [
+      "千万不要在 trowmax 前用 0.0 填充全负数输入行的尾区——否则 0.0 会胜过所有负数成为错误的最大值！最大值归约必须填 -∞（或数据类型最小值）。"
+    ],
+    "related": [
+      "ub",
+      "tiling",
+      "bank-conflict",
+      "planmemory",
+      "nd-layout"
+    ]
+  }
+}

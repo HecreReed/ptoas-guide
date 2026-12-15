@@ -1,0 +1,214 @@
+{
+  "make_tensor_view": {
+    "api": "GlobalTensor<T, Shape, Stride>",
+    "purpose": "把一个原始 GM 指针包装成带维度（shape）和步长（stride）的逻辑张量视图，不发生任何数据搬运。",
+    "operands": "输入：GM 基址指针 `!pto.ptr<T, gm>` + 各维 shape 与 stride（支持静态或运行时动态值）；输出：`!pto.tensor_view<...>`。",
+    "semantics": "仅在编译期/标量侧构造描述符元数据，后续 `partition_view`、`tload`、`tstore` 通过它计算每个元素的 GM 字节地址。",
+    "rules": [
+      "不分配也不拷贝片上内存，仅描述 GM 布局",
+      "对 `mgather`/`mscatter`，若 shape/stride 恰好撞上 rank-5 NZ 约定但语义为 ND，需显式标注 `layout = #pto.layout<nd>`",
+      "支持动态维度 `?`，通过运行时 `index` 参数传入"
+    ],
+    "tip": "常见误区是以为 `make_tensor_view` 会把数据搬到片上——它只是“贴坐标标签”，真正搬运必须调 `pto.tload`。",
+    "stmt": "%view = pto.make_tensor_view %ptr, shape = [%r, %c] strides = [%c, %c1] : !pto.tensor_view<?x?xf32>",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_view(%ptr: !pto.ptr<f32>, %r: index, %c: index) {\n    %c1 = arith.constant 1 : index\n    %view = pto.make_tensor_view %ptr, shape = [%r, %c] strides = [%c, %c1]\n        : !pto.tensor_view<?x?xf32>\n    return\n  }\n}",
+    "cpp": "GlobalTensor<float, Shape<1,1,1,DYNAMIC,DYNAMIC>, Stride<...>> view(ptr, {1,1,1,r,c}, {...,c,1});",
+    "vpto": "// VPTO 路径通过 pto.tensor_view_addr 折叠为基址 + 动态步长算术",
+    "diffSummary": "A3 支持 ND/NZ 常规视图；A5 新增 OCP MX !pto.f8E8M0 块缩放视图（按 scale 块计数步长）",
+    "a3": {
+      "operands": "输入：GM 基址指针 `!pto.ptr<T, gm>`（支持 `f32`/`f16`/`bf16`/`i32`/`i16`/`i8`）+ shape/stride；输出：`!pto.tensor_view<...>`。",
+      "semantics": "A3 上纯标量构造 GM 描述符，供 MTE2 (`tload`) / MTE3 (`tstore`) 计算字节偏移；不支持 A5 OCP MX 缩放因子视图。",
+      "rules": [
+        "A3 支持常规 ND 与分形 NZ 视图，不支持 `!pto.f8E8M0` MX 缩放布局",
+        "对 `mgather`/`mscatter`，若 shape/stride 恰好撞上 rank-5 NZ 约定须显式标 `layout = #pto.layout<nd>`",
+        "动态维度 `?` 经标量寄存器传入，零 DMA 开销"
+      ],
+      "tip": "A3 编译目标为 `--pto-arch=a3`（`Ascend910B3` / `dav-c220`），若矩阵需进 L1 供 Cube 计算，可由 `tload` 硬件随路完成 ND→NZ。",
+      "vpto": "// A3 VPTO (--pto-arch=a3 / dav-c220): 折叠为 GM 基址 + 动态 stride 标量地址算术"
+    },
+    "a5": {
+      "operands": "输入：GM 基址指针 `!pto.ptr<T, gm>`（在 A3 基础上新增 `f8E4M3FN` / `f8E5M2` / `!pto.f4E2M1x2` / `!pto.f8E8M0`）+ shape/stride；输出：`!pto.tensor_view<...>`。",
+      "semantics": "A5 上除常规 ND/NZ 视图外，还原生支持 OCP MX rank-2 缩放视图（shape/stride 按每 32 元素 1 字节的 E8M0 scale 元素计数）。",
+      "rules": [
+        "MX 缩放布局仅在 A5 合法，要求 rank-2 `!pto.tensor_view<...x!pto.f8E8M0>`",
+        "配合 A5 `tload` 支持超大 `gstride > uint16max` 与硬件边界自动补齐",
+        "零拷贝元数据封装，不触发任何片上分配或 DMA"
+      ],
+      "tip": "在 A5 上写 MXFP8/MXFP4 算子时，数据视图与 E8M0 缩放视图均通过 `make_tensor_view` 独立描述，注意缩放维长度等于 `K / 32`。",
+      "vpto": "// A5 VPTO (--pto-arch=a5 / dav-c310): 折叠进 mte_gm_ub / mte_gm_l1 与 MX scale 描述符"
+    }
+  },
+  "partition_view": {
+    "api": "GlobalTensor::SubView / Offset",
+    "purpose": "从全局 `tensor_view` 中按偏移（offsets）和窗口大小（sizes）切出一个子视图，用于多核分工或分块循环。",
+    "operands": "输入：源 `!pto.tensor_view` + `offsets = [...]` + `sizes = [...]`；输出：`!pto.partition_tensor_view<...>`。",
+    "semantics": "按 `base + sum(offset_i * stride_i)` 计算窗口起点并更新逻辑边界，供 `tload`/`tstore` 直接读写当前核或当前 tile 迭代块。",
+    "rules": [
+      "与 `make_tensor_view` 一样纯零拷贝，不触发 DMA",
+      "子窗口尺寸通常与目标 `tile_buf` 的 `valid_shape` 对应",
+      "在多核 SPMD kernel 中常结合 `pto.get_block_idx` 计算偏移"
+    ],
+    "tip": "分块循环里只改变 `partition_view` 的 offsets，不重复创建底层 `make_tensor_view`。",
+    "stmt": "%sub = pto.partition_view %view, offsets = [%row_off, %c0], sizes = [32, 64] : !pto.tensor_view<?x?xf32> -> !pto.partition_tensor_view<32x64xf32>",
+    "module": "func.func @demo_part(%view: !pto.tensor_view<128x64xf32>, %off: index) {\n  %c0 = arith.constant 0 : index\n  %sub = pto.partition_view %view, offsets = [%off, %c0], sizes = [32, 64]\n      : !pto.tensor_view<128x64xf32> -> !pto.partition_tensor_view<32x64xf32>\n  return\n}",
+    "cpp": "auto sub = GlobalTensor<float, Shape<1,1,1,32,64>, Stride<...>>(view.data() + off * 64);",
+    "vpto": "// VPTO 路径直接把 offsets * strides 折叠进 mte_gm_ub 的 GM 源地址"
+  },
+  "alloc_tile": {
+    "api": "Tile<Loc, T, R, C> + TASSIGN",
+    "purpose": "在 Ascend 片上存储（UB / L1 / L0A / L0B / L0C / Bias）中声明一块 2D Tile 缓冲区。",
+    "operands": "可选动态 `valid_row` / `valid_col` 与可选 `addr`（仅 level3 手动模式）；输出：`!pto.tile_buf<loc=..., dtype=..., rows=..., cols=..., ...>`。",
+    "semantics": "声明片上存储句柄。在默认 `level1/level2` 编译模式下，`PTOPlanMemoryModern` 按活跃生命周期与复用代价自动规划地址（可通过 `--plan-memory-order-by-size` 开启按尺寸降序优先），将偏移写回 `alloc_tile addr` 操作数，EmitC 时生成 `TASSIGN(tile, offset)`。",
+    "rules": [
+      "必须明确存储域 `loc`：`vec`(UB)、`mat`(L1)、`left`(L0A)、`right`(L0B)、`acc`(L0C)、`bias`、`scaling`",
+      "物理字节地址必须满足硬件对齐（UB 32B，L1/L0 分形 512B/1024B）；A5 PlanMemory UB 可规划上限为 248 KiB（253,952 B）",
+      "level1/level2 模式下禁止手写 `addr`（i64 SSA 操作数），仅 `level3` 允许/要求显式指定"
+    ],
+    "tip": "理解 `rows/cols`（物理容量，静态常量）和 `v_row/v_col`（有效计算区，可动态 `?`）的区别，是读懂 Ascend Tile IR 的关键。",
+    "stmt": "%t = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>",
+    "module": "func.func @demo_alloc(%vr: index, %vc: index) {\n  %t_static = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  %t_dyn = pto.alloc_tile valid_row = %vr valid_col = %vc\n      : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=?, v_col=?, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  return\n}",
+    "cpp": "Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> t_static;\nTASSIGN(t_static, 0x0); // PlanMemory 自动计算的片上偏移",
+    "vpto": "// VPTO 路径同样由 PlanMemory 分配 UB/L1 偏移，随后经 tile_buf_addr 供 vecscope 访问",
+    "diffSummary": "UB 192KB→256KB · L0C 128KB→256KB · BT 1KB→4KB · FP 2KB→4KB · A5 新增 ScaleL/R 4KB",
+    "a3": {
+      "operands": "可选动态 `valid_row`/`valid_col`；支持 `loc=vec`(UB 192KB) / `mat`(L1 512KB) / `left`(L0A 64KB) / `right`(L0B 64KB) / `acc`(L0C 128KB) / `bias`(BT 1KB) / `scaling`(FP 2KB)。",
+      "semantics": "A3 上由 `PlanMemory` 在 **192 KB UB（16BG×3×4KB）**、**512 KB L1**、**128 KB L0C** 内静态分配 32B/512B 对齐字节偏移，EmitC 生成 `TASSIGN(tile, offset)`。",
+      "rules": [
+        "A3 UB 上限仅 **192 KB**（比 A5 少 64 KB），L0C 上限 **128 KB**，BT 仅 **1 KB**、FP 仅 **2 KB**",
+        "A3 **无** `ScaleLeft` / `ScaleRight` 硬件缓存，不支持 MXFP8/MXFP4 Tile",
+        "A3 向量算子常需额外 `alloc_tile` 申请 `%tmp` 暂存块供 `trowsum`/`txor`/`tsel`/`ttrans` 使用"
+      ],
+      "tip": "在 A3 上规划 Softmax 或双缓冲分块时，务必按 192 KB UB 与 128 KB L0C 核算峰值，并给 `%tmp` 留出缓冲。",
+      "module": "module attributes {\"pto.device-spec\" = \"Ascend910B3\"} {\n  func.func @demo_alloc_a3(%vr: index, %vc: index) {\n    // A3: UB=192KB, L0C=128KB, BT=1KB, FP=2KB (无 ScaleL/R)\n    %ub  = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    return\n  }\n}",
+      "cpp": "// Ascend A3 EmitC (--pto-arch=a3 / UB=192KB, L0C=128KB)\nTile<TileType::Vec, float, 32, 64, BLayout::RowMajor> ub;\nTile<TileType::Acc, float, 64, 64> l0c;\nTASSIGN(ub,  0x0);    // 8 KB / 192 KB UB\nTASSIGN(l0c, 0x0);    // 16 KB / 128 KB L0C",
+      "vpto": "// A3 VPTO (VPTOUbOps): PlanMemory 在 192KB UB 内规划静态偏移，直接作为 pto.ub.* 操作数地址"
+    },
+    "a5": {
+      "operands": "除 A3 全部 `loc` 外，A5 扩容 UB 至 **256 KB**（PlanMemory 可规划 248 KB / 253,952 B）、L0C 至 **256 KB**、BT/FP 至 **4 KB**，并在 `loc=scaling` 下新增 4 KB `ScaleLeft` / `ScaleRight` 硬件缓存。",
+      "semantics": "A5 上 `PlanMemory` 管理更大片上空间（UB 预留 8 KB，可规划上限 248 KB）；AIV 256 KB UB 中最多 128 KB 可复用为 SIMT DCache，向量计算在 `strict_vecscope` 内加载到 32×256B VReg 减少 UB 临时 Tile 需求。",
+      "rules": [
+        "A5 硬件 UB 达 **256 KB**（PlanMemory 可规划 248 KB）、L0C 翻倍至 **256 KB**",
+        "MX 缩放因子在 IR 中统一声明在 `loc=scaling`（`!pto.f8E8M0`, `fractal=32`），EmitC 按布局映射为 `TileType::ScaleLeft` / `ScaleRight`",
+        "开启 SIMT DCache 时需扣除已划分容量（≤128 KB），避免 UB 越界"
+      ],
+      "tip": "A5 的 256 KB L0C 允许 128×128×FP32 双缓冲同时驻留；预算 A5 UB 时按 248 KB 可规划上限核算。",
+      "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_alloc_a5() {\n    // A5: UB=256KB(可规划248KB), L0C=256KB, BT=4KB, FP=4KB, ScaleL/R=4KB (loc=scaling)\n    %ub  = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %sa  = pto.alloc_tile : !pto.tile_buf<loc=scaling, dtype=!pto.f8E8M0, rows=64, cols=4, v_row=64, v_col=4, blayout=row_major, slayout=row_major, fractal=32, pad=0>\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc, dtype=f32, rows=128, cols=128, v_row=128, v_col=128, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    return\n  }\n}",
+      "cpp": "// Ascend A5 EmitC (--pto-arch=a5 / UB=256KB, L0C=256KB, ScaleL=4KB)\nTile<TileType::Vec, float, 64, 64, BLayout::RowMajor> ub;\nTile<TileType::ScaleLeft, float8_e8m0_t, 64, 4, BLayout::RowMajor, 64, 4, SLayout::RowMajor, 32> sa;\nTile<TileType::Acc, float, 128, 128> l0c;\nTASSIGN(ub, 0x0); TASSIGN(sa, 0x0); TASSIGN(l0c, 0x0);",
+      "vpto": "// A5 VPTO: PlanMemory 在 248KB 可规划 UB 分配偏移，经 tile_buf_addr 喂给 vlds/vsts 进入 32×256B VReg"
+    }
+  },
+  "alloc_multi_tile": {
+    "api": "Tile[N] + multi_tile_get",
+    "purpose": "显式分配多槽位（如 Ping-Pong 双缓冲）片上 Tile 数组，用于掩盖 DMA 搬运与计算延迟。",
+    "operands": "输出 `!pto.multi_tile_buf<!pto.tile_buf<...>, count=2>`，通过 `pto.multi_tile_get %mt[%idx]` 取出当前槽位。",
+    "semantics": "为循环流水显式预留 N 份互不重叠的片上空间，使迭代 `i` 计算 Ping 槽的同时，迭代 `i+1` 的 `tload` 可以并行写 Pong 槽。",
+    "rules": [
+      "配合 `scf.for` 的 `i % 2` 索引轮转使用",
+      "与 `InsertSync` / A5 `--enable-bufid_sync` 配合可避免跨迭代伪依赖",
+      "会成倍增加 UB/L1 峰值占用，需注意容量上限"
+    ],
+    "tip": "写高性能 GEMM 或 FlashAttention 时，用 `alloc_multi_tile` 表达双缓冲比手工建两个独立 `alloc_tile` 更易被同步分析器识别。",
+    "stmt": "%mt = pto.alloc_multi_tile : !pto.multi_tile_buf<!pto.tile_buf<vec, 32x64xf16>, count=2>",
+    "module": "func.func @demo_db(%mt_idx: index) {\n  %mt = pto.alloc_multi_tile : !pto.multi_tile_buf<!pto.tile_buf<loc=vec, dtype=f16, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>, count=2>\n  %cur = pto.multi_tile_get %mt[%mt_idx] : !pto.multi_tile_buf<!pto.tile_buf<loc=vec, dtype=f16, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>, count=2> -> !pto.tile_buf<loc=vec, dtype=f16, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  return\n}",
+    "cpp": "Tile<TileType::Vec, half, 32, 64> mt[2];\nTASSIGN(mt[0], 0x0); TASSIGN(mt[1], 0x1000);\nauto& cur = mt[mt_idx];",
+    "vpto": "// VPTO 路径展开为静态偏移表选择（base + idx * stride），兼容 BufID 同步",
+    "diffSummary": "A3 双缓冲须配 8-EventID（含循环 Prime/Drain）；A5 可直接搭配 32-Slot BufID 无锁轮转",
+    "a3": {
+      "semantics": "A3 上在 192 KB UB / 512 KB L1 中预留 N 份槽位实现 Ping-Pong，但受限于无硬件 BufID，必须由 InsertSync 分配交替 `EVENT_ID0/1` 并插入循环前 Prime 与循环后 Drain 保护跨迭代 WAR。",
+      "rules": [
+        "A3 UB 仅 192 KB，开启 `depth=2` 双缓冲时单个 Tile 尺寸需相应折半",
+        "跨迭代 WAR 依赖通过 `set_flag/wait_flag`（最多 8 个 EventID）维护",
+        "相邻迭代槽位切换通过 `i % 2` 索引 `multi_tile_get`"
+      ],
+      "tip": "A3 上每对流水线仅 8 个 EventID，多张量同时双缓冲时注意控制槽位总数避免事件冲突。",
+      "cpp": "// Ascend A3: 双缓冲 + EventID0/1 交替同步\nTile<TileType::Vec, half, 32, 64> mt[2];\nTASSIGN(mt[0], 0x0); TASSIGN(mt[1], 0x1000);\n// 循环外 Prime WAR EventID，循环内交替 wait_flag/set_flag",
+      "vpto": "// A3 VPTO: 静态双槽 UB 偏移表 + EventID 交替保护"
+    },
+    "a5": {
+      "semantics": "A5 上 UB 扩容至 256 KB（可规划 248 KB）且内置 32 个硬件 BufID 令牌：配合 `--enable-bufid_sync`，双缓冲/多缓冲槽位通过 `get_buf`/`rls_buf` 自动闭环 RAW+WAR，无需循环 Prime/Drain。",
+      "rules": [
+        "A5 可规划 UB 达 248 KB（可容纳如 3 组 64×64 FP32 = 48 KB 三缓冲）、L0C 达 256 KB",
+        "开启 `--enable-bufid_sync` 后每个缓冲槽绑定独立硬件 BufID（0..31），消除假依赖",
+        "无循环 Peeling/Prime/Drain 代码膨胀"
+      ],
+      "tip": "在 A5 上组合 `alloc_multi_tile` + `--enable-bufid_sync` 是隐藏 MTE2/MTE1 延迟最干净的工程写法。",
+      "cpp": "// Ascend A5: 双缓冲 + 32-Slot 硬件 BufID 无锁轮转\nTile<TileType::Vec, half, 32, 64> mt[2];\nTASSIGN(mt[0], 0x0); TASSIGN(mt[1], 0x1000);\n// MTE2: get_buf(PIPE_MTE2, id, 0) -> TLOAD -> rls_buf(PIPE_MTE2, id, 0)",
+      "vpto": "// A5 VPTO: 静态偏移表 + 硬件 BufID / VecScopeMemBar 协同"
+    }
+  },
+  "subview": {
+    "api": "Tile 偏移别名视图",
+    "purpose": "在不拷贝数据的前提下，从已有片上 `tile_buf` 中切出一个子区域视图（共享底层片上内存）。",
+    "operands": "输入：源 `!pto.tile_buf` + 行/列偏移与目标尺寸；输出：子 `!pto.tile_buf`。",
+    "semantics": "创建一个指向同一块物理 UB/L1 区域偏移位置的别名 Tile；对子视图的读写会直接反映到父 Tile。",
+    "rules": [
+      "子视图起始地址必须满足目标存储域的对齐约束（如 32B）",
+      "与父 Tile 存在内存别名关系，同步分析器会自动跟踪二者依赖"
+    ],
+    "tip": "区别：`partition_view` 切的是 GM 全局张量视图；`subview` 切的是片上 UB/L1 里的 Tile。",
+    "stmt": "%sub = pto.subview %tile, offsets = [0, 0], sizes = [16, 32] : !pto.tile_buf<...> -> !pto.tile_buf<...>",
+    "module": "func.func @demo_subview() {\n  %t = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  %s = pto.subview %t, offsets = [0, 0], sizes = [16, 32] : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0> -> !pto.tile_buf<loc=vec, dtype=f32, rows=16, cols=32, v_row=16, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  return\n}",
+    "cpp": "Tile<TileType::Vec, float, 16, 32> s;\nTASSIGN(s, 0x0); // 共享 t 的基址偏移",
+    "vpto": "// VPTO 路径通过 tile_buf_addr + 字节偏移直接寻址同一块 UB"
+  },
+  "tassign": {
+    "api": "TASSIGN(tile, addr)",
+    "purpose": "显式把一个 Tile 对象绑定到指定的片上物理字节地址（用于手动内存管理或 `level3` 模式）。",
+    "operands": "输入：Tile 对象 + 字节偏移 `addr`（编译期常量或运行时地址）。",
+    "semantics": "设置 Tile 底层指针为片上存储基址 + `addr`，不搬运任何数据。",
+    "rules": [
+      "仅用于 `--pto-level=level3` 手动内存管理，不可与自动同步混用（`level1/level2` 由 `PlanMemory` 直接改写 `alloc_tile addr`）",
+      "手动指定地址时需自行保证不与其它活跃 Tile 冲突且满足 32B/512B 对齐要求"
+    ],
+    "tip": "排查 UB 覆盖 bug 时，最直观的方法是看 EmitC 输出里每个 `TASSIGN` 分配的十六进制偏移区间有没有重叠。",
+    "stmt": "%bound = pto.tassign %tile, %addr : !pto.tile_buf<...> -> !pto.tile_buf<...>",
+    "module": "func.func @demo_tassign() {\n  %c0 = arith.constant 0 : i64\n  %t = pto.declare_tile -> !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  %bound = pto.tassign %t, %c0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0> -> !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  return\n}",
+    "cpp": "TASSIGN(t, 0x0ULL);",
+    "vpto": "// VPTO 路径直接把地址常量绑定到 tile_buf_addr"
+  },
+  "addptr": {
+    "api": "ptr + offset",
+    "purpose": "按元素个数偏移类型化指针 `!pto.ptr<T, space>`，类似于 C 语言的指针算术。",
+    "operands": "输入：基指针 `!pto.ptr<T, space>` + 元素偏移 `index`/`i64`；输出：同类型新指针。",
+    "semantics": "计算 `base + offset * sizeof(T)`，不解引用内存，常用于动态切片、批处理指针推进或通信地址计算。",
+    "rules": [
+      "偏移单位是**元素个数**而非字节数（若是 `!pto.ptr<i8>` 则等价于字节）",
+      "保持指针的地址空间（`gm` / `vec`）不变"
+    ],
+    "tip": "当 `partition_view` 不方便表达一维指针跳跃时，用 `addptr` 再 `make_tensor_view` 是常见写法。",
+    "stmt": "%p2 = pto.addptr %p, %off : !pto.ptr<f32>, index -> !pto.ptr<f32>",
+    "module": "func.func @demo_addptr(%p: !pto.ptr<f32>, %off: index) -> !pto.ptr<f32> {\n  %p2 = pto.addptr %p, %off : !pto.ptr<f32>, index -> !pto.ptr<f32>\n  return %p2 : !pto.ptr<f32>\n}",
+    "cpp": "__gm__ float* p2 = p + off;",
+    "vpto": "// VPTO 路径直接降级为 LLVM GEP (getelementptr inbounds)"
+  },
+  "castptr": {
+    "api": "reinterpret_cast<T*>",
+    "purpose": "在指针类型之间或指针与 `i64` 整数地址之间做位级类型转换。",
+    "operands": "输入：指针或 `i64`；输出：目标指针或 `i64`。",
+    "semantics": "纯类型重解释，不产生额外搬运指令，常用于把字节缓冲（`!pto.ptr<i8>`）转为具体 dtype 指针，或把 UB/FB 地址交给底层 VPTO 指令。",
+    "rules": [
+      "目标对齐需由调用方保证",
+      "不改变底层地址空间含义"
+    ],
+    "tip": "在 VPTO Cube FixPipe 路径里，`castptr` 常把 `!pto.ptr<f32, fb>` 转为 `i64` 写进控制寄存器。",
+    "stmt": "%f32p = pto.castptr %i8p : !pto.ptr<i8> -> !pto.ptr<f32>",
+    "module": "func.func @demo_castptr(%p: !pto.ptr<i8>) -> !pto.ptr<f32> {\n  %q = pto.castptr %p : !pto.ptr<i8> -> !pto.ptr<f32>\n  return %q : !pto.ptr<f32>\n}",
+    "cpp": "auto* q = reinterpret_cast<__gm__ float*>(p);",
+    "vpto": "// VPTO 路径降级为 LLVM bitcast / ptrtoint / inttoptr"
+  },
+  "set_validshape": {
+    "api": "PTOAS__TILE_SET_VALIDSHAPE",
+    "purpose": "运行时动态更新 Tile 的有效行数与有效列数（支持动态 shape 尾块）。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "运行时动态更新 Tile 的有效行数与有效列数（支持动态 shape 尾块）。 在硬件 `PIPE_S` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.set_validshape %tile, %vr, %vc : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=?, v_col=?, blayout=row_major, slayout=none_box, fractal=512, pad=0>",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_set_validshape() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %vr = arith.constant 16 : index\n    %vc = arith.constant 16 : index\n    %tile = pto.alloc_tile valid_row = %vr valid_col = %vc : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=?, v_col=?, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.set_validshape %tile, %vr, %vc : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=?, v_col=?, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_set_validshape() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  tile.SetValidShape(vr, vc);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级"
+  }
+}

@@ -1,0 +1,345 @@
+{
+  "ttrans": {
+    "api": "TTRANS(dst, src, tmp)",
+    "purpose": "对片上二维 UB Tile 执行矩阵转置：`dst[c, r] = src[r, c]`。",
+    "operands": "输入：`%src`（`R×C`）+ 暂存 `%tmp`；输出：`%dst`（`C×R`）。",
+    "semantics": "调用 Ascend 向量转置指令（如 16×16 硬件转置块），常用于注意力分数转置或行/列归约互转。",
+    "rules": [
+      "行列数通常需满足硬件基本转置块（如 16×16 或 8×8，依位宽而定）对齐",
+      "不支持原址 `dst == src` 时必须分配独立输出 Tile"
+    ],
+    "tip": "VPTO A5 路径下 `ttrans` 已按 shape 细化运行时测试覆盖。",
+    "stmt": "pto.ttrans ins(%src, %tmp) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_ttrans() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.ttrans ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_ttrans() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TTRANS(dst, src0, src1);\n}",
+    "vpto": "// VPTO A5: TileOps/a5 展开为硬件 16x16 / 8x8 转置微指令序列",
+    "diffSummary": "A3 须显式 %tmp 做 16×16 UB-to-UB 转置 + pipe_barrier；A5 利用 VReg 降低 UB 带宽并简化临时缓冲",
+    "a3": {
+      "operands": "输入：`ins(%src, %tmp)`（A3 需真实 UB `%tmp` 中转块）；输出：`outs(%dst)`。",
+      "semantics": "A3 在 192 KB UB 内按 16×16 硬件子块执行 UB-to-UB 转置，对 UB 读写带宽消耗较大，前后同流依赖须 `pipe_barrier(PIPE_V)`。",
+      "rules": [
+        "A3 需分配 `%tmp` 辅助块，宽高通常需为 16 的倍数",
+        "前后同流须插 `pipe_barrier(PIPE_V)`"
+      ]
+    },
+    "a5": {
+      "operands": "输入：`ins(%src[, %tmp])`；输出：`outs(%dst)`（A5 支持 256KB UB + VReg 辅助转置）。",
+      "semantics": "A5 借助 32×256B VReg 显著减少转置过程中的 UB 反复读写；若后续是 Cube 矩阵乘，更可直接依赖 MTE2/MTE1 的硬件分形布局转换替代软件转置。",
+      "rules": [
+        "A5 256 KB UB 支持更大分块转置",
+        "能用 `tload`/`tmov` 分形排布解决的转置优先硬件随路完成"
+      ]
+    }
+  },
+  "treshape": {
+    "api": "TRESHAPE(dst, src)",
+    "purpose": "在总字节数不变的前提下，重新解释同一块片上 Tile 的二维逻辑形状或等价类型视图（零拷贝）。",
+    "operands": "输入：`%src`；输出：`%dst`。",
+    "semantics": "不搬运片上数据，仅更新维度/视图元数据。最新 PTOAS（`4e2b26f77`）已支持保留字节的 vec E8M0 scale `treshape` 视图。",
+    "rules": [
+      "源和目标必须位于同一物理存储域，且满足字节保持与布局兼容规则",
+      "与 `dst` 共享物理地址，后续同步按别名处理"
+    ],
+    "tip": "需要把 `32×32` 拉平成 `1×1024` 做全局规约时，用 `treshape` 是零开销的。",
+    "stmt": "%flat = pto.treshape %src : !pto.tile_buf<...> -> !pto.tile_buf<...>",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_treshape() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.treshape %src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0> -> !pto.tile_buf<loc=vec, dtype=f32, rows=1, cols=1024, v_row=1, v_col=1024, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_treshape() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TRESHAPE(dst, src0);\n}",
+    "vpto": "// VPTO 路径零拷贝复用底层 UB 地址"
+  },
+  "tconcat": {
+    "api": "TCONCAT(dst, src0, src1[, src0Idx, src1Idx])",
+    "purpose": "将两块片上 Tile 沿拼接维合并成一块更大 Tile（带索引版为 `pto.tconcatidx`）。",
+    "operands": "输入：`%src0, %src1`（`tconcatidx` 另加 `%src0_idx, %src1_idx`）；输出：`%dst`。",
+    "semantics": "按顺序拼接两个源 Tile 的元素到目标 Tile。",
+    "rules": [
+      "最新 `pto-isa` 还有 6 参带 `dstIdx` 重载，目前 `ptoas` 覆盖了 3 参（`tconcat`）和 5 参（`tconcatidx`）"
+    ],
+    "tip": "在 RoPE（旋转位置编码）把前半维和后半维交错/拼接时非常实用。",
+    "stmt": "pto.tconcat ins(%src0, %src1) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tconcat() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tconcat ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tconcat() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TCONCAT(dst, src0, src1);\n}",
+    "vpto": "// VPTO 路径展开为分段 UB 加载/写回"
+  },
+  "tgather": {
+    "api": "TGATHER(dst, src, idx) / TGATHERB",
+    "purpose": "片上查表重排：按索引 Tile 从源 UB Tile 抽取元素填入目标 UB Tile（`tgatherb` 按字节偏移查表）。",
+    "operands": "输入：源 UB Tile `%src` + 索引 Tile `%idx`；输出：目标 UB Tile `%dst`。",
+    "semantics": "全程在片上 UB 完成，无 GM 访存：`dst[i] = src[idx[i]]`。",
+    "rules": [
+      "`tgather` 索引单位为元素，`tgatherb` 索引单位为字节偏移",
+      "A5 VPTO 对应底层 `pto.vgather2` / `pto.vgatherb`"
+    ],
+    "tip": "查小规模 LUT（如量化码表、分段近似表）时，先把表 `tload` 进 UB 再用 `tgather` 速度极快。",
+    "stmt": "pto.tgather ins(%src, %idx) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tgather() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %idx = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=ui32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tgather ins(%src0, %idx : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=ui32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tgather() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TGATHER(dst, src0, idx);\n}",
+    "vpto": "// VPTO A5: TileOps/a5/tgather.py -> vmi.gather -> pto.vgather2",
+    "diffSummary": "A3 走 UB-to-UB 查表（无 vgather2）；A5 原生支持 256B VReg 硬件指令 pto.vgather2",
+    "a3": {
+      "semantics": "A3 在 192 KB UB 内执行 UB-to-UB 索引收集（`a2a3-vpto-tgather.md` 明确指出 A2/A3 无 `vreg`/`vgather2` 硬件指令，绝不可走 A5 路径）。",
+      "rules": [
+        "A3 无 `vgather2` 物理向量指令，采用 UB 字节偏移查表路径",
+        "索引越界不会自动截断，须在调用前保证范围合法",
+        "索引表与数据表均需驻留 192 KB UB"
+      ],
+      "tip": "A3 上做高频小表查表（LUT）时注意 192 KB UB 空间预算，必要时用 `tgatherb` 直接传预乘好的字节偏移。",
+      "cpp": "// Ascend A3 EmitC (UB-to-UB 查表，无 vgather2)\nTGATHER(dst, src, indices);",
+      "vpto": "// A3 VPTO (--pto-arch=a3): A2/A3 UB Gather 路径（禁用 A5 vgather2）"
+    },
+    "a5": {
+      "semantics": "A5 硬件提供原生 256B VReg 查表指令 `vgather2`，在 256 KB UB 与 32-VReg 之间高速按索引聚集数据，延迟显著低于 A3。",
+      "rules": [
+        "A5 降级为原生 `pto.vgather2` 硬件指令",
+        "UB 容量达 256 KB，可容纳更大片上查表词表 / RoPE 缓存",
+        "索引与数据可在 VReg 融合链内直接生成并消费"
+      ],
+      "tip": "A5 上 `vgather2` 与 `vmi.gather` 原生打通，适合 MoE 稀疏路由与片上 LUT 查表加速。",
+      "cpp": "// Ascend A5 EmitC / VPTO: 原生硬件 vgather2 指令\nTGATHER(dst, src, indices); // 底层发射 A5 vgather2",
+      "vpto": "// A5 VPTO (--pto-arch=a5): pto.vmi.gather -> pto.vgather2"
+    }
+  },
+  "tscatter": {
+    "api": "TSCATTER(dst, src, idx)",
+    "purpose": "`tgather` 的片上逆操作：按索引把源 UB Tile 元素写入目标 UB Tile 指定位置。",
+    "operands": "输入：源 UB Tile `%src` + 字节/元素索引 `%idx`；输出：目标 UB Tile `%dst`。",
+    "semantics": "片上 UB → UB 离散写入：`dst[idx[i]] = src[i]`。",
+    "rules": [
+      "若多个索引指向同一目标位置，最终结果取决于写入顺序",
+      "VPTO A5 通过 `TileOps/a5/tscatter.py` → `pto.vscatter` 实现"
+    ],
+    "tip": "与 `mscatter`（UB → GM）区分开：`tscatter` 只在片上 UB 内部重排。",
+    "stmt": "pto.tscatter ins(%src, %idx) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tscatter() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %idx = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=ui32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tscatter ins(%src0, %idx : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=ui32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tscatter() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TSCATTER(dst, src0, idx);\n}",
+    "vpto": "// VPTO A5: TileOps/a5/tscatter.py -> pto.vscatter"
+  },
+  "tsort32": {
+    "api": "TSORT32(dst, src, idx)",
+    "purpose": "硬件 32 元素段内降序排序，同时输出排序后的 `(value, index)` 键值对（Top-K 第一阶段）。",
+    "operands": "输入：数值 Tile `%src` + 初始索引 Tile `%idx`；输出：交错打包的 `(val, idx)` 结果 Tile `%dst`。",
+    "semantics": "调用 Ascend 硬件 `vbitsort` 排序单元，把每 32 个元素排成有序块，供后续 `tmrgsort` 做多路归并。",
+    "rules": [
+      "输入元素数须为 32 的整数倍",
+      "A5 输出通常按 8B/元素存储 `(value, idx)` 对；需确保 `%dst` 空间够用"
+    ],
+    "tip": "写 Top-K 算子的经典两段式：`tci` 生成初始下标 → `tsort32` 局部排序 → `tmrgsort` 四路归并。",
+    "stmt": "pto.tsort32 ins(%src, %idx) outs(%sorted)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tsort32() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %idx = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=ui32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tsort32 ins(%src0, %idx : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=ui32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tsort32() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TSORT32(dst, src0, idx);\n}",
+    "vpto": "// VPTO A5: TileOps/a5/tsort32.py -> pto.vbitsort"
+  },
+  "tmrgsort": {
+    "api": "TMRGSORT(dst, src, blockLen)",
+    "purpose": "硬件 4 路归并排序：把 `tsort32` 产出的多段有序列表合并为更长的全局有序序列。",
+    "operands": "输入：已局部排序的键值对 Tile `%src` + 每段长度；输出：合并后的有序 Tile `%dst`。",
+    "semantics": "调用硬件 `vmrgsort4` 归并引擎，每轮把 4 段有序序列合并为 1 段。",
+    "rules": [
+      "输入必须已按降序排列（通常来自 `tsort32` 或上一轮 `tmrgsort`）",
+      "支持多轮迭代完成任意长度 Top-K"
+    ],
+    "tip": "对 128 个元素排序只需要 1 次 `tsort32`（4×32）+ 1 次 `tmrgsort`（4 路归并）。",
+    "stmt": "pto.tmrgsort ins(%sorted32, %blockLen) outs(%merged)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tmrgsort() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %c32 = arith.constant 32 : i32\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tmrgsort ins(%src0, %c32 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, i32) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tmrgsort() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TMRGSORT(dst, src0, 32);\n}",
+    "vpto": "// VPTO A5: TileOps/a5/tmrgsort.py -> pto.vmrgsort4"
+  },
+  "tinterleave": {
+    "api": "TINTERLEAVE(dst0, dst1, src0, src1) / TDEINTERLEAVE",
+    "purpose": "奇偶交错拼合（`tinterleave`）与奇偶拆离（`tdeinterleave`），典型用于复数/RoPE 实虚部拆合与量化数据重排。",
+    "operands": "输入：`tinterleave` 接两块同形源 Tile，输出两块同形目标 Tile `outs(%dst0, %dst1)`；`tdeinterleave` 按模式抽奇/偶通道。",
+    "semantics": "`tinterleave` 将两块源交替编织写入 `%dst0`（前半）与 `%dst1`（后半）；`tdeinterleave` 拆出 `[a0, a1, ...]` 与 `[b0, b1, ...]`。",
+    "rules": [
+      "`tinterleave` 要求 2 个输入与 2 个同形输出 `outs(%dst0, %dst1)`",
+      "仅支持 A5 及以上架构"
+    ],
+    "tip": "用于 RoPE 实虚部交织或宽化转换后的偶奇重组。",
+    "stmt": "pto.tinterleave ins(%even, %odd) outs(%dst0, %dst1)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tinterleave() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %src1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst1 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tinterleave ins(%src0, %src1 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst0, %dst1 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tinterleave() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TINTERLEAVE(dst0, dst1, src0, src1);\n}",
+    "vpto": "// VPTO 底层对应 pto.vintlv / pto.vdintlv（VMI 为 channel_merge / channel_split）",
+    "diffSummary": "A5 专属硬件能力（A3 不支持）→ A3 替代方案：基于索引表的 pto.tgather 或 UB-to-UB 重排组合",
+    "a3": {
+      "supported": false,
+      "compatBadge": "A2/A3 不支持 · 见替代方案",
+      "purpose": "【Ascend A2/A3 不支持此硬件 Op】A5 硬件双路奇偶穿插交织指令（用于 RoPE / 复数 / 通道打包）。 在 A3 上需改用：基于索引表的 pto.tgather 或 UB-to-UB 重排组合。",
+      "operands": "【A3 无此原生指令】A3 无专用单指令 `tinterleave`，需预先构造交织下标表并调 `pto.tgather` / `tscatter` 实现。",
+      "semantics": "【A3 替代实现】在 A3 上可通过 `tci` 构造奇偶索引再执行 `tgather` 完成交织，吞吐低于 A5 原生交织指令。",
+      "rules": [
+        "Ascend A2/A3 无原生 `pto.tinterleave`",
+        "A3 替代方案：预生成索引表 + `pto.tgather`"
+      ],
+      "tip": "A5 在 RoPE 与 VPTO `vpack` 布局转换中广泛使用硬件交织/解交织指令。",
+      "module": "// Ascend A3 替代方案：用预计算索引表 + pto.tgather 模拟双路交织",
+      "cpp": "// Ascend A3 替代方案\nTGATHER(dst, src_concat, interleave_idx);",
+      "vpto": "// --pto-arch=a3 (dav-c220): A3 无原生 tinterleave 指令，需在前端/展开阶段降级为上方替代组合"
+    },
+    "a5": {
+      "supported": true,
+      "compatBadge": "Ascend A5 原生硬件指令",
+      "diffNote": "Ascend A5 专属原生能力（--pto-arch=a5 / dav-c310）；若需兼容 A2/A3，请切换上方“Ascend A3”查看等价替代实现。"
+    }
+  },
+  "tci": {
+    "api": "TCI(dst, startVal)",
+    "purpose": "在片上生成递增整数序列（Create Index）：`dst[i] = start + i`，常用于生成排序索引、RoPE 位置编码和 Causal Mask。",
+    "operands": "输入：起始标量 `%start`；输出：整型 UB Tile `%dst`（属性 `descending` 可选递减）。",
+    "semantics": "无需从 GM 读入索引数组，直接在片上生成等差下标。",
+    "rules": [
+      "与 `tsort32` 配合是最常见用法"
+    ],
+    "tip": "A5 硬件有专用 `vci` 指令，单条即可生成一整条 256B 向量序列。",
+    "stmt": "pto.tci ins(%c0) outs(%idx_tile)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tci() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %c0 = arith.constant 0 : i32\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tci ins(%c0 : i32) outs(%dst : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tci() {\n  Tile<TileType::Vec, int32_t, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TCI(dst, 0);\n}",
+    "vpto": "// VPTO A5: vmi.vci -> pto.vci"
+  },
+  "thistogram": {
+    "api": "THISTOGRAM(dst, src)",
+    "purpose": "统计输入 Tile 中各离散桶值的出现频次（直方图统计），典型用于 MoE 路由 token 计数。",
+    "operands": "输入：整型 UB Tile `%src`（如 `ui8` 专家编号）；输出：计数 Tile `%dst`（如 `256×ui16`）。",
+    "semantics": "在 A5 硬件上调用 `chistv2` / `dhistv2` 直方图单元统计频次；物理指令单次返回半宽 `128×ui16`，VMI/TileLib 自动拆 low/high bin 合并出完整 256 桶。",
+    "rules": [
+      "输入需为无符号整数（VPTO verifier 明确拒绝有符号输入）"
+    ],
+    "tip": "这是理解“VMI 逻辑语义 vs VPTO 半宽物理指令”的绝佳案例。",
+    "stmt": "pto.thistogram ins(%expert_ids) outs(%counts)",
+    "module": "func.func @demo_hist() {\n  %ids = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=ui8, rows=1, cols=256, v_row=1, v_col=256, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  %cnt = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=ui16, rows=1, cols=256, v_row=1, v_col=256, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  pto.thistogram ins(%ids : !pto.tile_buf<loc=vec, dtype=ui8, rows=1, cols=256, v_row=1, v_col=256, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n                 outs(%cnt : !pto.tile_buf<loc=vec, dtype=ui16, rows=1, cols=256, v_row=1, v_col=256, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n  return\n}",
+    "cpp": "THISTOGRAM(cnt, ids);",
+    "vpto": "// VPTO A5: TileOps/a5/thistogram.py -> 两次 pto.dhistv2 (low/high 128 bin)",
+    "diffSummary": "A5 专属硬件能力（A3 不支持）→ A3 替代方案：Scalar (PIPE_S) 标量桶累加循环或 One-Hot 掩码 + trowsum",
+    "a3": {
+      "supported": false,
+      "compatBadge": "A2/A3 不支持 · 见替代方案",
+      "purpose": "【Ascend A2/A3 不支持此硬件 Op】A5 硬件直方图分桶计数指令（用于 MoE Expert Token 统计与量化分析）。 在 A3 上需改用：Scalar (PIPE_S) 标量桶累加循环或 One-Hot 掩码 + trowsum。",
+      "operands": "【A3 无此原生指令】A3 无硬件 `thistogram` 向量指令；分桶数少时可用 `tcmps(EQ, b)` + `trowsum` 统计各桶，或用 Scalar 循环计数。",
+      "semantics": "【A3 替代实现】当 MoE Expert 数较多（如 64/256）时，A3 往往需退化到 Scalar 标量逐元素计数或分块归约，开销显著高于 A5。",
+      "rules": [
+        "Ascend A2/A3 无硬件 `pto.thistogram` 指令",
+        "A3 替代方案：小桶数用 `tcmps` + 归约，大桶数走 Scalar 计数"
+      ],
+      "tip": "A5 硬件 `thistogram` 让 MoE 路由分桶计数速度实现数量级提升。",
+      "module": "// Ascend A3 替代方案：对每个桶 b 比较相等后求归约计数（或 Scalar 循环）",
+      "cpp": "// Ascend A3 替代方案 (Scalar 统计)\nfor (int i = 0; i < N; ++i) bins[ids[i]] += 1;",
+      "vpto": "// --pto-arch=a3 (dav-c220): A3 无原生 thistogram 指令，需在前端/展开阶段降级为上方替代组合"
+    },
+    "a5": {
+      "supported": true,
+      "compatBadge": "Ascend A5 原生硬件指令",
+      "diffNote": "Ascend A5 专属原生能力（--pto-arch=a5 / dav-c310）；若需兼容 A2/A3，请切换上方“Ascend A3”查看等价替代实现。"
+    }
+  },
+  "tdeinterleave": {
+    "api": "TDEINTERLEAVE(dst, src, mode)",
+    "purpose": "从交错排列的源 Tile 中按奇偶通道抽出半宽 Tile。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "从交错排列的源 Tile 中按奇偶通道抽出半宽 Tile。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "当前主要走 EmitC 路径"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.tdeinterleave ins(%src0 : !pto.tile_buf<vec, 32x64xf32>) outs(%dst : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tdeinterleave() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tdeinterleave ins(%src0 : !pto.tile_buf<vec, 32x64xf32>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tdeinterleave() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TDEINTERLEAVE(dst, src0);\n}",
+    "vpto": "// 当前走 EmitC 路径",
+    "diffSummary": "A5 专属硬件能力（A3 不支持）→ A3 替代方案：索引表 + pto.tgather（分别抽取偶/奇下标）",
+    "a3": {
+      "supported": false,
+      "compatBadge": "A2/A3 不支持 · 见替代方案",
+      "purpose": "【Ascend A2/A3 不支持此硬件 Op】A5 硬件奇偶通道拆分指令（vdintlv），用于 RoPE 实/虚部分离。 在 A3 上需改用：索引表 + pto.tgather（分别抽取偶/奇下标）。",
+      "operands": "【A3 无此原生指令】A3 无原生 `tdeinterleave` / `vdintlv`，需用偶/奇索引表分别调用两次 `pto.tgather` 拆出两路连续向量。",
+      "semantics": "【A3 替代实现】A3 上拆奇偶需额外维护索引表并两次扫 UB，而 A5 单条 `vdintlv` 在 VReg 内直接完成。",
+      "rules": [
+        "Ascend A2/A3 无原生 `pto.tdeinterleave`",
+        "A3 替代方案：偶/奇索引表 + 两次 `pto.tgather`"
+      ],
+      "tip": "若编写跨代际 RoPE 算子，可考虑把前后半段拆分（Half-Rotate）替代奇偶交错以在 A3 上获得更高效率。",
+      "module": "// Ascend A3 替代方案：分别按偶/奇索引调用 tgather",
+      "cpp": "// Ascend A3 替代方案\nTGATHER(dst_even, src, even_idx);\nTGATHER(dst_odd,  src, odd_idx);",
+      "vpto": "// --pto-arch=a3 (dav-c220): A3 无原生 tdeinterleave 指令，需在前端/展开阶段降级为上方替代组合"
+    },
+    "a5": {
+      "supported": true,
+      "compatBadge": "Ascend A5 原生硬件指令",
+      "diffNote": "Ascend A5 专属原生能力（--pto-arch=a5 / dav-c310）；若需兼容 A2/A3，请切换上方“Ascend A3”查看等价替代实现。"
+    }
+  },
+  "tgatherb": {
+    "api": "TGATHERB(dst, src, byteOffsets)",
+    "purpose": "按字节偏移（而非元素下标）在 UB 内离散抽取数据。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "按字节偏移（而非元素下标）在 UB 内离散抽取数据。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.tgatherb ins(%src0, %off : $T, !pto.tile_buf<vec, 32x32xui32>) outs(%dst : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tgatherb() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %off = pto.alloc_tile : !pto.tile_buf<vec, 32x32xui32>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tgatherb ins(%src0, %off : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<vec, 32x32xui32>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tgatherb() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TGATHERB(dst, src0, off);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级",
+    "diffSummary": "A3 UB-to-UB 字节偏移查表；A5 硬件 vgather2 原生加速",
+    "a3": {
+      "rules": [
+        "A3 直接按字节偏移（`elem_idx * sizeof(T)`）在 192KB UB 查表",
+        "避免运行期重复乘法，但无 A5 `vgather2` 加速"
+      ]
+    },
+    "a5": {
+      "rules": [
+        "A5 映射至硬件 `vgather2` 字节偏移查表模式，配合 256KB UB 吞吐更高"
+      ]
+    }
+  },
+  "ttri": {
+    "api": "TTRI(dst, src, val, diag)",
+    "purpose": "生成上下三角矩阵掩码或直接对矩阵三角区赋值（Causal Attention 掩码）。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "生成上下三角矩阵掩码或直接对矩阵三角区赋值（Causal Attention 掩码）。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.ttri ins(%src0 : $T) outs(%dst : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_ttri() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.ttri ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_ttri() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TTRI(dst, src0);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级"
+  },
+  "trandom": {
+    "api": "TRANDOM(dst, k0, k1, c0, c1, c2, c3)",
+    "purpose": "基于 Philox 6 标量种子在片上硬件生成 `i32`/`ui32` 伪随机数 Tile（Dropout / 采样）。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "基于 Philox 6 标量种子在片上硬件生成 `i32`/`ui32` 伪随机数 Tile（Dropout / 采样）。 在硬件 `PIPE_V` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.trandom ins(%k0, %k1, %c0, %c1, %c2, %c3 {rounds = 7 : i32} : ui32, ui32, ui32, ui32, ui32, ui32) outs(%dst : !pto.tile_buf<vec, 32x32xui32>)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_trandom() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %k0 = arith.constant 1 : ui32\n    %k1 = arith.constant 2 : ui32\n    %c0 = arith.constant 0 : ui32\n    %c1 = arith.constant 0 : ui32\n    %c2 = arith.constant 0 : ui32\n    %c3 = arith.constant 0 : ui32\n    %dst = pto.alloc_tile : !pto.tile_buf<vec, 32x32xui32>\n    pto.trandom ins(%k0, %k1, %c0, %c1, %c2, %c3 {rounds = 7 : i32} : ui32, ui32, ui32, ui32, ui32, ui32) outs(%dst : !pto.tile_buf<vec, 32x32xui32>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_trandom() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TRANDOM(dst, k0, k1, c0, c1, c2, c3);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级",
+    "diffSummary": "A5 专属硬件能力（A3 不支持）→ A3 替代方案：外部预先生成随机掩码经 tload 搬入，或软件 Philox PRNG 位运算序列",
+    "a3": {
+      "supported": false,
+      "compatBadge": "A2/A3 不支持 · 见替代方案",
+      "purpose": "【Ascend A2/A3 不支持此硬件 Op】A5 片上硬件伪随机数生成指令（Dropout / 采样）。 在 A3 上需改用：外部预先生成随机掩码经 tload 搬入，或软件 Philox PRNG 位运算序列。",
+      "operands": "【A3 无此原生指令】A3 无片上硬件 `trandom` 随机数生成器，需用软件 Philox 位运算/乘加组合在 UB 生成或从 GM 读入预生成随机掩码。",
+      "semantics": "【A3 替代实现】在 A3 上用软件 PRNG 需占用多条整型乘加与移位指令及 UB 中间缓冲。",
+      "rules": [
+        "Ascend A2/A3 无硬件 `pto.trandom` 指令",
+        "A3 替代方案：软件 Philox PRNG 序列或 GM 预生成掩码 `tload`"
+      ],
+      "tip": "A5 硬件 `trandom` 省去了 Dropout 算子读入大随机掩码的 HBM 带宽开销。",
+      "module": "// Ascend A3 替代方案：从 GM tload 预生成随机掩码，或用 tci + 位运算实现 Philox PRNG",
+      "cpp": "// Ascend A3 替代方案\nTLOAD(ub_mask, gm_dropout_mask); // 从 GM 搬入预生成掩码",
+      "vpto": "// --pto-arch=a3 (dav-c220): A3 无原生 trandom 指令，需在前端/展开阶段降级为上方替代组合"
+    },
+    "a5": {
+      "supported": true,
+      "compatBadge": "Ascend A5 原生硬件指令",
+      "diffNote": "Ascend A5 专属原生能力（--pto-arch=a5 / dav-c310）；若需兼容 A2/A3，请切换上方“Ascend A3”查看等价替代实现。"
+    }
+  }
+}

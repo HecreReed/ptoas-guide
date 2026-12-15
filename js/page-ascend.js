@@ -1820,7 +1820,7 @@ function drawAscendSync(ctx, t) {
 // =========================================================================
 // BOOTSTRAP ASCEND PAGE
 // =========================================================================
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   // SIM A1: Ascend A2/A3
   const renderA3Ir = () => renderSimIrPanel({
     bodyId: 'a3IrBody',
@@ -1960,6 +1960,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // Ascend 118-Op Workbench
+  const ASCEND_OPS = await ascendReady;
   const ASCEND_FAMILY_GROUPS = {
     all: () => true,
     view_dma: o => ['视图与片上分配', 'DMA 与数据搬运'].includes(o.family),

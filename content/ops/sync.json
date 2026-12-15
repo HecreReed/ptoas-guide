@@ -1,0 +1,409 @@
+{
+  "section.cube": {
+    "api": "#ifdef __DAV_CUBE__",
+    "purpose": "在混合核（Mix Kernel）中标记“仅由 AIC Cube 核执行”的代码区域（同族：`section.vector`、`section.simt`）。",
+    "operands": "包含一个 `NoTerminator` MLIR Region（末尾无需 `pto.yield`）。",
+    "semantics": "Ascend 采用 AIC（Cube）与 AIV（Vector）分离核架构。在一个混合 kernel 函数中，用 `section.cube` 包裹矩阵乘逻辑、用 `section.vector` 包裹后处理逻辑，编译器会自动拆分为两个核端编译单元并生成对应入口。",
+    "rules": [
+      "`section.cube` 内禁止调用 Vector 指令；`section.vector` 内禁止调用 Cube 指令",
+      "两个区域之间通过 `TPipe`（`tpush`/`tpop`）或 GM 共享数据"
+    ],
+    "tip": "一个混合函数源码内，两类硬件核各自执行属于自己的 `section.*`。",
+    "stmt": "pto.section.cube { ... }",
+    "module": "func.func @mix_kernel(%a: !pto.ptr<f16>, %b: !pto.ptr<f16>, %c: !pto.ptr<f32>) {\n  pto.section.cube {\n    // AIC 执行 TLOAD(L1) + TMOV(L0) + TMATMUL + TPUSH\n  }\n  pto.section.vector {\n    // AIV 执行 TPOP + TRELU + TSTORE\n  }\n  return\n}",
+    "cpp": "#if defined(__DAV_CUBE__)\n  // AIC 代码段\n#endif\n#if defined(__DAV_VEC__)\n  // AIV 代码段\n#endif",
+    "vpto": "// VPTO 路径将 section.cube / section.vector 分别下沉为 <name>_mix_aic 与 <name>_mix_aiv",
+    "diffSummary": "A3 AIC 无 L0C→UB 直通（跨核走 GM FIFO + FFTS+）；A5 AIC 具备 256KB L0C、ScaleL/R 与 L0C→UB 直通 + SC",
+    "a3": {
+      "semantics": "A3 上标注 AIC 执行域（L1 512KB / L0A&B 64KB / L0C 128KB / BT 1KB / FP 2KB）。与 AIV 协同需经 GM RingFIFO（L2G2L）并用 `FFTS+ mode2` 广播唤醒。",
+      "rules": [
+        "A3 AIC 无 FP8/FP4 与 ScaleL/R 缓存",
+        "跨核交接必须经过 GM，同步走 FFTS+"
+      ]
+    },
+    "a5": {
+      "semantics": "A5 上 AIC 升级为 L0C 256KB + BT/FP/ScaleL/R 各 4KB + OCP MX 矩阵乘，并可直接通过 FixPipe L0C→UB 片上直通（L2L）配 SC 32 信号量喂给 AIV0/AIV1。",
+      "rules": [
+        "A5 支持 MXFP8/MXFP4 与片上 L2L 直通",
+        "跨核通过 SC 信号量仅阻塞 AIV 单条流水线"
+      ]
+    }
+  },
+  "section.vector": {
+    "api": "#ifdef __DAV_VEC__",
+    "purpose": "在混合核中标记“仅由 AIV Vector 核执行”的代码区域。",
+    "operands": "包含一个 `NoTerminator` MLIR Region（无需 `pto.yield`）。",
+    "semantics": "在 A3（1 AIC : 2 AIV）或 A5（CV Mix）上，AIV 核运行此区域，常通过 `get_subblock_idx` 区分两个 AIV 分担上下半块。",
+    "rules": [
+      "不可访问 L0A/L0B/L0C",
+      "在 VPTO 后端中，向量寄存器微指令写在内部的 `pto.strict_vecscope` 里"
+    ],
+    "tip": "纯向量算子可直接给函数标 `pto.kernel_kind = #pto.kernel_kind<vector>`，无需套 `section.vector`。",
+    "stmt": "pto.section.vector { ... }",
+    "module": "func.func @mix_vec() {\n  pto.section.vector {\n    // AIV 向量计算区\n  }\n  return\n}",
+    "cpp": "#if defined(__DAV_VEC__)\n  // AIV 执行区\n#endif",
+    "vpto": "// VPTO 编译为 _mix_aiv 目标",
+    "diffSummary": "A3 AIV 为 192KB UB-to-UB（无 VReg/SIMT）；A5 AIV 为 256KB UB + 32×256B VReg + 7 Mask + SIMT",
+    "a3": {
+      "semantics": "A3 上标注 AIV 向量执行域（192 KB UB，UB-to-UB 256B/repeat 执行模型，无向量寄存器堆）。跨核等待 `wait_flag_dev` 时整个 AIV Scalar SU 会冻结。",
+      "rules": [
+        "A3 仅支持 UB-to-UB SIMD，无 32-VReg 与 SIMT 单元",
+        "同流相邻 UB 写后读依赖须插 `pipe_barrier(PIPE_V)`"
+      ]
+    },
+    "a5": {
+      "semantics": "A5 上标注 AIV 执行域（256 KB UB，32×256B 物理 VReg + 7 Mask + 可选 ≤128 KB SIMT DCache）。跨核等待 `wait_intra_block` 仅阻塞目标单管道，MTE2 可继续预取。",
+      "rules": [
+        "A5 支持 `vecscope` 寄存器融合免去中间 UB 往返",
+        "支持 32-Slot BufID 与 SC 单流精准阻塞"
+      ]
+    }
+  },
+  "section.simt": {
+    "api": "__simt_callee__ / simt_launch",
+    "purpose": "在 A5 AIV 核上标记以 SIMT 多线程模式执行的代码段（用于精细逐线程索引、原子操作或控制流分支）。",
+    "operands": "带三维启动维度 `<<<dx, dy, dz>>>` 的 `NoTerminator` Region，支持 `get_tid_x` / `shuffle_*` / `atomic_*` 等微指令。",
+    "semantics": "PTOAS 的 `PTOOutlineSIMTSectionsPass` 会把 `section.simt` 外提为带 `SimtEntry` 自定义调用约定的独立函数，并在调用处插 `pto.simt_launch`；持久化循环可通过 `keep`/`resume` 保活。",
+    "rules": [
+      "仅 A5 支持硬件 SIMT 扩展，且必须显式给出 `<<<dx, dy, dz>>>` 启动维度",
+      "需使用带 `feature-vpto` 补丁的 LLVM 19（支持 `SimtEntry` calling convention）"
+    ],
+    "tip": "当某个子任务有大量不规则分支或需要细粒度线程协作时，把它放进 `section.simt`，主计算仍留在高吞吐 SIMD。",
+    "stmt": "pto.section.simt<<<32, 1, 1>>> { %tid = pto.get_tid_x : i32 ... }",
+    "module": "func.func @demo_simt(%p: !pto.ptr<i32>) {\n  pto.section.simt<<<32, 1, 1>>> {\n    %tid = pto.get_tid_x : i32\n    // 逐线程执行不规则逻辑或 warp shuffle\n  }\n  return\n}",
+    "cpp": "// SIMT 仅走 VPTO 原生 LLVM 后端（外提为 SimtEntry 函数）",
+    "vpto": "// PTOOutlineSIMTSectionsPass 外提为 @__simt_outlined_0 并生成 pto.simt_launch",
+    "diffSummary": "A5 专属硬件能力（A3 不支持）→ A3 替代方案：Scalar (PIPE_S) 循环 + UB-to-UB SIMD（section.vector）",
+    "a3": {
+      "supported": false,
+      "compatBadge": "A2/A3 不支持 · 见替代方案",
+      "purpose": "【Ascend A2/A3 不支持此硬件 Op】A5 新增的线程级 SIMT 执行域（Warp/Threads + ≤128KB UB 复用 DCache）。 在 A3 上需改用：Scalar (PIPE_S) 循环 + UB-to-UB SIMD（section.vector）。",
+      "operands": "【A3 无此原生指令】A3 AIV **无 SIMT 线程硬件与 Warp Shuffle 单元**，仅有 Scalar 标量核与 256B 宽 UB-to-UB SIMD。",
+      "semantics": "【A3 替代实现】在 A3 上遇到不规则分支或细粒度索引逻辑，只能写在 `section.vector` 中，以 Scalar 控制流配合 `tcmp`/`tsel` 掩码屏蔽或小块 `tgather` 实现。",
+      "rules": [
+        "Ascend A2/A3 硬件不存在 SIMT 核域，使用 `section.simt` 编译报错",
+        "A3 替代方案：使用 `section.vector` + 无分支 `tcmp`/`tsel` 掩码"
+      ],
+      "tip": "SIMT 是 A5 解决不规则算子与稀疏分支的重要硬件升级；跨代际核应把主路径留在 `section.vector`。",
+      "module": "module attributes {\"pto.device-spec\" = \"Ascend910B3\"} {\n  func.func @fallback_nosimt_a3() {\n    // A3 无 section.simt -> 在 section.vector 用无分支 tcmp + tsel 表达条件逻辑\n    pto.section.vector {\n      // tcmp + pipe_barrier(PIPE_V) + tsel\n    }\n    return\n  }\n}",
+      "cpp": "// Ascend A3 替代方案：无 SIMT 线程域，改用 PIPE_S 标量循环 + PIPE_V 掩码选择",
+      "vpto": "// --pto-arch=a3 (dav-c220): A3 无原生 section.simt 指令，需在前端/展开阶段降级为上方替代组合"
+    },
+    "a5": {
+      "supported": true,
+      "compatBadge": "Ascend A5 原生硬件指令",
+      "diffNote": "Ascend A5 专属原生能力（--pto-arch=a5 / dav-c310）；若需兼容 A2/A3，请切换上方“Ascend A3”查看等价替代实现。"
+    }
+  },
+  "set_flag": {
+    "api": "set_flag(srcPipe, dstPipe, eventId)",
+    "purpose": "在核内不同硬件流水线之间发同步信号（与 `wait_flag` 成对使用），保证“先写后读（RAW）”或“先读后写（WAR）”不乱序。",
+    "operands": "属性：源流水线 `src_pipe`（如 `PIPE_MTE2`）、目标流水线 `dst_pipe`（如 `PIPE_V`）、事件号 `event_id`（`EVENT_ID0..7`）。",
+    "semantics": "Ascend 的 MTE2（读 GM）、V（向量计算）、MTE3（写 GM）、M（矩阵乘）是**异步并发执行**的独立硬件队列。`set_flag(MTE2, V, 0)` 表示“MTE2 之前的指令全做完时，把 0 号信号置位”。",
+    "rules": [
+      "`set_flag` 与 `wait_flag` 必须严格成对出现，漏写 `set_flag` 会导致硬件死锁（卡死）",
+      "默认开启 `--enable-insert-sync` 时由编译器自动插入，仅在 `level3` 需手写"
+    ],
+    "tip": "仅当不同硬件流水线访问同一块片上内存（RAW/WAR）时才需要 `set_flag` + `wait_flag`；同流水线内部改用 `pto.barrier`。",
+    "stmt": "pto.set_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]",
+    "module": "// MTE2 搬完数据 -> V 计算（默认由 InsertSync 自动生成）\n// pto.tload ins(%gm) outs(%ub)\n// pto.set_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]\n// pto.wait_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]\n// pto.tadd ins(%ub, %ub) outs(%out)",
+    "cpp": "set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);\nwait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);",
+    "vpto": "// VPTO 路径经 LoweringSyncToPipePass 降级为硬件同步内建函数",
+    "diffSummary": "A3 跨流同步唯一主力（8 EventID）；A5 除 8 EventID 外新增 32-Slot BufID，且 mode-0 同步新增支持 Pipe.S",
+    "a3": {
+      "semantics": "A3 上保护跨流水线（MTE2/MTE1/M/FIX/V/MTE3）RAW/WAR 的核心机制，每对管道共享 8 个 EventID（E0..E7），循环复用须配合 Prime/Drain。",
+      "rules": [
+        "A3 无 BufID，所有非 UnitFlag 的跨流同步均走 `set_flag`/`wait_flag`",
+        "每对流水线仅 8 个事件槽，必须严格 1:1 配对防死锁"
+      ]
+    },
+    "a5": {
+      "semantics": "A5 上保留 8-EventID 机制，同时 mode-0 底层同步扩展支持 `Pipe.S` 标量端点（`10-sync-ops.md`）；对于循环双缓冲，推荐升级使用 32-Slot 硬件 `get_buf`/`rls_buf` 减少假依赖。",
+      "rules": [
+        "A5 mode-0 同步额外支持 `Pipe.S` 端点",
+        "循环缓冲区轮转可显式开启 `--enable-bufid_sync`（与 `--enable-insert-sync` 互斥）使用 BufID"
+      ]
+    }
+  },
+  "wait_flag": {
+    "api": "wait_flag(srcPipe, dstPipe, eventId)",
+    "purpose": "让目标流水线等待对应 `set_flag` 置位后再继续执行，阻塞直到前置异步操作完成。",
+    "operands": "属性：`src_pipe`、`dst_pipe`、`event_id`（需与对应 `set_flag` 完全一致）。",
+    "semantics": "仅阻塞 `dst_pipe` 队列，不影响其它无关流水线并行推进。",
+    "rules": [
+      "必须有前置匹配的 `set_flag`，否则永久死锁",
+      "同流水线内部（例如两条 `PIPE_V` 指令间有依赖）不用 `set/wait_flag`，而用 `pto.barrier`"
+    ],
+    "tip": "配对使用：跨流水线用 `set_flag`+`wait_flag`，同流水线内部用 `pto.barrier`。",
+    "stmt": "pto.wait_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]",
+    "module": "// 见 set_flag 成对示例",
+    "cpp": "wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);",
+    "vpto": "// VPTO 路径降级为硬件 wait_flag 内建",
+    "diffSummary": "A3 仅支持数据管道端点；A5 扩展 Pipe.S 标量等待端点并可与 32-Slot BufID 互补",
+    "a3": {
+      "rules": [
+        "A3 上必须与对应 `set_flag` 严格配对，循环 WAR 需在循环前 Prime",
+        "A3 无 BufID 替代"
+      ]
+    },
+    "a5": {
+      "rules": [
+        "A5 额外支持 `Pipe.S` 标量侧等待端点（`10-sync-ops.md`）",
+        "高频缓冲轮转可交由 `get_buf`/`rls_buf` 自动闭环"
+      ]
+    }
+  },
+  "barrier": {
+    "api": "pipe_barrier(PIPE_*)",
+    "purpose": "在**同一条**硬件流水线内部插入顺序屏障（如 `PIPE_V` 内部 RAW 依赖），或用 `PIPE_ALL` 串行化全部流水线。",
+    "operands": "属性：`pipe`（`PIPE_V` / `PIPE_MTE2` / `PIPE_MTE3` / `PIPE_M` / `PIPE_ALL`）。",
+    "semantics": "确保该流水线中 `barrier` 之前的所有指令写回片上内存后，才开始执行之后的指令。",
+    "rules": [
+      "同流水线（如 `tadd` 后紧跟消费其结果的 `texp`）必须有 `pipe_barrier(PIPE_V)`",
+      "切忌滥用 `PIPE_ALL`，它会把整颗核的所有并发流水全部冲空，性能暴跌"
+    ],
+    "tip": "调性能时查 EmitC 代码里有没有多余的 `pipe_barrier(PIPE_ALL)` 是最快的排查手段之一。",
+    "stmt": "pto.barrier <PIPE_V>",
+    "module": "// 同一条 PIPE_V 内的前后数据依赖\n// pto.tadd ins(%a, %b) outs(%tmp)\n// pto.barrier <PIPE_V>\n// pto.texp ins(%tmp) outs(%out)",
+    "cpp": "pipe_barrier(PIPE_V);",
+    "vpto": "// VPTO 路径降级为后端 barrier intrinsic；vecscope 内另用 pto.mem_bar",
+    "diffSummary": "A3 UB-to-UB 算子间高频插入 pipe_barrier(PIPE_V)；A5 寄存器融合链内无需 pipe_barrier(PIPE_V)（仅 UB 写→读重叠插轻量 mem_bar）",
+    "a3": {
+      "semantics": "A3 上因为每条向量算子都落回 UB，连续两条存在写后读依赖的 `PIPE_V` 指令（如 Softmax 每步之间）必须插入 `pipe_barrier(PIPE_V)` 排空写缓冲。",
+      "rules": [
+        "A3 Softmax/LayerNorm 等链式算子会频繁生成 `pipe_barrier(PIPE_V)`",
+        "切忌滥用 `PIPE_ALL` 冲刷全部队列"
+      ]
+    },
+    "a5": {
+      "semantics": "A5 上 32×256B VReg 寄存器之间的 RAW 依赖由硬件记分板自动保护，**`vecscope` 融合链内不生成 `pipe_barrier(PIPE_V)`**（`ptoas-auto-sync-design.md`）；仅在 `vsts→vlds` 同址 UB 重叠时插入轻量 `mem_bar(VST_VLD)`。",
+      "rules": [
+        "A5 自动同步器在纯 VReg 融合组内免除 `pipe_barrier(PIPE_V)`",
+        "UB 写回后立即再读回同址由 `VecScopeMemBar` 插入轻量 `mem_bar(VST_VLD)`"
+      ]
+    }
+  },
+  "get_buf": {
+    "api": "get_buf(pipe, bufId, mode) / rls_buf",
+    "purpose": "A5 专属硬件 **BufID（32 个槽位）** 同步获取原语：申请某个 buffer ID 的独占使用权，释放时调用 `rls_buf`。",
+    "operands": "3 个参数：流水线 `pipe` + `buf_id`（0..31）+ `mode`（动态版为 `get_buf_dyn`）。",
+    "semantics": "相比 A3 仅有 8 个 event ID 且按 `(srcPipe, dstPipe)` 成对管理，A5 提供 32 个硬件 BufID 槽位，以“锁住/释放缓冲区所有权”的方式自动协调多流水线双缓冲轮转。",
+    "rules": [
+      "仅 A5 支持（A3 上硬件 BufID 数为 0）",
+      "由 `--enable-bufid_sync`（`PTOBufidSyncPass`）或 `--enable-unified-sync` 自动插入，与 `--enable-insert-sync` 互斥"
+    ],
+    "tip": "A5 架构下 `BufID` 模型能显著减少双缓冲/多流水场景的同步复杂度。",
+    "stmt": "pto.get_buf[\"PIPE_V\", 0, 0]",
+    "module": "// A5 BufID 同步：获取 0 号缓冲所有权 -> 计算 -> 释放\n// pto.get_buf[\"PIPE_V\", 0, 0]\n// pto.tadd ins(%a, %b) outs(%c)\n// pto.rls_buf[\"PIPE_V\", 0, 0]",
+    "cpp": "get_buf(PIPE_V, 0, 0);\nTADD(c, a, b);\nrls_buf(PIPE_V, 0, 0);",
+    "vpto": "// VPTO A5 原生支持 BufID 硬件内建",
+    "diffSummary": "A5 专属硬件能力（A3 不支持）→ A3 替代方案：wait_flag<SRC, DST, EVENT_ID0..7>（8-EventID 事件同步）",
+    "a3": {
+      "supported": false,
+      "compatBadge": "A2/A3 不支持 · 见替代方案",
+      "purpose": "【Ascend A2/A3 不支持此硬件 Op】A5 专属 32-Slot 硬件 BufID 令牌获取原语，天然闭环 RAW+WAR。 在 A3 上需改用：wait_flag<SRC, DST, EVENT_ID0..7>（8-EventID 事件同步）。",
+      "operands": "【A3 无此原生指令】A3 硬件 BufID 槽位数为 **0**，不支持 `get_buf`；跨管道等待须使用 `pto.wait_flag[<SRC>, <DST>, <EVENT_IDk>]`。",
+      "semantics": "【A3 替代实现】在 A3 上由 `InsertSync` 分配 `EVENT_ID0..7`，循环双缓冲需在循环前 Prime 反向 WAR 事件并在循环后 Drain。",
+      "rules": [
+        "Ascend A2/A3 **无硬件 BufID（0 Slots）**，`get_buf` 仅合法于 `--pto-arch=a5`",
+        "A3 替代方案：`pto.wait_flag` + `pto.set_flag`（每流对 8 个 EventID）"
+      ],
+      "tip": "只要保持高层 Tile IR 不手写同步，由 PTOAS 在 `--pto-arch=a3` 下用 `--enable-insert-sync`、在 `--pto-arch=a5` 下显式切 `--enable-bufid_sync` 即可适配两代。",
+      "module": "// Ascend A3 替代方案（使用 8-EventID wait_flag）\npto.wait_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]",
+      "cpp": "// Ascend A3 替代方案 (无硬件 BufID)\nwait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);",
+      "vpto": "// --pto-arch=a3 (dav-c220): A3 无原生 get_buf 指令，需在前端/展开阶段降级为上方替代组合"
+    },
+    "a5": {
+      "supported": true,
+      "compatBadge": "Ascend A5 原生硬件指令",
+      "diffNote": "Ascend A5 专属原生能力（--pto-arch=a5 / dav-c310）；若需兼容 A2/A3，请切换上方“Ascend A3”查看等价替代实现。"
+    }
+  },
+  "rls_buf": {
+    "api": "rls_buf(pipe, bufId, mode)",
+    "purpose": "与 `get_buf` 成对使用：释放指定硬件 BufID 的使用权，通知等待该槽位的下一个流水线可以开始读写。",
+    "operands": "3 个参数：`pipe` + `buf_id`（0..31）+ `mode`（动态版为 `rls_buf_dyn`）。",
+    "semantics": "在当前流水线完成对对应缓冲区的所有操作后释放该 BufID。",
+    "rules": [
+      "必须与前置 `get_buf` 一一配对",
+      "仅 A5 支持"
+    ],
+    "tip": "详细设计见仓库 `docs/bufid_sync_a5_design.md`。",
+    "stmt": "pto.rls_buf[\"PIPE_V\", 0, 0]",
+    "module": "// 与 pto.get_buf 成对出现",
+    "cpp": "rls_buf(PIPE_V, 0, 0);",
+    "vpto": "// VPTO A5 原生支持",
+    "diffSummary": "A5 专属硬件能力（A3 不支持）→ A3 替代方案：set_flag<SRC, DST, EVENT_ID0..7>（8-EventID 事件同步）",
+    "a3": {
+      "supported": false,
+      "compatBadge": "A2/A3 不支持 · 见替代方案",
+      "purpose": "【Ascend A2/A3 不支持此硬件 Op】A5 专属 32-Slot 硬件 BufID 令牌释放/移交原语。 在 A3 上需改用：set_flag<SRC, DST, EVENT_ID0..7>（8-EventID 事件同步）。",
+      "operands": "【A3 无此原生指令】A3 无硬件 BufID，生产者完成写入后须用 `pto.set_flag[<SRC>, <DST>, <EVENT_IDk>]` 显式发事件信号。",
+      "semantics": "【A3 替代实现】A3 上 RAW 与 WAR 需分别配置正向与反向两对 `set_flag/wait_flag`，而不像 A5 `rls_buf` 自动移交令牌。",
+      "rules": [
+        "Ascend A2/A3 **无硬件 BufID**，`rls_buf` 仅支持 `--pto-arch=a5`",
+        "A3 替代方案：`pto.set_flag` 显式配对 RAW 与 WAR 事件"
+      ],
+      "tip": "推荐由 `InsertSync` 自动管理，无需手工在 A3/A5 间切换 `set_flag` 与 `rls_buf`。",
+      "module": "// Ascend A3 替代方案（使用 8-EventID set_flag）\npto.set_flag[<PIPE_MTE2>, <PIPE_V>, <EVENT_ID0>]",
+      "cpp": "// Ascend A3 替代方案 (无硬件 BufID)\nset_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);",
+      "vpto": "// --pto-arch=a3 (dav-c220): A3 无原生 rls_buf 指令，需在前端/展开阶段降级为上方替代组合"
+    },
+    "a5": {
+      "supported": true,
+      "compatBadge": "Ascend A5 原生硬件指令",
+      "diffNote": "Ascend A5 专属原生能力（--pto-arch=a5 / dav-c310）；若需兼容 A2/A3，请切换上方“Ascend A3”查看等价替代实现。"
+    }
+  },
+  "syncall": {
+    "api": "SYNCALL()",
+    "purpose": "全核全局栅栏同步：让本次 Kernel 启动的全部 AI Core 互相等待，直到所有核都到达该点后才继续执行。",
+    "operands": "无显式数据操作数（可选参与核范围）。",
+    "semantics": "底层在支持硬件 FFTS 的平台走硬件跨核屏障，否则走软件 GM 原子轮询屏障（`syncall_soft.hpp`）。",
+    "rules": [
+      "必须由参与同步的全部核共同执行到该语句，如果部分核在 `if` 分支里跳过会立刻全卡死锁！",
+      "开销远大于核内 `set_flag`/`barrier`，只在跨核共享 GM 规约等必要时刻调用"
+    ],
+    "tip": "写 Split-K GEMM 或全局 LayerNorm 时，第一阶段各核写完部分和到 GM 后，用一次 `syncall` 再汇总。",
+    "stmt": "pto.syncall",
+    "module": "func.func @demo_syncall() {\n  // 阶段 1：所有核各自写 GM 部分结果\n  pto.syncall\n  // 阶段 2：所有核安全读取其它核的 GM 结果\n  return\n}",
+    "cpp": "SYNCALL(); // 跨核全局栅栏",
+    "vpto": "// VPTO 路径暂仅支持 EmitC"
+  },
+  "talloc": {
+    "api": "TALLOC(pipe)",
+    "purpose": "向 AIC ⇄ AIV 跨核管道（`TPipe`）申请一个空闲缓冲槽位，供生产者写入（方向特化版：`talloc_to_aiv`/`talloc_to_aic`）。",
+    "operands": "属性 `{id = ..., split = ...}`（无 `%pipe` 操作数）；返回可写入视图 `!pto.tensor_view<...>`。",
+    "semantics": "TPipe 是 A3/A5 CV Mix 核内 AIC 与 AIV 之间解耦异步接力的环形缓冲协议（A3 走 GM RingFIFO + FFTS+，A5 走片上 L2L 直通 + SC 信号量），完整四步为 **`TALLOC → TPUSH → TPOP → TFREE`**。",
+    "rules": [
+      "A3 与 A5 均支持；`talloc`/`tpush` 同属生产者核，`tpop`/`tfree` 同属消费者核",
+      "在 VPTO 后端默认经由 `--vpto-bridge-policy` 的 `pipe` Bridge 降级"
+    ],
+    "tip": "PTODSL 中封装为 `pipe.alloc()` / `pipe.push()` / `pipe.pop()` / `pipe.free()`。",
+    "stmt": "%slot = pto.talloc_to_aiv {id = 0 : i32, split = 1 : i32} : !pto.tensor_view<32x64xf32>",
+    "module": "// AIC 生产 -> AIV 消费 完整四步协议 (A3: L2G2L+FFTS+ / A5: L2L+SC)\n// AIC:  %slot = pto.talloc_to_aiv {id = 0 : i32, split = 1 : i32} : !pto.tensor_view<32x64xf32>\n//       ... 计算并写出 ... -> pto.tpush_to_aiv {id = 0 : i32, split = 1 : i32}\n// AIV:  %in = pto.tpop_from_aic {id = 0 : i32, split = 1 : i32} : !pto.tensor_view<32x64xf32>\n//       ... 消费 ... -> pto.tfree_from_aic {id = 0 : i32, split = 1 : i32}",
+    "cpp": "TALLOC(pipe_c2v); // 等待空闲槽位",
+    "vpto": "// VPTO 通过内置默认开启的 pipe Bridge 降级",
+    "diffSummary": "A3 与 A5 均支持统一 TPipe 抽象：A3 下落为 GM RingFIFO (L2G2L) + FFTS+；A5 下落为片上 L2L 直通 + SC 信号量",
+    "a3": {
+      "operands": "属性 `{id = ..., split = ...}`；返回指向 GM RingFIFO 槽位的 `!pto.tensor_view<...>`。",
+      "semantics": "A3 无片上 L2L 直通，同一套 `pto.talloc_to_aiv` / `TALLOC` 抽象自动下落为 GM RingFIFO 槽位申请 + `FFTS+ mode2` 跨核等待（`wait_flag_dev`）。",
+      "rules": [
+        "A3 走 GM RingFIFO (`L2G2L`) + `FFTS+` 同步，会占用一次 GM 往返并冻结等待核 SU",
+        "与 `tpush`/`tpop`/`tfree` 四步严格配对"
+      ]
+    },
+    "a5": {
+      "operands": "属性 `{id = ..., split = ...}`；返回片上 L2L 槽位视图。",
+      "semantics": "A5 同一套 `TALLOC` 抽象直接映射为片上 L0C→UB / UB→L1 直通槽位 + SC 32 信号量，0 次 GM 往返。",
+      "rules": [
+        "A5 走片上 L2L 直通 + SC 信号量（`wait_intra_block` 单流阻塞）",
+        "与 `tpush`/`tpop`/`tfree` 四步严格配对"
+      ]
+    }
+  },
+  "tpush": {
+    "api": "TPUSH(pipe, tile)",
+    "purpose": "生产者把计算好的 Tile 推入跨核 `TPipe` 并通知对端核可消费（方向特化版：`tpush_to_aiv`/`tpush_to_aic`）。",
+    "operands": "属性 `{id = ..., split = ...}`（按 id 绑定对应跨核管道）。",
+    "semantics": "通知对端槽位数据已就绪（A3 通过 FFTS+，A5 通过 SC 信号量 `set_intra_block`），唤醒对端 `tpop`。",
+    "rules": [
+      "A3 与 A5 均支持；推入后生产者不得再修改该槽位数据",
+      "注：最新 `pto-isa` A6R2 新增 MaxTrack 双输出 `TPUSH` 重载"
+    ],
+    "tip": "配对消费端操作是 `pto.tpop`。",
+    "stmt": "pto.tpush_to_aiv {id = 0 : i32, split = 1 : i32}",
+    "module": "// 见 talloc 四步协议",
+    "cpp": "TPUSH(pipe_c2v, acc);",
+    "vpto": "// VPTO 通过 pipe Bridge 降级",
+    "diffSummary": "A3 下落为写 GM RingFIFO + ffts_cross_core_sync(mode=2)；A5 下落为片上 L2L 直推 + SC set_intra_block",
+    "a3": {
+      "semantics": "A3 上将结果经 FixPipe/MTE3 写入 GM RingFIFO 后触发 `ffts_cross_core_sync(mode=2)` 广播唤醒对端核。",
+      "rules": [
+        "A3 跨核传输经过 GM RingFIFO（L2G2L）",
+        "推入后生产者不可再修改该槽位"
+      ]
+    },
+    "a5": {
+      "semantics": "A5 上经 FixPipe `L0C→UB`（支持 Dual SplitM/N 直推两颗 AIV）或 `UB→L1` 片上直推并触发 `set_intra_block`。",
+      "rules": [
+        "A5 0 次 GM 往返（L2L 片上直通）",
+        "推入后生产者不可再修改该槽位"
+      ]
+    }
+  },
+  "tpop": {
+    "api": "TPOP(pipe, tile)",
+    "purpose": "消费者从跨核 `TPipe` 取出对端已就绪的数据视图（方向特化版：`tpop_from_aic`/`tpop_from_aiv`）。",
+    "operands": "属性 `{id = ..., split = ...}`；返回就绪视图 `!pto.tensor_view<...>`。",
+    "semantics": "若对端尚未 `tpush`，自动等待（A3 走 `wait_flag_dev`；A5 走 `wait_intra_block` 单流阻塞）；就绪后立即可在当前核消费。",
+    "rules": [
+      "A3 与 A5 均支持；消费完成后必须调用 `tfree` 归还槽位，否则生产者环形队列满后死锁"
+    ],
+    "tip": "用 `TPipe` 写 CV Mix FlashAttention，可让 Cube 算下一块 QKᵀ 与 Vector 算上一块 Softmax 重叠。",
+    "stmt": "%in = pto.tpop_from_aic {id = 0 : i32, split = 1 : i32} : !pto.tensor_view<32x64xf32>",
+    "module": "// 见 talloc 四步协议",
+    "cpp": "TPOP(pipe_c2v, vec_in);",
+    "vpto": "// VPTO 通过 pipe Bridge 降级",
+    "diffSummary": "A3 走 wait_flag_dev (整核 SU 冻结) + 从 GM FIFO 读入；A5 走 wait_intra_block (单流阻塞) 直取片上热数据",
+    "a3": {
+      "semantics": "A3 消费者经 `wait_flag_dev` 等待 FFTS+ 信号后从 GM RingFIFO 读回片上，等待期间整核 SU 暂停。",
+      "rules": [
+        "A3 `wait_flag_dev` 为 SU 级阻塞",
+        "消费完毕须调用 `tfree` 归还槽位"
+      ]
+    },
+    "a5": {
+      "semantics": "A5 消费者经 `wait_intra_block` 仅阻塞目标单条流水线，其余队列继续并发，就绪后直接消费片上 L2L 数据。",
+      "rules": [
+        "A5 `wait_intra_block` 为流水线级阻塞",
+        "消费完毕须调用 `tfree` 归还槽位"
+      ]
+    }
+  },
+  "tfree": {
+    "api": "TFREE(pipe)",
+    "purpose": "消费者用完从 `TPipe` 弹出的槽位后归还给生产者（方向特化版：`tfree_from_aic`/`tfree_from_aiv`）。",
+    "operands": "属性 `{id = ..., split = ...}`。",
+    "semantics": "通知生产者该缓冲槽已安全释放，允许下一轮 `talloc` 复用。",
+    "rules": [
+      "A3 与 A5 均支持；`PTOVerifyTFreePass` 会静态检查释放路径是否遗漏",
+      "必须等待当前核所有读取该槽位的指令完成后才释放"
+    ],
+    "tip": "漏写 `tfree` 会导致 CV Mix 死锁，PTOAS 内置静态检查 Pass 会在编译期拦截。",
+    "stmt": "pto.tfree_from_aic {id = 0 : i32, split = 1 : i32}",
+    "module": "// 见 talloc 四步协议",
+    "cpp": "TFREE(pipe_c2v);",
+    "vpto": "// VPTO 通过 pipe Bridge 降级",
+    "diffSummary": "A3 经反向 FFTS+ 归还 GM FIFO 槽位；A5 经 SC 信号量释放片上 L2L 槽位",
+    "a3": {
+      "semantics": "A3 消费者通过反向 `ffts_cross_core_sync` 通知生产者复用 GM RingFIFO 槽位（1:2 核群下两颗 AIV 均须释放）。",
+      "rules": [
+        "`PTOVerifyTFreePass` 静态校验释放路径不遗漏",
+        "须等待本核读完槽位后再释放"
+      ]
+    },
+    "a5": {
+      "semantics": "A5 消费者经 SC 信号量归还片上直通槽位，允许生产者立即复用。",
+      "rules": [
+        "`PTOVerifyTFreePass` 静态校验释放路径不遗漏",
+        "须等待本核读完槽位后再释放"
+      ]
+    }
+  },
+  "tprint": {
+    "api": "TPRINT(tile)",
+    "purpose": "设备侧调试打印 Tile 内容；VPTO 路径默认通过 `print` Bridge 输出。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "设备侧调试打印 Tile 内容；VPTO 路径默认通过 `print` Bridge 输出。 在硬件 `PIPE_S` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "EmitC 与 VPTO A5 均支持"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.tprint ins(%tile : $T)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tprint() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %tile = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tprint ins(%tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tprint() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TPRINT(tile);\n}",
+    "vpto": "// VPTO 路径通过 TileLib / VMI 自动展开降级"
+  }
+}

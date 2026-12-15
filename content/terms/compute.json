@@ -1,0 +1,510 @@
+{
+  "cube-unit": {
+    "term": "Cube Unit",
+    "full": "Matrix Multiply-Accumulate Unit (16×16×16)",
+    "scope": "Ascend A3 / A5",
+    "aliases": [
+      "Cube Unit",
+      "Cube 单元",
+      "Cube 阵列",
+      "PIPE_M"
+    ],
+    "desc": "AIC 内的三维脉动/矩阵乘加引擎，单拍完成 16×16×16（FP16/BF16）或更高吞吐的 FP8/FP4/MX 乘加并累加至 L0C。",
+    "href": "ascend/#sec-a3",
+    "linkLabel": "查看 TMatmul 执行流程",
+    "specs": [
+      {
+        "k": "流水线标识",
+        "v": "PIPE_M（矩阵计算流水线）"
+      },
+      {
+        "k": "基础硬件维度",
+        "v": "16 × 16 × 16（FP16/BF16 每拍 4096 次乘加）"
+      },
+      {
+        "k": "A5 新增精度",
+        "v": "原生支持 FP8 (E4M3/E5M2)、FP4 (E2M1) 与 OCP MXFP8/MXFP4 微缩放"
+      },
+      {
+        "k": "输入 / 输出缓存",
+        "v": "读 L0A + L0B (+ BT + ScaleL/R)，累加写 L0C"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "三维脉动乘加与算力密度",
+        "body": "Cube Unit 将 M×K×N 的矩阵乘法硬件化为单条高吞吐指令（pto.tmatmul / tmatmul.acc），是 AI 芯片总算力（TOPS/TFLOPS）的绝对主力，其峰值算力通常比同核 Vector ALU 高一个数量级以上。"
+      },
+      {
+        "title": "高效喂数与流水掩盖",
+        "body": "要让 Cube 接近理论 Roofline 屋顶，关键是避免 MTE1/MTE2 喂数饥饿：合理放大 M/N 分块提高算术强度，并在 K 维上用 L0A/L0B 双缓冲重叠搬运与计算。"
+      }
+    ],
+    "example": {
+      "title": "Cube Unit 矩阵乘指令家族",
+      "lang": "pto",
+      "code": "pto.tmatmul      ins(%l0a, %l0b) outs(%l0c)           // 初始化累加 C = A * B\npto.tmatmul.acc  ins(%l0c, %l0a, %l0b) outs(%l0c)     // 累加 C += A * B（acc 在首位）\npto.tmatmul.bias ins(%l0a, %l0b, %bt) outs(%l0c)      // 带偏置 C = A * B + b\npto.tmatmul.mx   ins(%l0a, %sa, %l0b, %sb) outs(%l0c) // A5 OCP MX 微缩放乘加",
+      "caption": "四条核心指令覆盖初始化、K 维累加、偏置融合与 A5 微缩放低比特矩阵乘。"
+    },
+    "pitfalls": [
+      "当 M/K/N 不是 16 的倍数时，硬件仍按 16 分形计算，尾块必须补零以免污染累加结果且会损失有效利用率。"
+    ],
+    "related": [
+      "aic",
+      "l0a-l0b",
+      "l0c",
+      "fractal-nz",
+      "unit-flag",
+      "mxfp8-mxfp4"
+    ]
+  },
+  "ub-to-ub-simd": {
+    "term": "UB-to-UB SIMD",
+    "full": "Memory-to-Memory Vector Execution Model",
+    "scope": "Ascend A2 / A3",
+    "aliases": [
+      "UB-to-UB SIMD",
+      "UB-to-UB"
+    ],
+    "desc": "A2/A3 的向量执行方式：没有显式向量寄存器，每条向量指令（256B/repeat，64-lane FP32）直接从 UB 读取源操作数并把结果写回 UB，因此同流相邻依赖须插 pipe_barrier(PIPE_V)。",
+    "href": "ascend/#sec-a3",
+    "linkLabel": "查看 A3 Softmax 动图",
+    "specs": [
+      {
+        "k": "适用架构",
+        "v": "Ascend A2 / A3（无 32×256B VReg 寄存器文件）"
+      },
+      {
+        "k": "单次发射宽度",
+        "v": "每 Repeat 处理 256 字节（64 × FP32 或 128 × FP16），配 64-bit Mask"
+      },
+      {
+        "k": "同步要求",
+        "v": "连续两条读写同一 UB 区域的 PIPE_V 指令之间须插入 pipe_barrier(PIPE_V)"
+      },
+      {
+        "k": "VPTO 对应层",
+        "v": "VPTOUbOps（28 个 pto.ub.* 指令，含 ub.set_mask）"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "内存到内存的重复步进（Repeat + Stride）",
+        "body": "指令本身编码源/目 UB 地址、块步长（Block/Repeat Stride）、重复次数（Repeat，最高 255）和有效通道掩码（Mask），单条发射即可扫过一整块 UB Tile，省去标量内层循环开销。"
+      },
+      {
+        "title": "中间结果落 UB 的代价",
+        "body": "在 Softmax（max → sub → exp → sum → div）这类多步链式向量算子中，每一步输出都必须先写回 UB 再被下一步从 UB 读出，并在步间插入 pipe_barrier(PIPE_V)，这也是 A5 引入 32-VReg 寄存器架构的直接原因。"
+      }
+    ],
+    "example": {
+      "title": "A2/A3 VPTOUbOps 的 UB-to-UB 向量指令示意",
+      "lang": "pto",
+      "code": "pto.ub.set_mask 64                       // 设置单拍有效通道数 (256B / 4B)\npto.ub.vadd %ub_dst, %ub_src0, %ub_src1 {repeat = 4}\npto.barrier <PIPE_V>                     // 同管道 UB 写后读保序\npto.ub.vexp %ub_out, %ub_dst {repeat = 4}",
+      "caption": "A2/A3 上无需 vlds/vsts，直接以 UB 地址驱动 Vector ALU。"
+    },
+    "pitfalls": [
+      "遗漏相邻依赖指令间的 pipe_barrier(PIPE_V) 会导致偶发数值错误（后条指令提前读到 UB 旧值）；InsertSync Pass 会自动补全。"
+    ],
+    "related": [
+      "aiv",
+      "ub",
+      "pipe-barrier",
+      "vreg",
+      "vpto"
+    ]
+  },
+  "simt": {
+    "term": "SIMT",
+    "full": "Single Instruction, Multiple Threads · 单指令多线程",
+    "scope": "Ascend A5 / GPU",
+    "aliases": [
+      "SIMT"
+    ],
+    "desc": "A5 AIV 新增的线程级并行执行单元（Warp + Threads，可复用 ≤128 KB UB 作 DCache），适合不规则访存、稀疏索引、标量密集分支等传统宽 SIMD 不擅长的算子。",
+    "href": "ascend/#sec-a5",
+    "linkLabel": "查看 A5 SIMT 单元位置",
+    "specs": [
+      {
+        "k": "硬件代数",
+        "v": "Ascend A5 AIV 新增（A2/A3 无 SIMT 单元）"
+      },
+      {
+        "k": "缓存共享",
+        "v": "最多可从 256 KB UB 中划分 128 KB 作为 SIMT 数据缓存（DCache）"
+      },
+      {
+        "k": "PTO IR 原语",
+        "v": "pto.section.simt / pto.simt_launch / pto.shuffle_bfly"
+      },
+      {
+        "k": "擅长场景",
+        "v": "动态稀疏索引、复杂条件分支、不规则归约、Warp 蝶形寄存器 Shuffle"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "SIMD 与 SIMT 异构互补",
+        "body": "规整的连续大向量计算（如 Elementwise、Exp、规则 Softmax）继续走 256B 宽 SIMD/VReg 获得最高能效比；遇到每个元素控制流不同、稀疏查表或线程协作归约时，可直接在同一 Kernel 中切入 SIMT 执行域。"
+      },
+      {
+        "title": "Warp 内无内存寄存器交换（Shuffle）",
+        "body": "通过 pto.shuffle_bfly 等蝶形交换指令，同一线程束内的相邻线程可在 log2(N) 步内直接交换寄存器数据完成快速归约，无需绕道共享 UB 内存。"
+      }
+    ],
+    "example": {
+      "title": "A5 SIMT 执行域与蝶形 Shuffle 示例",
+      "lang": "pto",
+      "code": "pto.section.simt <<<32, 1, 1>>> {\n  %peer  = pto.shuffle_bfly %val, %c1 : f32\n  %sum1  = arith.addf %val, %peer : f32\n  %peer2 = pto.shuffle_bfly %sum1, %c2 : f32\n  %sum2  = arith.addf %sum1, %peer2 : f32\n}",
+      "caption": "Warp 内线程直接通过蝶形掩码 XOR 交换寄存器，零 UB 访存完成局部归约。"
+    },
+    "pitfalls": [
+      "开启 SIMT DCache 会占用 AIV 的 256 KB UB 空间（最高 128 KB），需为同核 SIMD 向量缓冲区留足余量。",
+      "Warp 内严重分支发散（Warp Divergence）仍会降低有效吞吐，应尽量让同束线程走一致分支。"
+    ],
+    "related": [
+      "aiv",
+      "ub",
+      "vreg",
+      "vpto"
+    ]
+  },
+  "fixpipe": {
+    "term": "FixPipe (PIPE_FIX)",
+    "full": "Fixed-Function Post-Processing Pipeline · 矩阵后处理直通管",
+    "scope": "Ascend A3 / A5",
+    "aliases": [
+      "FixPipe",
+      "PIPE_FIX"
+    ],
+    "desc": "挂载在 L0C 出口的专用硬件后处理管道，可在 L0C 写出到 GM/L2/L1（以及 A5 上的 UB）途中随路完成偏置、量化/反量化、激活与 NZ→ND 格式转换。",
+    "href": "ascend/#sec-a3",
+    "linkLabel": "查看 TMatmul FixPipe 阶段",
+    "specs": [
+      {
+        "k": "流水线标识",
+        "v": "PIPE_FIX（固定功能融合后处理管道）"
+      },
+      {
+        "k": "数据通路",
+        "v": "L0C → GM/L2、L0C → L1；A5 新增 L0C → AIV UB 片上直通"
+      },
+      {
+        "k": "随路融合能力",
+        "v": "FP32→FP16/BF16/INT8 转换、Per-Channel 量化（FP Buffer）、ReLU、NZ→ND"
+      },
+      {
+        "k": "同步机制",
+        "v": "与 Cube (PIPE_M) 间使用 2-bit Unit Flag 硬件控制域自动握手"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "零额外 UB 往返的 Epilogue 融合",
+        "body": "矩阵乘累加结果在 L0C 中是 FP32 分形格式。若没有 FixPipe，就需要先落盘或搬到 UB 再做转精度、量化、ReLU 和格式还原；FixPipe 把这三步全部硬件流水化，数据出 L0C 的同时即刻变成目标格式与精度。"
+      },
+      {
+        "title": "A5 Dual SplitM / SplitN 跨核直写",
+        "body": "A5 上 FixPipe 不仅把 FP Buffer 扩容至 4 KB，还支持直接把 L0C 矩阵按行或列拆开送入两颗 AIV 的 UB，支撑零 GM 往返的 FlashAttention。"
+      }
+    ],
+    "example": {
+      "title": "L0C 经 FixPipe 随路转换与写出",
+      "lang": "pto",
+      "code": "// Cube 写完 L0C 后置位 Unit Flag (acc 在首位)\npto.tmatmul.acc ins(%l0c, %l0a, %l0b) outs(%l0c)\n// FixPipe 消费 Unit Flag，随路 FP32->FP16 + NZ->ND 写出\npto.tstore ins(%l0c) outs(%gm_c)\n// VPTO 物理指令对应：pto.mte_l0c_gm",
+      "caption": "FixPipe 把精度转换、激活与布局还原全部隐藏在 L0C 写回延迟中。"
+    },
+    "pitfalls": [
+      "复杂的非线性激活（如 Softmax、GELU、SiLU）无法在 FixPipe 内完成，必须交给 AIV 向量核处理。"
+    ],
+    "related": [
+      "l0c",
+      "cube-unit",
+      "bt-fp-buffer",
+      "unit-flag",
+      "fractal-nz",
+      "l2g2l-vs-l2l"
+    ]
+  },
+  "fractal-nz": {
+    "term": "FRACTAL_NZ / ZZ / ZN",
+    "full": "Fractal Tiled Matrix Layouts · 分形矩阵排布",
+    "scope": "Ascend Cube",
+    "aliases": [
+      "FRACTAL_NZ",
+      "FRACTAL_ZZ",
+      "FRACTAL_ZN"
+    ],
+    "desc": "按 16×C0 硬件分形块组织的内存排布：NZ（L1、L0C 及 A5 L0A 格式，块间列主序、块内行主序）、ZZ（A2/A3 L0A 左矩阵及 MX ScaleL 格式）、ZN（L0B 右矩阵格式），匹配 Cube 取数带宽与 Bank 映射。",
+    "href": "ascend/fractal-nz/",
+    "linkLabel": "查看分形布局专题",
+    "specs": [
+      {
+        "k": "基本分形粒度",
+        "v": "32B 规范块：f32 为 16×8、f16/bf16 为 16×16、fp8/i8 为 16×32（L0C 硬件原生 16×16）"
+      },
+      {
+        "k": "FRACTAL_NZ",
+        "v": "L1 / L0C 与 A5 L0A 格式：大块间列主序（N）、块内行主序（Z）"
+      },
+      {
+        "k": "FRACTAL_ZZ",
+        "v": "A2/A3 L0A 左矩阵与 MX ScaleL 格式：块间与块内均按行主序（Z）排布"
+      },
+      {
+        "k": "FRACTAL_ZN",
+        "v": "L0B 右矩阵输入格式：块间行主序（Z）、块内列主序（N）以适配转置乘"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "硬件随路转换消除软件重排开销",
+        "body": "GM 中的张量通常是普通行优先 ND Layout。MTE2 搬入 L1 时硬件自动随路执行 ND→NZ；MTE1 搬入 L0A/L0B 时自动完成 NZ→ZZ(A2/A3)/NZ(A5) 与 NZ→ZN；计算完毕后 FixPipe 写出时自动执行 NZ→ND，开发者无需手写重排循环。"
+      },
+      {
+        "title": "为什么采用分形排布",
+        "body": "常规行优先矩阵在按列读取 B 矩阵时会产生严重跨步跳访与 Bank 冲突；按 16×16 分形打包后，每个分形块在物理 SRAM 中连续占据 512 字节，正好匹配 L0A/L0B 512B 对齐和 Cube 单拍取数位宽。"
+      }
+    ],
+    "example": {
+      "title": "分形排布在矩阵乘全链路中的自动转换",
+      "lang": "bash",
+      "code": "GM (ND Row-Major)\n  ──[MTE2: ND→NZ]──▶ L1 Buffer (FRACTAL_NZ)\n  ──[MTE1: 随路转换]──▶ L0A (A2/A3: ZZ · A5: NZ) / L0B (ZN)\n  ──[Cube PIPE_M]──▶ L0C (FRACTAL_NZ, FP32)\n  ──[FixPipe: NZ→ND]──▶ GM (ND Row-Major)",
+      "caption": "整条链路的布局转换均由搬运引擎在数据流动途中硬件完成。"
+    },
+    "pitfalls": [
+      "AIV 向量核按行优先 ND 视角操作 UB 数据；若通过 FixPipe 直接把 L0C 送入 UB，须确保格式转换配置为 ND 或在后续算子中匹配分形索引。"
+    ],
+    "related": [
+      "nd-layout",
+      "l1-buffer",
+      "l0a-l0b",
+      "cube-unit",
+      "fixpipe"
+    ]
+  },
+  "nd-layout": {
+    "term": "ND Layout",
+    "full": "N-Dimensional Row-Major Layout · 常规多维连续排布",
+    "scope": "通用张量格式",
+    "aliases": [
+      "ND Layout",
+      "Row-Major"
+    ],
+    "desc": "深度学习框架（PyTorch 等）在 GM 中默认的常规多维行优先布局。MTE2 搬入 L1 时可硬件随路完成 ND→NZ 转换，FixPipe 写出时可完成 NZ→ND 还原。",
+    "href": "ascend/#sec-types",
+    "linkLabel": "查看 Tile 视图与排布",
+    "specs": [
+      {
+        "k": "排布顺序",
+        "v": "最内维（最后一维）在内存中地址连续（C-Contiguous / Row-Major）"
+      },
+      {
+        "k": "适用位置",
+        "v": "GM 全局显存张量、UB 向量核 Tile 默认视角"
+      },
+      {
+        "k": "硬件随路互转",
+        "v": "MTE2 支持 ND→NZ（读入 L1）；FixPipe 支持 NZ→ND（写出 L0C）"
+      },
+      {
+        "k": "对齐注意",
+        "v": "进入 UB 后每行物理跨度须向上 32B 对齐（Valid Shape ≤ Physical Shape）"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "框架接口标准格式",
+        "body": "上层 PyTorch / MindSpore 张量在 HBM 中默认采用 ND（如 [B, S, H] 或 [M, K]）。在 PTO IR 中通过 make_tensor_view 指定 shape 与 strides 即可零拷贝描述任意连续或非连续（Strided）ND 视图。"
+      }
+    ],
+    "example": {
+      "title": "构造 2D ND 行优先张量视图",
+      "lang": "pto",
+      "code": "// 行步长 = N，列步长 = 1（标准 ND Row-Major）\n%tv = pto.make_tensor_view %ptr, shape = [%M, %N] strides = [%N, %c1]\n      : !pto.tensor_view<?x?xf32>",
+      "caption": "通过调整 strides 也可以直接描述转置视图或子切片视图，无需在 GM 拷贝。"
+    },
+    "pitfalls": [
+      "当 ND 张量最后一维不是 32B 整数倍时，MTE2 搬入 UB 会触发硬件补齐（Pad），归约前应配合 tfillpad 确保尾槽安全。"
+    ],
+    "related": [
+      "fractal-nz",
+      "gm-hbm",
+      "alignment-32b",
+      "tiling"
+    ]
+  },
+  "flashattention": {
+    "term": "FlashAttention / Online Softmax",
+    "full": "IO-Aware Fused Attention · 分块融合注意力",
+    "scope": "AI 算子核心模式",
+    "aliases": [
+      "FlashAttention",
+      "Online Softmax"
+    ],
+    "desc": "通过将 Q/K/V 按 Tile 分块并在片上以 Online Softmax（动态维护行最大值 m 与指数和 l）迭代更新，避免将完整的 N×N 注意力矩阵 S/P 落盘到 HBM，是检验 AIC↔AIV 跨核协同效率的经典算子。",
+    "href": "ascend/#sec-a5",
+    "linkLabel": "对比 A3/A5 FlashAttention",
+    "specs": [
+      {
+        "k": "核心算法",
+        "v": "按 Q/KV 分块 + 在线维护 (m_i, l_i) 增量重缩放 O_i"
+      },
+      {
+        "k": "HBM IO 复杂度",
+        "v": "从 O(N²) 降至 O(N²d / M_SRAM)，长序列加速数倍"
+      },
+      {
+        "k": "A3 执行路径",
+        "v": "AIC (Q@K^T) → GM RingFIFO → FFTS+ → AIV (Online Softmax) → GM → AIC (P@V)"
+      },
+      {
+        "k": "A5 执行路径",
+        "v": "AIC → FixPipe L0C→UB 直通 → SC → AIV (32-VReg 融合) → UB→L1 回流 → AIC"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "Online Softmax 递推公式",
+        "body": "传统 Softmax 需要扫完一整行 N 个分数才能算全局 max 和 sum；Online Softmax 每收到新一块 S_j = Q_i K_j^T，只更新局部最大值 m_new = max(m_old, rowmax(S_j))，并用修正因子 exp(m_old - m_new) 对旧累积和 l 与旧输出 O 在线重缩放，只需一次遍历。"
+      },
+      {
+        "title": "AIC 与 AIV 异构流水接力",
+        "body": "Q@K^T 和 P@V 属于高算力矩阵乘（运行在 AIC Cube），而 Online Softmax（trowmax / trowexpandsub / texp / trowsum / trowexpanddiv）运行在 AIV Vector。通过 TPipe 将两者的多个分块流水化重叠，使 AIC 与 AIV 同时满载。"
+      }
+    ],
+    "example": {
+      "title": "FlashAttention 单步 Online Softmax 核心向量更新",
+      "lang": "pto",
+      "code": "pto.trowmax ins(%ub_s) outs(%m_cur)\npto.tmax    ins(%m_old, %m_cur) outs(%m_new)\npto.trowexpandsub ins(%ub_s, %m_new) outs(%ub_p)\npto.texp    ins(%ub_p) outs(%ub_p)             // P_j = exp(S_j - m_new)\npto.tsub    ins(%m_old, %m_new) outs(%alpha)\npto.texp    ins(%alpha) outs(%alpha)           // alpha = exp(m_old - m_new)",
+      "caption": "利用 alpha 因子实时修正历史累加输出 O，避免在 HBM 中物化 N×N 中间矩阵。"
+    },
+    "pitfalls": [
+      "Online Softmax 的行最大值 m 与指数和 l 必须保持 FP32 累加精度，直接用 FP16 极易产生下溢或 NaN。",
+      "因果注意力（Causal Mask）下三角尾块须配合 ttri 填 -∞，避免未来 token 泄漏进 Softmax。"
+    ],
+    "related": [
+      "l2g2l-vs-l2l",
+      "tpipe",
+      "aic",
+      "aiv",
+      "ffts-plus",
+      "sc-semaphores",
+      "vreg"
+    ]
+  },
+  "roofline": {
+    "term": "Roofline Model",
+    "full": "Compute vs Memory Bandwidth Roofline · 屋顶线性能模型",
+    "scope": "性能分析",
+    "aliases": [
+      "Roofline Model",
+      "Roofline",
+      "算术强度"
+    ],
+    "desc": "以算术强度（FLOPs / Byte）区分算子属于计算受限（Compute-Bound，如大 GEMM）还是访存受限（Memory-Bound，如 Softmax / Elementwise），指导算子融合与 Tiling 策略。",
+    "href": "",
+    "linkLabel": "",
+    "specs": [
+      {
+        "k": "核心公式",
+        "v": "Attainable Perf = min(Peak FLOPS, Arithmetic_Intensity × Peak BW)"
+      },
+      {
+        "k": "拐点（Ridge Point）",
+        "v": "Peak FLOPS / Peak HBM Bandwidth（现代 AI 芯片通常为数百 FLOPs/Byte）"
+      },
+      {
+        "k": "Memory-Bound 算子",
+        "v": "Elementwise、RMSNorm、Softmax、Decode 阶段 GEMV（算术强度低）"
+      },
+      {
+        "k": "Compute-Bound 算子",
+        "v": "大 Batch / Prefill 阶段 GEMM、大通道卷积（算术强度高于拐点）"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "用算术强度定位真正的瓶颈",
+        "body": "如果一个算子落在 Roofline 斜坡段（Memory-Bound），再怎么优化算术指令发射数都无法提速，唯一有效手段是减少 HBM 读写字节数——即算子融合（Kernel Fusion）、低比特量化（FP8/MXFP4）或利用 A5 L2L 片上直通。"
+      },
+      {
+        "title": "用 Tiling 抬高有效算术强度",
+        "body": "对于矩阵乘 C[M,N] = A[M,K]×B[K,N]，分块越大则每次从 GM 搬入的 A/B 字节被 Cube 复用次数越多（复用率 ~ M·N/(M+N)），从而将算子推向 Roofline 水平算力屋顶。"
+      }
+    ],
+    "example": {
+      "title": "典型算子算术强度估算对照",
+      "lang": "bash",
+      "code": "# 1. Vector Add (z = x + y, FP16): 1 FLOP / (3 * 2B) = 0.17 FLOPs/Byte  --> 严重 Memory-Bound\n# 2. GEMV (M=1, K=4096, N=4096, FP16): ~1 FLOP/Byte                     --> 严重 Memory-Bound (受益于 MXFP4 压缩)\n# 3. GEMM (M=N=K=4096, FP16): 2*M*N*K / (2*(MK+KN+MN)) ≈ 1365 FLOPs/B  --> Compute-Bound (需吃满 Cube)",
+      "caption": "理解算子处于 Roofline 的哪一侧，是选择融合、量化还是 Tiling 调优的第一步。"
+    },
+    "pitfalls": [
+      "不要只看 HBM Roofline：在 A2/A3 上如果 UB Bank 冲突或中间反复落 UB，算子还可能受限于片上 UB 带宽或 Scalar 发射速率。"
+    ],
+    "related": [
+      "tiling",
+      "gm-hbm",
+      "flashattention",
+      "mxfp8-mxfp4",
+      "ppa"
+    ]
+  },
+  "tiling": {
+    "term": "Tiling",
+    "full": "Loop Tiling / Tensor Blocking · 张量分块切分",
+    "scope": "算子编译核心",
+    "aliases": [
+      "Loop Tiling",
+      "Tiling"
+    ],
+    "desc": "将无法整体放入片上 SRAM（UB / L1 / L0）的大张量切分为适配硬件容量与对齐约束的二维/多维子块（Tile），在片上循环搬运与计算以最大化数据局部性。",
+    "href": "ascend/#sec-types",
+    "linkLabel": "查看 Tile 类型系统",
+    "specs": [
+      {
+        "k": "切分目标",
+        "v": "适配 UB (192/256 KB)、L1 (512 KB)、L0A/L0B (64 KB)、L0C (128/256 KB)"
+      },
+      {
+        "k": "两级维度",
+        "v": "核间切分（SPMD Multi-Core）+ 核内循环切分（Single-Core Loop）"
+      },
+      {
+        "k": "PTO 核心原语",
+        "v": "pto.partition_tensor_view（零拷贝窗口滑动）+ pto.alloc_tile"
+      },
+      {
+        "k": "关键权衡",
+        "v": "分块越大复用越好，但须留足 Double Buffering 双份空间与 32B/512B 对齐"
+      }
+    ],
+    "mechanics": [
+      {
+        "title": "核间 SPMD 与核内流水两级切分",
+        "body": "外层根据 get_block_idx() 把大矩阵按输出块均衡分派到多颗 AIC/AIV；内层在单核循环里通过 partition_tensor_view 沿归约维（如 K 维或序列维）逐块搬入片上 SRAM，配合 Ping-Pong 掩盖访存。"
+      },
+      {
+        "title": "尾块（Tail Tile）处理",
+        "body": "当张量总维度不能被分块尺寸整除时，最后一个分块会出现 Valid Shape < Physical Shape；PTO 通过动态 valid_shape 参数与 tfillpad 避免为尾块编写重复代码。"
+      }
+    ],
+    "example": {
+      "title": "核内循环按 Tile 分块搬运计算",
+      "lang": "pto",
+      "code": "scf.for %i = %c0 to %N step %c64 {\n  %pv_x = pto.partition_tensor_view %tv_x, offsets = [%row, %i], sizes = [32, 64]\n  %pv_y = pto.partition_tensor_view %tv_y, offsets = [%row, %i], sizes = [32, 64]\n  pto.tload  ins(%pv_x) outs(%ub_x)\n  pto.trelu  ins(%ub_x) outs(%ub_y)\n  pto.tstore ins(%ub_y) outs(%pv_y)\n}",
+      "caption": "标准 PTO 核内 Tiling 模板：分块视图 → 搬入 → 片上计算 → 写回。"
+    },
+    "pitfalls": [
+      "盲目追求最大单块尺寸往往会挤掉 Double Buffering 空间，使 MTE2 与计算串行化，实测性能反而不如半尺寸双缓冲。"
+    ],
+    "related": [
+      "gm-hbm",
+      "ub",
+      "l1-buffer",
+      "double-buffering",
+      "alignment-32b",
+      "roofline"
+    ]
+  }
+}

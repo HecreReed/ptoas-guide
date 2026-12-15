@@ -1,0 +1,253 @@
+{
+  "tload": {
+    "api": "TLOAD(dst, src)",
+    "purpose": "从全局主存（GM）经 MTE2 DMA 引擎把一块 2D 矩形数据载入片上 Tile（UB 或 L1）。",
+    "operands": "输入：`ins(%src : !pto.tensor_view | !pto.partition_tensor_view)`；输出：`outs(%dst : !pto.tile_buf<loc=vec|mat>)`。",
+    "semantics": "触发硬件 `PIPE_MTE2` 异步搬运。搬往 UB 时默认按行主序连续载入；搬往 L1（`loc=mat`）时可自动完成 **ND → NZ** 或 **DN → NZ** 分形排布转换以喂给 Cube 矩阵乘。",
+    "rules": [
+      "是异步 DMA 指令：在向量计算消费 `%dst` 之前，必须经过 `MTE2 → V` 同步（开启 `--enable-insert-sync` 时自动插入）",
+      "目标 `tile_buf` 的 `v_row`/`v_col` 决定实际有效搬运尺寸",
+      "A5 支持 `pad=0/max/min` 自动边界填充与大 stride（最新 `pto-isa` 已支持 `gstride > uint16max`）"
+    ],
+    "tip": "在 Ascend 架构中，Vector 核与 Cube 核都**不能直接算 GM 里的数据**，一切计算的第一步几乎都是 `tload`。",
+    "stmt": "pto.tload ins(%gm_sub) outs(%ub_tile)",
+    "module": "func.func @demo_tload(%ptr: !pto.ptr<f16>) attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n  %v = pto.make_tensor_view %ptr, shape = [32, 64] strides = [64, 1] : !pto.tensor_view<32x64xf16>\n  %ub = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f16, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  pto.tload ins(%v : !pto.tensor_view<32x64xf16>) outs(%ub : !pto.tile_buf<loc=vec, dtype=f16, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n  return\n}",
+    "cpp": "TLOAD(ub, v); // PIPE_MTE2: GM -> UB (异步 DMA)",
+    "vpto": "// VPTO 路径展开为 pto.mte_gm_ub (UB) 或 pto.mte_gm_l1 / copy_gm_to_cbuf_multi_nd2nz (L1)",
+    "diffSummary": "A3 保留 GM→L0A/B 直连且无硬件 pad=max/min；A5 统一走 L2→L1/UB，新增硬件 pad=0/max/min、大 stride 与 FP8/FP4",
+    "a3": {
+      "operands": "输入：`ins(%src : !pto.tensor_view | !pto.partition_tensor_view)`；输出：`outs(%dst : !pto.tile_buf<loc=vec|mat|left|right>)`（支持 `f32`/`f16`/`bf16`/`i32`/`i16`/`i8`）。",
+      "semantics": "A3 `PIPE_MTE2` 支持 GM/L2→UB（行主序）、GM/L2→L1（随路 ND→NZ），并保留了 GM/L2 经 MTE2 直达 L0A/L0B 通路；完成后须 `set_flag(MTE2→V/MTE1)`。",
+      "rules": [
+        "A3 不支持硬件 `pad=max/min` 自动极值填充，尾块归约前须手动加 `pto.tfillpad`",
+        "A3 不支持 `f8E4M3FN` / `f8E5M2` / `!pto.f4E2M1x2` / `!pto.f8E8M0` 低比特微缩放类型",
+        "异步搬运完成后须插 `set_flag/wait_flag(MTE2→V/MTE1)`（8 EventID 之一）"
+      ],
+      "tip": "虽然 A3 硬件保留了 GM 直连 L0A/L0B，但为保持 A3/A5 可移植性，建议矩阵始终经 GM → L1 → L0A/L0B。",
+      "module": "module attributes {\"pto.device-spec\" = \"Ascend910B3\"} {\n  func.func @demo_tload_a3(%ptr: !pto.ptr<f16>) attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %v = pto.make_tensor_view %ptr, shape = [32, 64] strides = [64, 1] : !pto.tensor_view<32x64xf16>\n    %ub = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f16, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tload ins(%v : !pto.tensor_view<32x64xf16>) outs(%ub : !pto.tile_buf<loc=vec, dtype=f16, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    // InsertSync(A3): set_flag/wait_flag<PIPE_MTE2, PIPE_V, EVENT_ID0>\n    return\n  }\n}",
+      "cpp": "// Ascend A3 EmitC (dav-c220)\nTLOAD(ub, v); // PIPE_MTE2: GM -> 192KB UB\nset_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);\nwait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);",
+      "vpto": "// A3 VPTO (--pto-arch=a3): copy_gm_to_ubuf (UB) / copy_gm_to_cbuf_multi_nd2nz (L1)"
+    },
+    "a5": {
+      "operands": "输入：`ins(%src : !pto.tensor_view | !pto.partition_tensor_view)`；输出：`outs(%dst : !pto.tile_buf<loc=vec|mat>)`（新增 `f8E4M3FN`/`f8E5M2`/`!pto.f4E2M1x2`/`!pto.f8E8M0`）。",
+      "semantics": "A5 取消了 GM 直连 L0A/L0B，统一走 L2→L1（再经 MTE1 进 L0A/L0B/ScaleL/R）或 L2→UB；原生支持硬件 `pad=0/max/min` 自动尾块填充、大跨度 `gstride > uint16max` 与 `BufID` 同步。",
+      "rules": [
+        "A5 矩阵数据必须先 `tload` 进 L1 (`loc=mat`)，不可直接 `tload` 到 L0A/L0B",
+        "原生支持 `pad=0/max/min` 边界自动填充与 `gstride > 65535` 超大步长",
+        "配合 `--enable-bufid_sync` 使用 `get_buf`/`rls_buf` 实现零 Prime/Drain 无锁轮转"
+      ],
+      "tip": "在 A5 上开启硬件 `pad=min`（填 `-∞`）或 `pad=0` 可直接省去一次独立 `tfillpad` 向量指令。",
+      "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tload_a5(%ptr: !pto.ptr<f8E4M3FN>) attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n    %v = pto.make_tensor_view %ptr, shape = [64, 128] strides = [128, 1] : !pto.tensor_view<64x128xf8E4M3FN>\n    %l1 = pto.alloc_tile : !pto.tile_buf<loc=mat, dtype=f8E4M3FN, rows=64, cols=128, v_row=64, v_col=128, blayout=col_major, slayout=row_major, fractal=512, pad=0>\n    pto.tload ins(%v : !pto.tensor_view<64x128xf8E4M3FN>) outs(%l1 : !pto.tile_buf<loc=mat, dtype=f8E4M3FN, rows=64, cols=128, v_row=64, v_col=128, blayout=col_major, slayout=row_major, fractal=512, pad=0>)\n    return\n  }\n}",
+      "cpp": "// Ascend A5 EmitC (dav-c310 · 统一经 L2->L1/UB · 支持 FP8 & BufID)\nget_buf(PIPE_MTE2, 0, 0);\nTLOAD(l1, v); // 支持 pad=0/max/min 与超大 gstride\nrls_buf(PIPE_MTE2, 0, 0);",
+      "vpto": "// A5 VPTO (--pto-arch=a5): pto.mte_gm_ub / pto.mte_gm_l1 (配合 VecScopeMemBar)"
+    }
+  },
+  "tstore": {
+    "api": "TSTORE(dst, src) / TSTORE_FP",
+    "purpose": "把片上计算结果从 UB（经 MTE3）或 L0C（经 FixPipe）写回全局主存 GM。",
+    "operands": "输入：`ins(%src : !pto.tile_buf<loc=vec|acc>)`；输出：`outs(%dst : !pto.tensor_view | !pto.partition_tensor_view)`；可选原子累加模式或 FixPipe 后处理参数。",
+    "semantics": "从 UB 写回走 `PIPE_MTE3`；从 Cube 累加器 L0C 写回走 `PIPE_FIX`（硬件 FixPipe 单元），可在写回途中零开销顺带做 **FP32 → FP16/BF16 精度转换、NZ → ND 布局还原、ReLU 与量化**。",
+    "rules": [
+      "从 UB 写出前必须完成 `V → MTE3` 同步；从 L0C 写出前必须完成 `M → FIX` 同步（或硬件 UnitFlag）",
+      "仅写出 `valid_shape` 覆盖的有效区域，不越界踩踏 GM 尾元素",
+      "连续短行写出在 VPTO 路径受 `continuous-short-store-membar` 保护"
+    ],
+    "tip": "Cube 算完结果后直接 `tstore`（L0C → GM）比先搬到 UB 再写 GM 快得多，因为 FixPipe 是专用硬件通路。",
+    "stmt": "pto.tstore ins(%ub_tile) outs(%gm_sub)",
+    "module": "func.func @demo_tstore(%ptr: !pto.ptr<f32>) attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n  %v = pto.make_tensor_view %ptr, shape = [32, 32] strides = [32, 1] : !pto.tensor_view<32x32xf32>\n  %ub = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  pto.tstore ins(%ub : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%v : !pto.tensor_view<32x32xf32>)\n  return\n}",
+    "cpp": "TSTORE(v, ub); // UB->GM 走 PIPE_MTE3；L0C->GM 走 PIPE_FIX (FixPipe)",
+    "vpto": "// VPTO 路径展开为 pto.mte_ub_gm (UB->GM) 或 pto.mte_l0c_gm (L0C->GM FixPipe)",
+    "diffSummary": "A3 L0C 仅能写回 GM/L1（FP Buffer 2KB）；A5 FixPipe 扩容 FP Buffer 至 4KB 并打通 L0C→UB 直通（见 tmov/TPipe）",
+    "a3": {
+      "semantics": "A3 上 UB→GM 走 `PIPE_MTE3`（需 `EventID(V→MTE3)`）；L0C→GM 走 `PIPE_FIX`（FixPipe，配 2 KB FP Buffer 随路量化与 NZ→ND，Unit Flag 握手）。注意 A3 跨核 CV Mix 算子因无 L0C→UB 直通，不得不经 `tstore` 写 GM RingFIFO（L2G2L）。",
+      "rules": [
+        "A3 UB 写出前须 `wait_flag(V→MTE3)`，写完须反向 `set_flag(MTE3→MTE2)` 归还 UB 槽位（WAR）",
+        "A3 FixPipe 随路量化参数缓存（FP Buffer）容量为 **2 KB**",
+        "支持按 `valid_shape` 裁剪尾块写出，避免踩踏 GM 越界区域"
+      ],
+      "tip": "在 A3 FlashAttention 中，`tstore(l0c → gm_fifo)` 是 L2G2L 必经之路；迁移到 A5 后可改用片上直通彻底消除这次 GM 写出。",
+      "cpp": "// Ascend A3 EmitC\nwait_flag(PIPE_V, PIPE_MTE3, EVENT_ID1);\nTSTORE(v, ub); // PIPE_MTE3: 192KB UB -> GM\nset_flag(PIPE_MTE3, PIPE_MTE2, EVENT_ID2); // 显式 WAR 归还 UB",
+      "vpto": "// A3 VPTO: copy_ubuf_to_gm (MTE3) / copy_matrix_cc_to_gm (FixPipe)"
+    },
+    "a5": {
+      "semantics": "A5 上 UB→GM 走 `PIPE_MTE3`（支持 `BufID` 自动 WAR + `continuous-short-store-membar` 保护）；L0C→GM 走 `PIPE_FIX`（FP Buffer 翻倍至 **4 KB**，支持 FP8/BF16/INT8 随路转换与 ReLU）。",
+      "rules": [
+        "A5 FixPipe FP Buffer 扩容至 **4 KB**，支持更大 N 分块单次随路量化",
+        "VPTO 路径针对连续短行写出自动插入 `continuous-short-store-membar` 保序",
+        "若下游是同核组 AIV（如 FlashAttention），优先走片上 `tmov`/`TPipe` (L0C→UB) 免写 GM"
+      ],
+      "tip": "在 A5 上开启 `--enable-bufid_sync` 后，`tstore` 结束调用 `rls_buf` 即自动完成对下轮 `tload` 的 WAR 放行。",
+      "cpp": "// Ascend A5 EmitC (BufID 自动闭环 WAR)\nget_buf(PIPE_MTE3, 0, 0);\nTSTORE(v, ub); // PIPE_MTE3: 256KB UB -> GM (L0C->GM 走 4KB FP FixPipe)\nrls_buf(PIPE_MTE3, 0, 0);",
+      "vpto": "// A5 VPTO: pto.mte_ub_gm (出口自动插 pto.mem_bar \"VST_VLD\") 或 pto.mte_l0c_gm"
+    }
+  },
+  "tmov": {
+    "api": "TMOV(dst, src) / TMOV_FP",
+    "purpose": "在片上不同存储层级之间搬运 Tile，并按目标类型自动完成分形布局变换（如 L1→L0A/L0B、UB↔UB、L0C→L1/UB、ND↔NZ、X→ZZ）。",
+    "operands": "输入：`ins(%src : !pto.tile_buf)`；输出：`outs(%dst : !pto.tile_buf)`。",
+    "semantics": "Ascend 的“片上多面手搬运指令”：L1(`mat`)→L0A/L0B(`left`/`right`) 走 `PIPE_MTE1`；L0C(`acc`)→UB/L1 走 `PIPE_FIX`（可融合反量化/转精度）；UB→UB 走 `PIPE_V`（支持 ND↔NZ 与 MX 指数 X→ZZ 转换）。",
+    "rules": [
+      "合法源/目的空间组合严格受硬件通路限制（例如 A3 不支持 L0C 直接搬 L0A）",
+      "恒等无意义的 `tmov` 会在优化 Pass `PTORemoveIdentityTMov` 中自动消除",
+      "A5 MX 量化后推荐使用独立的 `pto.tmov` 将指数 tile 从普通布局转为 `ZZ` 布局"
+    ],
+    "tip": "提示：`pto.tmov` 在 Ascend 上表示真实硬件搬运，会按源/目的层级分别占用 `PIPE_MTE1`、`PIPE_FIX` 或 `PIPE_V` 流水线并触发跨管线同步。",
+    "stmt": "pto.tmov ins(%l1_a) outs(%l0a)",
+    "module": "func.func @demo_tmov() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n  %l1 = pto.alloc_tile : !pto.tile_buf<loc=mat, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=512, pad=0>\n  %l0a = pto.alloc_tile : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>\n  pto.tmov ins(%l1 : !pto.tile_buf<loc=mat, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=512, pad=0>)\n           outs(%l0a : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>)\n  return\n}",
+    "cpp": "TMOV(l0a, l1); // PIPE_MTE1: L1(NZ) -> L0A(ZZ)",
+    "vpto": "// VPTO 路径按源/目的空间展开为 pto.mte_l1_l0a / pto.mte_l1_l0b / pto.mte_l0c_ub / VMI copy",
+    "diffSummary": "A3 无 L0C→UB 直通与 UB→L1 回流（也不含 MX E8M0 X→ZZ）；A5 完整打通 L0C→UB / UB→L1 双向 L2L 直通与 MX 布局转换",
+    "a3": {
+      "operands": "输入：`ins(%src : !pto.tile_buf)`；输出：`outs(%dst : !pto.tile_buf)`。A3 合法路径：`L1→L0A/L0B/BT (MTE1)`、`L0C→L1 (FixPipe)`、`UB→UB (V)`。",
+      "semantics": "A3 上承担 AIC 片内 `L1(NZ)→L0A(ZZ)/L0B(ZN)/BT`（`PIPE_MTE1`）、`L0C→L1`（`PIPE_FIX`）及 AIV 内 `UB→UB` 拷贝。**A3 硬件不支持 `L0C→UB` 与 `UB→L1` 片上直通**。",
+      "rules": [
+        "A3 **禁止** `tmov` 从 `acc`(L0C) 直接搬向 `vec`(UB)，也**禁止** `vec`(UB) 直接搬向 `mat`(L1)",
+        "A3 无 `scale_left`/`scale_right` 缓存，不支持 MX 指数 `X→ZZ` 布局转换",
+        "L1→L0A/L0B 后必须同步 `MTE1→M`（EventID）才能启动 Cube"
+      ],
+      "tip": "在 A3 上做 AIC↔AIV 跨核数据交换（如 FlashAttention）不能用 `tmov(l0c→ub)`，只能经 `tstore` 写 GM RingFIFO 再由 AIV `tload`（L2G2L）。",
+      "module": "module attributes {\"pto.device-spec\" = \"Ascend910B3\"} {\n  func.func @demo_tmov_a3() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n    // A3 合法片内搬运: L1(NZ) -> L0A(ZZ) [PIPE_MTE1]\n    %l1 = pto.alloc_tile : !pto.tile_buf<loc=mat, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=512, pad=0>\n    %l0a = pto.alloc_tile : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>\n    pto.tmov ins(%l1 : !pto.tile_buf<loc=mat, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=512, pad=0>)\n             outs(%l0a : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>)\n    return\n  }\n}",
+      "cpp": "// Ascend A3 EmitC: L1(NZ) -> L0A(ZZ) (无 L0C->UB / UB->L1 直通)\nTMOV(l0a, l1); // PIPE_MTE1\nset_flag(PIPE_MTE1, PIPE_M, EVENT_ID1);",
+      "vpto": "// A3 VPTO: load_cbuf_to_ca / load_cbuf_to_cb (MTE1) 或 UB 内搬运"
+    },
+    "a5": {
+      "operands": "输入/输出 `!pto.tile_buf`。A5 除 A3 全通路外，**新增 `L0C→UB`（FixPipe Dual SplitM/N）、`UB→L1`（ND→NZ 回流）、`L1→ScaleL/R` 与 MX 指数 `X→ZZ`**。",
+      "semantics": "A5 彻底打通 AIC↔AIV 双向片上直通（L2L，0 次 GM 往返），并支持把 `tquant.mx` 产出的 E8M0 缩放矩阵经独立 `tmov` 转为 `ZZ` 分形后送入 `ScaleL`/`ScaleR`。",
+      "rules": [
+        "A5 支持 `L0C→UB`（PIPE_FIX 直通至 AIV0/AIV1）与 `UB→L1`（MTE3 随路 ND→NZ 回流 AIC）",
+        "A5 支持将 `!pto.f8E8M0` 缩放块经 `tmov` 完成 `X→ZZ` 重排并经 MTE1 载入 `ScaleLeft`/`ScaleRight`",
+        "恒等无意义 `tmov` 会在 `PTORemoveIdentityTMov` Pass 中自动消除"
+      ],
+      "tip": "在 A5 FlashAttention 中，`L0C→UB` 与 `UB→L1` 片上直通配 SC 信号量可直接省去每轮 2 次 HBM 往返。",
+      "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tmov_a5() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {\n    // A5 新增通路示例: L0C(acc) -> UB(vec) 片上直通 (0 GM 往返!)\n    %l0c = pto.alloc_tile : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>\n    %ub  = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tmov ins(%l0c : !pto.tile_buf<loc=acc, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=1024, pad=0>)\n             outs(%ub  : !pto.tile_buf<loc=vec, dtype=f32, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+      "cpp": "// Ascend A5 EmitC: 支持 L1->L0A/Scale、L0C->UB 片上直通、UB->L1 回流\nTMOV(ub, l0c); // PIPE_FIX: A5 L0C -> UB 直通（需带 fp 缩放时调用 TMOV_FP(ub, l0c, fp)）",
+      "vpto": "// A5 VPTO: pto.mte_l1_l0a / pto.mte_l0c_ub (L2L) / pto.mte_ub_l1 / VMI layout copy"
+    }
+  },
+  "textract": {
+    "api": "TEXTRACT(dst, src, rIdx, cIdx) / TEXTRACT_FP",
+    "purpose": "从较大的片上 Tile 按 `(row_idx, col_idx)` 偏移提取出一个子块 Tile（常用于大 L1 缓存切 K 维送入 L0A/L0B）。",
+    "operands": "输入：源大 Tile `%src` + 行/列起始索引 `%r, %c`；输出：较小尺寸目标 Tile `%dst`。",
+    "semantics": "在 GEMM 分块中，一次 `tload` 把大块矩阵载入容量大的 L1，随后在 K 维循环中多次用 `textract` 切出小块送入 L0A/L0B，减少重复访问 GM。",
+    "rules": [
+      "偏移与子块尺寸需对齐分形边界（如 16×16）",
+      "支持从 L1 提取到 L0A/L0B、从 UB 提取子块、以及经 FixPipe 提取 L0C 子块 (`TEXTRACT_FP`)"
+    ],
+    "tip": "与 `subview` 的区别：`subview` 是零拷贝别名视图；`textract` 会发生真实搬运并可跨存储层级（如 L1 → L0A）。",
+    "stmt": "pto.textract ins(%l1, %r_idx, %c_idx) outs(%l0a)",
+    "module": "func.func @demo_textract(%r: index, %c: index) {\n  %l1 = pto.alloc_tile : !pto.tile_buf<loc=mat, dtype=f16, rows=128, cols=128, v_row=128, v_col=128, blayout=col_major, slayout=row_major, fractal=512, pad=0>\n  %l0 = pto.alloc_tile : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>\n  pto.textract ins(%l1, %r, %c : !pto.tile_buf<loc=mat, dtype=f16, rows=128, cols=128, v_row=128, v_col=128, blayout=col_major, slayout=row_major, fractal=512, pad=0>, index, index)\n               outs(%l0 : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>)\n  return\n}",
+    "cpp": "TEXTRACT(l0, l1, r, c); // 从大 L1 Tile 切块送入 L0A",
+    "vpto": "// VPTO 路径展开为带偏移的 mte_l1_l0a / VMI 切片加载"
+  },
+  "tinsert": {
+    "api": "TINSERT(dst, src, rIdx, cIdx) / TINSERT_FP",
+    "purpose": "`textract` 的逆操作：把一个小 Tile 按 `(row_idx, col_idx)` 写回拼装到一个大 Tile 的指定子区域。",
+    "operands": "输入：小源 Tile `%src` + 写入起点 `%r, %c`；输出：大目标 Tile `%dst`。",
+    "semantics": "保持 `%dst` 其它区域内容不变，仅更新 `[r : r+src_rows, c : c+src_cols)` 区间。",
+    "rules": [
+      "写入区域不能越界超过 `%dst` 物理尺寸",
+      "目标区域起始列需满足 32B/分形对齐要求"
+    ],
+    "tip": "常用于将分块计算完的多个小结果拼成大 Tile 后一次性 `tstore` 写回 GM，提高写回带宽利用率。",
+    "stmt": "pto.tinsert ins(%small, %r_idx, %c_idx) outs(%big)",
+    "module": "func.func @demo_tinsert(%r: index, %c: index) {\n  %s = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=16, cols=32, v_row=16, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  %b = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  pto.tinsert ins(%s, %r, %c : !pto.tile_buf<loc=vec, dtype=f32, rows=16, cols=32, v_row=16, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, index, index)\n              outs(%b : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n  return\n}",
+    "cpp": "TINSERT(b, s, r, c);",
+    "vpto": "// VPTO A5 通过 TileOps/a5/tinsert.py 展开为带掩码的 VMI 写回"
+  },
+  "tfillpad": {
+    "api": "TFILLPAD<Mode/PadVal>(dst, src)",
+    "purpose": "保留 Tile 有效区域（`valid_shape`）内的真实数据，将其余物理填充区（padding）统一刷成 0、最大/最小值，防止脏数据污染归约或矩阵乘。",
+    "operands": "输入：`ins(%src)`；输出：`outs(%dst)`；可选 `padValue`（mat 空间支持 `Zero`/`Max`/`Min`）。",
+    "semantics": "在 `PTOToEmitC/Tensor/TFillPad.cpp` 中，编译器会根据内存规划结果自动推断三种模式：常规拷贝 `Normal`、同址原地刷边 `TFillPadMode::InPlace`、或尺寸扩充 `TFillPadMode::Expand`。",
+    "rules": [
+      "Softmax 求 `trowmax` 前常刷 `-inf`/最小值，求 `trowsum` 前刷 `0`，避免尾块垃圾值拉偏结果",
+      "InPlace 与 Expand 模式要求 `loc=vec` 且物理地址已确定"
+    ],
+    "tip": "动态 shape 尾块归约出现 NaN 或结果偏大，常见原因是未先用 `tfillpad` 清理无效尾槽。",
+    "stmt": "pto.tfillpad ins(%src) outs(%dst)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tfillpad() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tfillpad ins(%src0 : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tfillpad() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TFILLPAD(dst, src0); // 若同址自动发射 TFILLPAD<TFillPadMode::InPlace>\n}",
+    "vpto": "// VPTO A5 通过 TileOps/a5/_fillpad.py 展开为 VMI mask select 补零",
+    "diffSummary": "A3 与 A5 均支持 UB (loc=vec) 与同构 L1 (loc=mat, NZ) 填充；A5 额外支持硬件 tload 随路 pad=0/max/min",
+    "a3": {
+      "operands": "支持 `loc=vec` (192KB UB) 及同构 `loc=mat` (L1 NZ, `PadValue::Zero/Null`) 的 `!pto.tile_buf`。",
+      "semantics": "A3 上因 `tload` 缺少硬件 `pad=max/min`，尾块归约（`trowsum`/`trowmax`）前必须显式在 `PIPE_V` 调用 `tfillpad` 清理无效尾槽，并插入 `pipe_barrier(PIPE_V)` 后再归约。",
+      "rules": [
+        "A3 支持 UB (`loc=vec`) 尾块清理，同时也支持同构 L1 (`loc=mat` NZ, `Zero/Null`) 填充重载",
+        "归约前须按数学幺元选值：Sum 填 `0.0`、Max 填 `-∞`、Min 填 `+∞`",
+        "A3 同管道紧接归约算子时须插 `pipe_barrier(PIPE_V)`"
+      ],
+      "tip": "A3 上忘记 `tfillpad` 是尾块精度抖动的常见原因，因为 PlanMemory 复用后的 UB 尾槽可能残留旧数据。"
+    },
+    "a5": {
+      "operands": "支持 `loc=vec` (256KB UB) 以及同构 `loc=mat` (L1) 重载（`12-fill-and-padding-ops.md`）。",
+      "semantics": "A5 上 `tfillpad` 在 32×256B VReg / Mask 机制下高效完成尾槽覆盖；若仅需填 `0`/`min`/`max`，甚至可直接交给 A5 `tload` 的硬件 `pad` 属性随路完成。",
+      "rules": [
+        "A5 原地与展开路径支持 `vec`，常规降级还额外支持同构 `mat` 重载",
+        "若数据刚从 GM 搬入，可优先用 A5 `tload` 硬件 `pad=0/min/max` 省去单独 `tfillpad`",
+        "VPTO 路径可结合 `!pto.vmi.mask` 避免无效通道参与计算"
+      ],
+      "tip": "A5 写 Softmax 尾块时，如果 `tload` 已设 `pad=min`，就无需再额外调一次 `tfillpad`。"
+    }
+  },
+  "timg2col": {
+    "api": "TIMG2COL(dst, src) + SETFMATRIX",
+    "purpose": "在片上将特征图 Tile 按卷积窗口参数展开为矩阵乘所需的 2D 列矩阵（L1 → L0A）。",
+    "operands": "输入：`ins(%src : !pto.conv_tile_buf / !pto.tile_buf<loc=mat>)`；输出：`outs(%dst : !pto.tile_buf<loc=left>)`，配合 `set_fmatrix` / `set_img2col_padding` / `set_img2col_rpt`。",
+    "semantics": "利用 Ascend 硬件 3D-Load（Load3D）指令，在 L1 搬往 L0A 的同时完成滑动窗口展开、stride 采样与 padding 填充，无需在 GM 额外展开存储。",
+    "rules": [
+      "执行前需通过 `set_fmatrix` 配置输入高宽与滤波核参数",
+      "当前主要走 EmitC 路径；VPTO 侧使用底层 `mte_l1_l0a_3d` / `set_l3d_fmatrix`"
+    ],
+    "tip": "卷积算子如果直接在 GM 做 im2col 会让显存暴涨 kH×kW 倍；片上硬件 `timg2col` 是 Ascend 卷积高性能的核心。",
+    "stmt": "pto.timg2col ins(%l1_fm) outs(%l0a)",
+    "module": "func.func @demo_img2col() {\n  // 需先配置 pto.set_fmatrix / set_img2col_padding\n  %l1 = pto.alloc_tile : !pto.tile_buf<loc=mat, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=512, pad=0>\n  %l0a = pto.alloc_tile : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>\n  pto.timg2col ins(%l1 : !pto.tile_buf<loc=mat, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=col_major, slayout=row_major, fractal=512, pad=0>)\n               outs(%l0a : !pto.tile_buf<loc=left, dtype=f16, rows=64, cols=64, v_row=64, v_col=64, blayout=row_major, slayout=row_major, fractal=512, pad=0>)\n  return\n}",
+    "cpp": "SETFMATRIX(fm_cfg);\nTIMG2COL(l0a, l1); // PIPE_MTE1 Load3D 硬件滑窗展开",
+    "vpto": "// VPTO 底层由 set_l3d_fmatrix + mte_l1_l0a_3d 表达"
+  },
+  "tprefetch": {
+    "api": "TPREFETCH(gm_view) / TPREFETCH_ASYNC",
+    "purpose": "提前把即将用到的 GM 数据预取到 L2 Cache，降低后续 `tload` 的访存延迟。",
+    "operands": "输入：`ins(%view : !pto.tensor_view | !pto.partition_tensor_view)`；异步版本 `tprefetch_async` 额外接受 prefetch session。",
+    "semantics": "非阻塞提示指令，不影响计算正确性，用于大模型权重或 KV-Cache 提前预热 L2。",
+    "rules": [
+      "预取越界不会报错但可能浪费总线带宽，需控制预取超前步数（通常 1~2 轮迭代）",
+      "当前仅 EmitC 路径支持"
+    ],
+    "tip": "带宽受限算子（如 Decode Attention / GEMV）在循环中提前 1 步做 `tprefetch` 往往有明显收益。",
+    "stmt": "pto.tprefetch ins(%next_gm_view)",
+    "module": "func.func @demo_prefetch(%v: !pto.tensor_view<32x64xf16>) {\n  pto.tprefetch ins(%v : !pto.tensor_view<32x64xf16>)\n  return\n}",
+    "cpp": "TPREFETCH(v); // 预热 L2 Cache",
+    "vpto": "// VPTO 路径暂未展开 tprefetch"
+  },
+  "mgather": {
+    "api": "MGATHER(dst, gm_src, idx_tile)",
+    "purpose": "按片上索引 Tile（`idx_tile`）从 GM 中非连续地采集（Gather）行/元素到片上 UB Tile，典型用于 Embedding 查表与 MoE Token 聚合。",
+    "operands": "输入：GM 视图 `%gm_src` + 索引 Tile `%idx`；输出：片上 UB Tile `%dst`。",
+    "semantics": "根据 `%idx` 中的每个行号/偏移去 GM 抓取对应数据填入 `%dst`，省去在 Host 侧重排数据。",
+    "rules": [
+      "若 `%gm_src` 语义为普通 ND 但维度恰好撞上 rank-5 NZ 推断规则，务必显式加 `layout = #pto.layout<nd>`",
+      "索引越界行为未定义，需由上层保证合法范围"
+    ],
+    "tip": "区别：`mgather` 是 **GM → UB** 的间接抓取；`tgather` 是 **UB → UB** 的片上重排。",
+    "stmt": "pto.mgather ins(%gm_table, %idx_tile) outs(%ub_dst)",
+    "module": "func.func @demo_mgather(%gm: !pto.tensor_view<1024x64xf16>) {\n  %idx = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n  %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f16, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  pto.mgather ins(%gm, %idx : !pto.tensor_view<1024x64xf16>, !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>)\n              outs(%dst : !pto.tile_buf<loc=vec, dtype=f16, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n  return\n}",
+    "cpp": "MGATHER(dst, gm, idx); // 按片上索引从 GM 离散读入 UB",
+    "vpto": "// VPTO 路径暂仅支持 EmitC 降级"
+  },
+  "mscatter": {
+    "api": "MSCATTER(gm_dst, src_tile, idx_tile)",
+    "purpose": "`mgather` 的逆操作：把片上 UB Tile 的每一行按片上索引 Tile 分散写回 GM 的不同行位置。",
+    "operands": "输入：片上源 Tile `%src` + 索引 Tile `%idx`；输出：GM 视图 `%gm_dst`。",
+    "semantics": "将 `%src` 第 `i` 行写到 `%gm_dst` 的第 `idx[i]` 行（支持常规覆盖或原子加模式，视具体重载而定）。",
+    "rules": [
+      "同 `mgather`，ND 语义建议显式标注 `layout = #pto.layout<nd>`",
+      "多个索引指向同一目标行时若非原子模式会产生竞争"
+    ],
+    "tip": "典型用于 MoE Combine 阶段把专家算完的 token 写回原序列位置。",
+    "stmt": "pto.mscatter ins(%ub_src, %idx_tile) outs(%gm_dst)",
+    "module": "func.func @demo_mscatter(%gm: !pto.tensor_view<1024x64xf16>) {\n  %idx = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n  %src = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f16, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  pto.mscatter ins(%src, %idx : !pto.tile_buf<loc=vec, dtype=f16, rows=32, cols=64, v_row=32, v_col=64, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=i32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>)\n               outs(%gm : !pto.tensor_view<1024x64xf16>)\n  return\n}",
+    "cpp": "MSCATTER(gm, src, idx); // 按片上索引将 UB 行离散写回 GM",
+    "vpto": "// VPTO 路径暂仅支持 EmitC 降级"
+  }
+}

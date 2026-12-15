@@ -1,0 +1,157 @@
+{
+  "comm.tput": {
+    "api": "pto::comm::TPUT(dst, src, staging)",
+    "purpose": "同步跨卡远程写：经由本核 UB 中转块，把本卡 GM 数据写入远端 NPU 的 GM 内存（支持 `AtomicAdd`）。",
+    "operands": "位置参数 `(%dst, %src, buf(%staging) : ...)`：远端 GM、本地 GM 与 UB 中转块（可选双缓冲 ping/pong）。",
+    "semantics": "设备侧内部执行 `GM(local) → UB(staging) → GM(remote)` 同步搬运，返回时数据已离核写出。",
+    "rules": [
+      "需事先通过集合通信/共享内存建立跨卡远端 GM 映射地址",
+      "大块传输推荐提供 ping/pong 两块 staging Tile 以隐藏加载/写出延迟"
+    ],
+    "tip": "若希望发包后重叠本地计算，改用异步 `pto.comm.tput_async`。",
+    "stmt": "pto.comm.tput(%rmt_gm, %loc_gm, buf(%ub_buf) : !pto.tensor_view<...>, !pto.tensor_view<...>, !pto.tile_buf<...>)",
+    "module": "func.func @demo_comm_tput(%rmt: !pto.tensor_view<32x64xf32>, %loc: !pto.tensor_view<32x64xf32>) {\n  %ub = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>\n  pto.comm.tput(%rmt, %loc, buf(%ub) : !pto.tensor_view<32x64xf32>, !pto.tensor_view<32x64xf32>, !pto.tile_buf<vec, 32x64xf32>)\n  return\n}",
+    "cpp": "pto::comm::TPUT(rmt, loc, ub);",
+    "vpto": "// 通信原语当前走 EmitC 路径"
+  },
+  "comm.tget": {
+    "api": "pto::comm::TGET(dst, src, staging)",
+    "purpose": "同步跨卡远程读：经由本核 UB 中转，把远端 NPU 的 GM 数据读回本卡 GM。",
+    "operands": "位置参数 `(%dst, %src, buf(%staging) : ...)`：本地目标 GM、远端源 GM 与 UB 中转块。",
+    "semantics": "执行 `GM(remote) → UB(staging) → GM(local)`，支持 ping/pong 双缓冲流水。",
+    "rules": [
+      "读取前需确认远端已通过 `tnotify` + `twait` 通知数据就绪"
+    ],
+    "tip": "点对点同步读的异步替代品为 `pto.comm.tget_async`。",
+    "stmt": "pto.comm.tget(%loc_gm, %rmt_gm, buf(%ub_buf) : !pto.tensor_view<...>, !pto.tensor_view<...>, !pto.tile_buf<...>)",
+    "module": "// pto.comm.tget(%loc, %rmt, buf(%ub) : !pto.tensor_view<32x64xf32>, !pto.tensor_view<32x64xf32>, !pto.tile_buf<vec, 32x64xf32>)",
+    "cpp": "pto::comm::TGET(loc, rmt, ub);",
+    "vpto": "// 当前走 EmitC 路径"
+  },
+  "comm.tnotify": {
+    "api": "pto::comm::TNOTIFY(sig, val, op)",
+    "purpose": "向远端 NPU 的信号地址写入或原子累加通知值，告知对端“数据已经送达”。",
+    "operands": "位置参数 `(%sig, %val : ...)` + 属性 `{notifyOp = #pto<notify_op set|atomic_add>}`。",
+    "semantics": "类似跨卡版的 `set_flag`，配合对端的 `comm.twait` 或 `comm.ttest` 实现细粒度跨卡同步。",
+    "rules": [
+      "发送 `tnotify` 前需保证前置 `tput` 数据写对远端可见（内存序屏障）",
+      "CCU P2P 仅支持 `NotifyOp::Set`，不支持 `AtomicAdd`"
+    ],
+    "tip": "多卡汇聚到同一信号槽时用 `atomic_add`（每次 +1），对端 `twait` 等到等于 rank 数即可。",
+    "stmt": "pto.comm.tnotify(%rmt_sig, %c1 : !pto.tensor_view<1xi64>, i64) {notifyOp = #pto<notify_op atomic_add>}",
+    "module": "// pto.comm.tnotify(%sig, %c1 : !pto.tensor_view<1xi64>, i64) {notifyOp = #pto<notify_op set>}",
+    "cpp": "pto::comm::TNOTIFY(sig, 1, pto::comm::NotifyOp::Set);",
+    "vpto": "// 当前走 EmitC 路径"
+  },
+  "comm.twait": {
+    "api": "pto::comm::TWAIT(sig, val, cmp) / TTEST",
+    "purpose": "阻塞轮询本卡信号地址直到满足比较条件（`EQ`/`NE`/`GT`/`GE`/`LT`/`LE`）；非阻塞版本为 `pto.comm.ttest`。",
+    "operands": "位置参数 `(%sig, %val : ...)` + 属性 `{cmp = #pto<wait_cmp ge>}`。",
+    "semantics": "持续检查信号（含必要 cache 失效保证看到远端最新写入），条件满足后立即返回并开始消费数据。",
+    "rules": [
+      "若对端从未触发对应 `tnotify`，将一直轮询直至超时",
+      "若只想试探不阻塞，改用返回 `i1` 的 `pto.comm.ttest`"
+    ],
+    "tip": "`tput + tnotify` 与 `twait + tload` 组成最经典的跨卡生产-消费同步模式。",
+    "stmt": "pto.comm.twait(%loc_sig, %c1 : !pto.tensor_view<1xi64>, i64) {cmp = #pto<wait_cmp ge>}",
+    "module": "// pto.comm.twait(%sig, %c1 : !pto.tensor_view<1xi64>, i64) {cmp = #pto<wait_cmp ge>}",
+    "cpp": "pto::comm::TWAIT(sig, 1, pto::comm::WaitCmp::GE);",
+    "vpto": "// 当前走 EmitC 路径"
+  },
+  "comm.tput_async": {
+    "api": "pto::comm::TPUT_ASYNC<Engine>(dst, src, session)",
+    "purpose": "异步跨卡直接写（GM → DMA 引擎 → 远端 GM，大数据不经 UB 中转），立即返回 `AsyncEvent` 供后续重叠计算后等待。",
+    "operands": "位置参数 `(%dst, %src, %session : ...)` -> `!pto.async_event`（由 `comm.build_async_session(%scratch, %ws)` 构建）。",
+    "semantics": "把传输任务提交给硬件异步 DMA 引擎，AI Core 立即继续算其他数据，稍后调 `comm.wait_async_event` 确认完成。注：A5 上 `SDMA` 硬件仅支持 GET，PUT 会自动回退为同步 UB 分块搬运。",
+    "rules": [
+      "源和目的必须是扁平连续 1D Tensor（`-D_DEBUG` 下由 `TGetAsyncIsFlatContiguous1D` 断言）",
+      "当前 PTOAS IR `comm.tput_async` 仅接受无参 SDMA `!pto.async_session`；A5 真异步 PUT 请用 URMA / CCU"
+    ],
+    "tip": "通信与计算重叠（Overlap）的核心：先发 `tput_async`，中间算当前块，最后 `wait_async_event`。",
+    "stmt": "%ev = pto.comm.tput_async(%rmt, %loc, %sess : !pto.tensor_view<...>, !pto.tensor_view<...>, !pto.async_session) -> !pto.async_event",
+    "module": "// %sess, %ok = pto.comm.build_async_session(%scratch, %ws : !pto.tile_buf<vec, 1x256xi8>, !pto.ptr<i8, gm>) -> !pto.async_session, i1\n// %ev = pto.comm.tput_async(%rmt, %loc, %sess : !pto.tensor_view<4096xf32>, !pto.tensor_view<4096xf32>, !pto.async_session) -> !pto.async_event\n// ... 重叠执行本地计算 ...\n// %done = pto.comm.wait_async_event(%ev, %sess : !pto.async_event, !pto.async_session) -> i1",
+    "cpp": "pto::comm::AsyncSession sess{};\nbool ok = pto::comm::BuildAsyncSession<pto::comm::DmaEngine::SDMA>(ubScratch, ws, sess, 0);\nauto ev = pto::comm::TPUT_ASYNC<pto::comm::DmaEngine::SDMA>(rmt, loc, sess);\nbool done = ev.Wait(sess);",
+    "vpto": "// 当前走 EmitC 路径"
+  },
+  "comm.tget_async": {
+    "api": "pto::comm::TGET_ASYNC<Engine>(dst, src, session)",
+    "purpose": "异步跨卡直接读（远端 GM → DMA 引擎 → 本地 GM），立即返回 `AsyncEvent` 以实现预取通信与计算重叠。",
+    "operands": "位置参数 `(%dst, %src, %session : ...)` -> `!pto.async_event`。",
+    "semantics": "在后台异步拉取下一轮所需远程数据，A3/A5 上 `SDMA` 均支持真硬件异步 GET（控制面仅需小块 UB scratch 轮询哨兵）。",
+    "rules": [
+      "源和目的必须是扁平连续 1D Tensor；消费前须调 `comm.wait_async_event`",
+      "A5 上 URMA 连续 `TGET_ASYNC<URMA>` 目前提供 `pto-isa` C++ 接口"
+    ],
+    "tip": "相比同步 `comm.tget`，`tget_async` 在大块跨卡读时延迟隐藏效果明显。",
+    "stmt": "%ev = pto.comm.tget_async(%loc, %rmt, %sess : !pto.tensor_view<...>, !pto.tensor_view<...>, !pto.async_session) -> !pto.async_event",
+    "module": "// %ev = pto.comm.tget_async(%loc, %rmt, %sess : !pto.tensor_view<4096xf32>, !pto.tensor_view<4096xf32>, !pto.async_session) -> !pto.async_event",
+    "cpp": "auto ev = pto::comm::TGET_ASYNC<pto::comm::DmaEngine::SDMA>(loc, rmt, sess);",
+    "vpto": "// 当前走 EmitC 路径"
+  },
+  "comm.tput_async_gather": {
+    "api": "pto::comm::TPUT_ASYNC<URMA> (Gather)",
+    "purpose": "A5 URMA 聚合异步写：无需本地拼包拷贝，直接将本地非连续多段 GM（`GatherSegment`）聚合写入远端连续内存（反向为 `tget_async_scatter`）。",
+    "operands": "输入：`destinations(%dsts, %nd)` + `segments(%segs, %ns)` + `session(%sess)` + 属性 `cqe_policy` / `submit_mode`；输出 `(!pto.async_event<urma>, i1)`。",
+    "semantics": "URMA WRITE 单条 SQE 最多挂 12 个 SGE；当 `destinationCount > 2 || sourceSegmentCount > 24` 时自动拉起 AIV SIMT 32-lane warp 并行填 SQE（需在 `build_urma_session` 传入 `≥1184B` 32B 对齐 UB `scratch`，否则回退 Scalar 路径）。",
+    "rules": [
+      "真实 C++ API 为重载的 `TPUT_ASYNC<DmaEngine::URMA>`（并非 `TPUT_ASYNC_GATHER`）",
+      "SIMT Gather 路径依赖 `UrmaGatherSimtScratch`（`1184B` UB）并内部占用 `PIPE_V→PIPE_S EVENT_ID0`"
+    ],
+    "tip": "典型用于 MoE Dispatch/Combine，避免本地 memcpy 拼包。",
+    "stmt": "%ev, %ok = pto.comm.tput_async_gather destinations(%dsts, %nd : !pto.ptr<i8, gm>, ui32) segments(%segs, %ns : !pto.ptr<i8, gm>, ui32) session(%sess : !pto.async_session<urma>) -> !pto.async_event<urma>, i1",
+    "module": "// A5 URMA Gather PUT (SIMT 路径需 >=1184B UB scratch)\n// %sess, %init = pto.comm.build_urma_session workspace(%ws : !pto.ptr<i8, gm>) scratch(%ub : !pto.tile_buf<vec, 1x1280xi8>) -> !pto.async_session<urma>, i1\n// %ev, %ok = pto.comm.tput_async_gather destinations(%dsts, %nd : !pto.ptr<i8, gm>, ui32) segments(%segs, %ns : !pto.ptr<i8, gm>, ui32) session(%sess : !pto.async_session<urma>) -> !pto.async_event<urma>, i1",
+    "cpp": "pto::comm::AsyncSession sess{};\nbool ok = pto::comm::BuildAsyncSession<pto::comm::DmaEngine::URMA>(ws, ubScratch, sess);\nauto ev = pto::comm::TPUT_ASYNC<pto::comm::DmaEngine::URMA>(dst, segs, segCount, sess, peer);",
+    "vpto": "// 当前走 EmitC 路径",
+    "diffSummary": "A5 专属硬件能力（A3 不支持）→ A3 替代方案：循环多次 pto.comm.tput_async 或先 UB/GM 打包再单次 comm.tput_async",
+    "a3": {
+      "supported": false,
+      "compatBadge": "A2/A3 不支持 · 见替代方案",
+      "purpose": "【Ascend A2/A3 不支持此硬件 Op】A5 URMA 多段 Gather 异步聚合直写远端显存（GatherSegment + AsyncSession）。 在 A3 上需改用：循环多次 pto.comm.tput_async 或先 UB/GM 打包再单次 comm.tput_async。",
+      "operands": "【A3 无此原生指令】A3 不支持 URMA `GatherSegment` 硬件多段聚集描述符（`a5-urma-gather-emitc-design.md` 明确限定 A5）。",
+      "semantics": "【A3 替代实现】在 A3 上若需发送多段非连续 GM 数据，可循环提交多次 `comm.tput_async`，或先用 `tload`/`tstore` 整理为连续 staging 区再一次发出。",
+      "rules": [
+        "URMA 多段 Gather 硬件仅在 **Ascend A5** 启用，A3 编译报错",
+        "A3 替代方案：多段循环 `comm.tput_async` 或先本地聚合打包"
+      ],
+      "tip": "在 A5 MoE All-to-All 中，`comm.tput_async_gather` 用单次硬件描述符聚合零散 Token 片段，大幅减少发送启动开销。",
+      "module": "// Ascend A3 替代方案：循环发起多次点对点异步发送\nscf.for %i = %c0 to %num_segs step %c1 {\n  // pto.comm.tput_async(remote_dst[i], local_seg[i])\n}",
+      "cpp": "// Ascend A3 替代方案（无 URMA SGE Gather 描述符）\nfor (int i = 0; i < num_segs; ++i) { TPUT_ASYNC(rmt[i], seg[i], session); }",
+      "vpto": "// --pto-arch=a3 (dav-c220): A3 无原生 comm.tput_async_gather 指令，需在前端/展开阶段降级为上方替代组合"
+    },
+    "a5": {
+      "supported": true,
+      "compatBadge": "Ascend A5 原生硬件指令",
+      "diffNote": "Ascend A5 专属原生能力（--pto-arch=a5 / dav-c310）；若需兼容 A2/A3，请切换上方“Ascend A3”查看等价替代实现。"
+    }
+  },
+  "comm.tbroadcast": {
+    "api": "pto::comm::TBROADCAST / TGATHER / TSCATTER / TREDUCE",
+    "purpose": "核内设备侧集合通信家族：由 root rank 直接驱动的多卡广播（`tbroadcast`）、收集（`tgather`）、分发（`tscatter`）与归约（`treduce`）。",
+    "operands": "输入：源视图 + `recv(%ping)` + `group(%p0, ...)`（`treduce` 另加累加 Tile 与 `{reduceOp = #pto<reduce_op sum>}`）。",
+    "semantics": "在 AI Core 内直接发起集合通信，无需回退到 Host 侧重新拉起 HCCL Kernel，适合计算-通信深度融合的算子。",
+    "rules": [
+      "通常仅 root rank 执行数据搬运，非 root rank 需确保缓冲区已就绪",
+      "C++ `pto-isa` 另支持 `<CollEngine::CCU>` 硬件加速引擎，PTOAS 当前默认生成 `CollEngine::AIV` 路径"
+    ],
+    "tip": "适合小中消息、对 kernel 启动延迟敏感的大模型 TP/EP 融合通信。",
+    "stmt": "pto.comm.tbroadcast(%src, recv(%ping), group(%p0, %p1) : !pto.tensor_view<...>, ...)",
+    "module": "// 集合通信家族：comm.tbroadcast / comm.tgather / comm.tscatter / comm.treduce",
+    "cpp": "pto::comm::TBROADCAST(dst, src, pg, ping);\n// 同族：pto::comm::TREDUCE(dst, acc, recv, pg, ReduceOp::Sum);",
+    "vpto": "// 当前走 EmitC 路径"
+  },
+  "comm.treduce": {
+    "api": "pto::comm::TREDUCE(dst, acc, recv, pg, op)",
+    "purpose": "核内设备侧跨卡归约：root 收集所有 rank 数据并按 Sum/Max/Min 规约写回。",
+    "operands": "按标准 Ascend DPS 形式（`ins(...) outs(...)`）操作片上 `!pto.tile_buf`。",
+    "semantics": "核内设备侧跨卡归约：root 收集所有 rank 数据并按 Sum/Max/Min 规约写回。 在硬件 `PIPE_COMM` 流水线上执行。",
+    "rules": [
+      "源与目标 Tile 须满足 32B 对齐与形状匹配规则",
+      "当前主要走 EmitC 路径"
+    ],
+    "tip": "开启 `--enable-insert-sync`（或 A5 `--enable-bufid_sync`）后编译器自动处理前后流水线依赖。",
+    "stmt": "pto.comm.treduce(%gm, %acc, recv(%r), group(%p0, %p1) : !pto.tensor_view<32x64xf32>, !pto.tile_buf<vec, 32x64xf32>, !pto.tile_buf<vec, 32x64xf32>, !pto.tensor_view<32x64xf32>, !pto.tensor_view<32x64xf32>) {reduceOp = #pto<reduce_op sum>}",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_comm_treduce() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    // %gm, %p0, %p1 为各 rank GM 视图\n    %acc = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>\n    %r = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>\n    pto.comm.treduce(%gm, %acc, recv(%r), group(%p0, %p1) : !pto.tensor_view<32x64xf32>, !pto.tile_buf<vec, 32x64xf32>, !pto.tile_buf<vec, 32x64xf32>, !pto.tensor_view<32x64xf32>, !pto.tensor_view<32x64xf32>) {reduceOp = #pto<reduce_op sum>}\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_comm_treduce() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  pto::comm::TREDUCE(gm, acc, recv, pg, ReduceOp::Sum);\n}",
+    "vpto": "// 当前走 EmitC 路径"
+  }
+}

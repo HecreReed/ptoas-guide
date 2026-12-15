@@ -34,7 +34,7 @@ function renderGlossary(activeCat, query) {
     const catInfo = CAT_PILL[item.cat] || { cls: 'pill-slate', label: '术语' };
     const detailUrl = `./${item.slug}/`;
     const chapterLink = item.href
-      ? `<a class="glossary-sub-link" href="../${item.href}">${escHtml(item.linkLabel || '相关章节')} ↗</a>`
+      ? `<a class="glossary-sub-link" href="../${escHtml(item.href)}">${escHtml(item.linkLabel || '相关章节')} ↗</a>`
       : '';
     return `
       <article class="glossary-card" id="term-${escHtml(item.slug)}">
@@ -58,7 +58,8 @@ function renderGlossary(activeCat, query) {
   }).join('');
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+  await glossaryReady;
   const totalCount = GLOSSARY_TERMS.length;
   const kpiTotal = document.getElementById('kpiTotalTerms');
   const navBadge = document.getElementById('navGlossaryBadge');

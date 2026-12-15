@@ -1,0 +1,125 @@
+{
+  "tcvt": {
+    "api": "TCVT(dst, src, rmode)",
+    "purpose": "逐元素数值类型转换（如 `f16/bf16 ↔ f32`、`f32 ↔ i32`、`f32 ↔ fp8`），显式指定舍入模式。",
+    "operands": "输入：`%src`；输出：`%dst`；属性 `rmode`（`CAST_NONE` / `CAST_RINT` / `CAST_FLOOR` / `CAST_CEIL` / `CAST_ROUND` / `CAST_TRUNC` / `CAST_ODD`）。",
+    "semantics": "在 `PIPE_V` 执行位宽扩展或窄化转换。A5 硬件上 `f16→f32` 会自然产出偶/奇两份 256B 寄存器，VPTO 的 VMI 布局求解器会用 `deinterleaved=2` 接住它而避免无谓重排！",
+    "rules": [
+      "支持的 `(src_dtype, dst_dtype, rmode)` 组合由芯片硬件表决定（A5 见 `PTOA5TCvtPairs.def`）",
+      "VPTO 开启 `--vmi-fastmath` 时，`f32→bf16` 可能走快速截断路径（改变 NaN 行为），需严格 IEEE NaN 时传 `--vmi-fastmath=false`"
+    ],
+    "tip": "混合精度算子标配：用 `f16`/`bf16` 搬运省带宽，片上 `tcvt` 成 `f32` 算规约和 Softmax，写回前再 `tcvt` 回低精度。",
+    "stmt": "pto.tcvt ins(%src_f16 {rmode = #pto<round_mode NONE>}) outs(%dst_f32)",
+    "module": "func.func @demo_tcvt() {\n  %s = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  %d = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  pto.tcvt ins(%s {rmode = #pto<round_mode NONE>} : !pto.tile_buf<loc=vec, dtype=f16, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n           outs(%d : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n  return\n}",
+    "cpp": "TCVT(d, s, RoundMode::CAST_NONE);",
+    "vpto": "// VPTO A5: TileOps/a5/tcvt.py -> vmi.extf / vmi.truncf -> pto.vcvt (+ vpack/vdintlv)",
+    "diffSummary": "A3 支持 f32/f16/bf16/i32/i16/i8 互转（UB-to-UB）；A5 新增 FP8 (E4M3FN/E5M2) 转换，VPTO 中窄化产出 lane_stride=2 并由 VMIPAT 规划 vpack",
+    "a3": {
+      "operands": "输入：`ins(%src)`；输出：`outs(%dst)`；属性 `rmode`（`RN`/`RZ`/`RA`/`FLOOR`/`CEIL`）。支持 `f32 ↔ f16/bf16/i32/i16/i8`。",
+      "semantics": "A3 在 192 KB UB 中执行 UB-to-UB 精度转换，输出直接紧密写回 UB；**不支持 FP8 (`f8E4M3FN`/`f8E5M2`) 与 FP4**。",
+      "rules": [
+        "A3 不支持 FP8 / FP4 类型转换对",
+        "位宽改变（如 `f32→f16`）后物理行字节数减半，须确保目标 Tile 仍满足 32B 对齐",
+        "转换后若紧接同流运算须插 `pipe_barrier(PIPE_V)`"
+      ],
+      "tip": "A3 上做 Softmax/LayerNorm 时，先 `tcvt(bf16→f32)` 在 FP32 完成归约再 `tcvt(f32→bf16)` 落盘。",
+      "cpp": "// Ascend A3 EmitC (UB-to-UB · 不支持 FP8)\nTCVT(dst_bf16, src_f32, RoundMode::CAST_RINT);\npipe_barrier(PIPE_V);",
+      "vpto": "// A3 VPTO: pto.ub.vconv (直接读写 192KB UB)"
+    },
+    "a5": {
+      "operands": "在 A3 全类型对基础上，**A5 新增 `f8E4M3FN` / `f8E5M2` 浮点转换**，并支持默认 `sat_mode` 饱和选择（`2026-04-15-tcvt-tilelib`）。",
+      "semantics": "A5 在 32×256B VReg 内执行 `vcvt`：窄化（如 `f32→bf16/f16`）自然产出 `lane_stride=2`，宽化（如 `f16→f32`）自然产出 `deinterleaved=2`，由 VMIPAT 全局决定最优 `vpack`/`vdintlv` 位置。",
+      "rules": [
+        "A5 原生支持 `f8E4M3FN`/`f8E5M2` 转换（配合 Cube FP8 使用）",
+        "VPTO 路径中 `vcvt` 的非连续输出布局无需立即重排，可沿融合链传递至出口再 `vpack`",
+        "严格遵守 A5 硬件合法 `(src, dst)` 转换对（非法对为 UB）"
+      ],
+      "tip": "A5 上如果要量化到 OCP MXFP8/MXFP4 并同时生成 E8M0 块指数，请直接使用 `pto.tquant.mx`。",
+      "cpp": "// Ascend A5 EmitC: 支持 FP8 (E4M3FN/E5M2) 与 VReg 链式融合\nTCVT(dst_fp8, src_f32, RoundMode::CAST_RINT);",
+      "vpto": "// A5 VPTO: vmi.truncf / vmi.extf -> pto.vcvt + VMIPAT (vpack)"
+    }
+  },
+  "tquant": {
+    "api": "TQUANT(dst, src, scale[, offset])",
+    "purpose": "对称（`INT8_SYM`）或非对称（`INT8_ASYM`）逐行/逐张量量化，把浮点 Tile 量化为 `i8`/`ui8`。",
+    "operands": "输入：`%src`（浮点）+ 缩放系数 `%fp`（`R×1`）+ 可选零点偏移 `%offset`；输出：`%dst`（`i8`/`ui8`）；属性 `quant_type`。",
+    "semantics": "执行 `dst = clamp(round(src * scale + offset))` 并打包成低精度整型。",
+    "rules": [
+      "对称量化用 `INT8_SYM` 输出 `i8`；非对称量化需提供 `%offset` 用 `INT8_ASYM` 输出 `ui8`",
+      "VPTO 路径暂以 EmitC 为主"
+    ],
+    "tip": "若要做 A5/A6 的微缩放块量化（MXFP8 / MXFP4），请用下一条 `pto.tquant.mx`。",
+    "stmt": "pto.tquant ins(%src, %scale) outs(%dst) {quant_type = #pto<quant_type INT8_SYM>}",
+    "module": "func.func @demo_tquant() {\n  %s = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  %fp = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n  %d = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i8, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  pto.tquant ins(%s, %fp : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>)\n             outs(%d : !pto.tile_buf<loc=vec, dtype=i8, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>) {quant_type = #pto<quant_type INT8_SYM>}\n  return\n}",
+    "cpp": "TQUANT<QuantType::INT8_SYM>(d, s, fp);",
+    "vpto": "// VPTO 路径暂走 EmitC",
+    "diffSummary": "A3 聚焦 INT8/UINT8 缩放量化；A5 扩展 FP8 量化，微缩放块量化升级为 tquant.mx",
+    "a3": {
+      "semantics": "A3 在 UB-to-UB 向量单元执行 `round(x * scale + zp)` 并饱和截断至 INT8/UINT8（不支持 FP8/FP4）。",
+      "rules": [
+        "A3 仅支持 INT8/UINT8 量化输出（不支持 FP8/MXFP4）",
+        "需在 192 KB UB 内预留输入、scale 与输出缓冲"
+      ]
+    },
+    "a5": {
+      "semantics": "A5 除常规 INT8 缩放量化外，还支持 FP8 缩放量化并在 32-VReg 内融合执行；若采用 OCP MX 32 元素块缩放，请直接用 `pto.tquant.mx`。",
+      "rules": [
+        "A5 支持 INT8 及 FP8 量化",
+        "OCP MXFP8 / MXFP4 分组量化请使用 A5 专属 `pto.tquant.mx`"
+      ]
+    }
+  },
+  "tquant.mx": {
+    "api": "TQUANT<grp_axis, mx_alg>(dst, src, &exp, &max, &scaling)",
+    "purpose": "A5 专属 OCP 微缩放（Microscaling）块量化：每 32 个连续元素共享 1 个 E8M0 指数，把 FP32/BF16/FP16 量化为 MXFP8 或 MXFP4。",
+    "operands": "输入：`%src`；输出：`%dst`（MXFP8 须为 `i8`/`ui8`，MXFP4 为 `!pto.f4E2M1x2`）+ `%exp`（`i8`/`ui8`，B16 `axis1` 须为扁平 `1×G`）+ 工作区 `%max, %scaling`（`scaling` 满足 1-VL 256B 下限）；属性 `quant_type`、`grpAxis`（`#pto<mx_group_axis axis1|axis0>`）。",
+    "semantics": "硬件三阶段流水：① 32 元素组求 `absmax` → ② 提取 E8M0 共享指数与缩放因子 → ③ 缩放并转换输出 FP8/FP4。产出结果经 `tmov`/缩放视图送给 `pto.tmatmul.mx`。",
+    "rules": [
+      "仅支持 A5 及以上架构；MXFP4 仅支持 `f16`/`bf16` 输入且逻辑列满足 64 对齐",
+      "B16 `axis1` 的 `exp` 须为扁平 `1×G`，`scaling` 满足 `alignTo(G, 128)*2` B（最小 256B）",
+      "旧的 6 参融合 `exp_zz` 写法已标 deprecated，改用独立 `pto.tmov` 将指数转为 ZZ 布局"
+    ],
+    "tip": "A5 大模型低比特推理/训练核心原语：与 `tmatmul.mx` 组成完整 FP8/FP4 闭环。",
+    "stmt": "pto.tquant.mx ins(%src) outs(%dst, %exp, %max, %scaling) {quant_type = #pto<quant_type MXFP8>, grpAxis = #pto<mx_group_axis axis1>}",
+    "module": "func.func @demo_tquant_mx() {\n  %src = pto.alloc_tile : !pto.tile_buf<vec, 16x64xbf16>\n  %dst = pto.alloc_tile : !pto.tile_buf<vec, 16x64xui8>\n  %exp = pto.alloc_tile : !pto.tile_buf<vec, 1x32xui8>\n  %max = pto.alloc_tile : !pto.tile_buf<vec, 1x32xbf16>\n  %scaling = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=bf16, rows=1, cols=128, v_row=1, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n  pto.tquant.mx ins(%src : !pto.tile_buf<vec, 16x64xbf16>)\n                outs(%dst, %exp, %max, %scaling : !pto.tile_buf<vec, 16x64xui8>, !pto.tile_buf<vec, 1x32xui8>, !pto.tile_buf<vec, 1x32xbf16>, !pto.tile_buf<loc=vec, dtype=bf16, rows=1, cols=128, v_row=1, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n                {quant_type = #pto<quant_type MXFP8>, grpAxis = #pto<mx_group_axis axis1>}\n  return\n}",
+    "cpp": "TQUANT<1, pto::MxQuantAlg::OcpMxFp8E4M3>(dst, src, &exp, &max, &scaling);",
+    "vpto": "// VPTO 路径暂走 EmitC",
+    "diffSummary": "A5 专属硬件能力（A3 不支持）→ A3 替代方案：普通 INT8 缩放量化 pto.tquant（逐张量/逐通道）",
+    "a3": {
+      "supported": false,
+      "compatBadge": "A2/A3 不支持 · 见替代方案",
+      "purpose": "【Ascend A2/A3 不支持此硬件 Op】A5 OCP Microscaling (MXFP8/MXFP4) 块量化，一次产出低比特数据与每 32 元素共享 E8M0 缩放因子。 在 A3 上需改用：普通 INT8 缩放量化 pto.tquant（逐张量/逐通道）。",
+      "operands": "【A3 无此原生指令】A3 硬件无 FP8/FP4 与 E8M0FNU 编码器；A3 上应使用 `pto.tquant ins(%src, %scale)` 量化为 `i8`/`u8`。",
+      "semantics": "【A3 替代实现】在 A3 上用 Vector 单元执行 `trowmax(abs(x))` 计算行级缩放系数，再调用 `pto.tquant` 生成 INT8 Tile 送入 INT8 Cube。",
+      "rules": [
+        "Ascend A2/A3 **不支持** `pto.tquant.mx` 及 `f8E4M3FN`/`!pto.f4E2M1x2`/`!pto.f8E8M0`",
+        "A3 替代方案：使用 `pto.tquant` 执行 Per-Token / Per-Channel INT8 量化（输入为 `f32` + `%fp` scale）",
+        "切回「Ascend A5」查看原生 OCP MXFP8/MXFP4 硬件块量化"
+      ],
+      "tip": "若同一模型需同时部署 A3 与 A5，可在编译前端按 `--pto-arch` 分支：A5 走 `tquant.mx` (MXFP8/4)，A3 走 `tquant` (INT8) 或 BF16。",
+      "module": "module attributes {\"pto.device-spec\" = \"Ascend910B3\"} {\n  func.func @fallback_quant_a3() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    // A3 不支持 tquant.mx -> 替代方案：普通 INT8 tquant (src 须为 f32)\n    %x  = pto.alloc_tile : !pto.tile_buf<vec, 32x64xf32>\n    %fp = pto.alloc_tile : !pto.tile_buf<vec, 32x1xf32, blayout=col_major>\n    %q  = pto.alloc_tile : !pto.tile_buf<vec, 32x64xi8>\n    pto.tquant ins(%x, %fp : !pto.tile_buf<vec, 32x64xf32>, !pto.tile_buf<vec, 32x1xf32, blayout=col_major>) outs(%q : !pto.tile_buf<vec, 32x64xi8>) {quant_type = #pto<quant_type INT8_SYM>}\n    return\n  }\n}",
+      "cpp": "// Ascend A3 替代方案（A3 无 MXFP8/MXFP4 硬件）\nTQUANT<QuantType::INT8_SYM>(q_int8, x_f32, fp_scale); // 退化为 INT8 量化",
+      "vpto": "// --pto-arch=a3 (dav-c220): A3 无原生 tquant.mx 指令，需在前端/展开阶段降级为上方替代组合"
+    },
+    "a5": {
+      "supported": true,
+      "compatBadge": "Ascend A5 原生硬件指令",
+      "diffNote": "Ascend A5 专属原生能力（--pto-arch=a5 / dav-c310）；若需兼容 A2/A3，请切换上方“Ascend A3”查看等价替代实现。"
+    }
+  },
+  "tdequant": {
+    "api": "TDEQUANT(dst, src, scale, offset)",
+    "purpose": "反量化指令：把量化后的低精度整数 Tile（`i8`/`i16`）按每行缩放与偏移还原为 `f32` 浮点。",
+    "operands": "输入：`%src`（`i8`/`i16`）+ 逐行缩放 `%scale`（`R×1 col_major`）+ 零点偏移 `%offset`（`R×1 col_major`）；输出：`%dst`（`f32`）。",
+    "semantics": "在片上向量单元执行 `dst = (src - offset) * scale` 类型提升。",
+    "rules": [
+      "输入需为 `i8`/`i16`，输出为 `f32`，`scale`/`offset` 为 `R×1` `col_major`",
+      "INT8 Cube 矩阵乘后置反量化通常走 FixPipe"
+    ],
+    "tip": "反量化时务必确认 `scale` 与 `offset` 的 `blayout=col_major` 以满足 32B 对齐。",
+    "stmt": "pto.tdequant ins(%src_i8, %scale, %offset) outs(%dst_f32)",
+    "module": "module attributes {\"pto.device-spec\" = \"Ascend950PR\"} {\n  func.func @demo_tdequant() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {\n    %src0 = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=i8, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    %scale = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n    %offset = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>\n    %dst = pto.alloc_tile : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>\n    pto.tdequant ins(%src0, %scale, %offset : !pto.tile_buf<loc=vec, dtype=i8, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=1, v_row=32, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=f32, rows=32, cols=32, v_row=32, v_col=32, blayout=row_major, slayout=none_box, fractal=512, pad=0>)\n    return\n  }\n}",
+    "cpp": "// EmitC 输出 (pto-isa C++)\n__global__ AICORE void demo_tdequant() {\n  Tile<TileType::Vec, float, 32, 32, BLayout::RowMajor> src0, src1, dst;\n  TASSIGN(src0, 0x0);\n  TASSIGN(src1, 0x1000);\n  TASSIGN(dst,  0x2000);\n  TDEQUANT(dst, src0, scale, offset);\n}",
+    "vpto": "// VPTO A5: TileOps/a5/tdequant.py 展开"
+  }
+}
